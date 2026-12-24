@@ -4,6 +4,31 @@
 
 export const CHANGELOG = [
   {
+    version: '1.1.94',
+    de: [
+      'KI-Zugriff (MCP): Claude Code und andere KI-Programme können sich jetzt mit Printloom verbinden. Unter System → KI-Zugriff die Betriebsart wählen, einen Schlüssel erzeugen und den fertigen Befehl kopieren. Die KI kann Status, Warteschlange, Regal, Historie und Kamerabild lesen, auf Wunsch auch Druckdateien hochladen, einreihen und die Farm starten, pausieren, fortsetzen und stoppen.',
+      'Sicher gebaut: Der KI-Zugriff ist ab Werk aus. „Nur lesen“ und „Lesen und steuern“ sind getrennt, und es gelten dieselben Sperren wie in der Oberfläche. Eine KI kann keinen Notaus lösen, nicht bestätigen, dass Greifer oder Druckbett leer sind, und die Pause eines Menschen nicht aufheben. Adressen und Zugangsdaten werden aus den Antworten entfernt. Was die KI abfragt, geht an ihren Anbieter.',
+      'Neues Aussehen „Anlagenpass“: größere Knöpfe, Hauptbereiche links, für Tablet und Handy gemacht, hell und dunkel. Was löscht, stoppt oder den Arm fahren lässt, hältst du jetzt gut eine Sekunde gedrückt und lässt los, statt ein Fenster zu bestätigen. Notaus und Pause wirken weiter sofort.',
+      'Fehlerkarte: Hält die Farm an, steht dort, was los ist, welcher Handgriff nötig ist und welche Knöpfe passen. Eine leere Platte legt der Arm auf Wunsch in ihr Fach zurück.',
+      'Weiterdrucken statt anhalten (einschaltbar): Passt das Filament nicht oder ist das Regal voll, wird der Job zurückgestellt und der nächste passende gedruckt.',
+      'Kompakt-Regal: Trockenlauf mit halbem Tempo, Schritt für Schritt, zum Prüfen der Positionen. Neue Kompakt-Regale starten mit 23 Fächern, gespeicherte Regale behalten ihre Zahl.',
+      'Vorsichtiger: Mit einer Platte am Arm gibt es keine Referenzfahrt mehr, die Farm hält an und bittet um Hilfe. Drucke, die für das Regal zu hoch sind, werden vor dem Druck abgelehnt. Dateien ohne lesbaren G-code gelten als „nicht geprüft“ statt als sicher. Beschädigte Dateien bleiben nicht mehr in der Bibliothek liegen. Nach einem Fehler im Stresstest bleibt die Druckertür offen.',
+      '„Alle entnehmen“ räumt nur noch fertige Fächer. „Quittieren“ geht bei laufender Farm erst nach dem Pausieren. Dazu viele kleinere Korrekturen in Farm, Regal, Backup, Setup und OrcaSlicer-Plugin.',
+      'Noch nicht an echter Hardware getestet: Trockenlauf, Zurücklegen einer Platte und die neuen Sperren. Beim ersten Lauf bitte dabeibleiben.',
+    ],
+    en: [
+      'AI access (MCP): Claude Code and other AI programs can now connect to Printloom. Under System → AI access, choose the mode, create a key and copy the ready-made command. The AI can read status, queue, rack, history and the camera image and, if you allow it, upload print files, queue them and start, pause, resume and stop the farm.',
+      'Built to be safe: AI access is off by default. “Read only” and “Read and control” are separate, and the same locks apply as in the interface. An AI cannot release an emergency stop, cannot confirm that the gripper or print bed is empty, and cannot lift a pause set by a person. Addresses and credentials are removed from the answers. Whatever the AI reads goes to its provider.',
+      'New look “Anlagenpass”: larger buttons, main areas on the left, made for tablet and phone, light and dark. Anything that deletes, stops or moves the arm is now held for about a second and released instead of confirming a dialog. Emergency stop and pause still act at once.',
+      'Error card: when the farm stops, it shows what happened, what you need to do and the matching buttons. On request the arm puts an empty plate back into its slot.',
+      'Keep printing instead of stopping (optional): if the filament does not match or the rack is full, the job is deferred and the next suitable one is printed.',
+      'Compact rack: a dry run at half speed, step by step, to check the positions. New compact racks start with 23 slots; saved racks keep their number.',
+      'More careful: the arm no longer homes while holding a plate; the farm stops and asks for help. Prints too tall for the rack are refused before printing. Files without readable G-code count as “not checked” instead of safe. Damaged files no longer stay in the library. After an error in the stress test the printer door stays open.',
+      '“Remove all” now clears finished slots only. While the farm is running, “Acknowledge” requires pausing first. Plus many smaller fixes in farm, rack, backup, setup and the OrcaSlicer plugin.',
+      'Not yet tested on real hardware: the dry run, putting a plate back and the new locks. Please stay with the machine for the first run.',
+    ],
+  },
+  {
     version: '1.1.93',
     de: [
       'Sprache anfragen: Fehlt deine Sprache, wählst du sie im Sprachen-Store (Konfiguration → Allgemein oder Bibliothek) aus und schickst eine Anfrage. Vorher zeigt Printloom genau, was gesendet wird: nur der Sprachcode und die Printloom-Version, an den Printloom-Server — keine Geräte-, Datei- oder Nutzerdaten. Die Anfrage ist auf der Website nicht öffentlich sichtbar.',

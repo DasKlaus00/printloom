@@ -20,6 +20,12 @@ export const gapToPitch = (gap) => Number(gap) + SLOT_Z_EXTRA
    nicht erkennbar, was Originalteil ist und was eine Printloom-Erweiterung. */
 export const VENDOR_LABEL = { ottomat3d: 'OTTOmat3D', printloom: 'Printloom' }
 
+/* Vorgabe für das Kompakt-Regal. 23 statt 24 (bis v1.1.93): Mit 365 mm Z-Weg und 16 mm
+   Abstand erreicht der Arm das 24. Fach nicht (rackUtils.compactReach). Nur die Vorgabe —
+   ein eingerichtetes Regal behält seine Fachzahl. Gegenstück im Backend:
+   rack_logic.DEFAULT_COMPACT_SLOTS. */
+export const COMPACT_DEFAULT_SLOTS = 23
+
 /* Halterung bestimmt die REGALSTRUKTUR: wie viele Positionen ein Regal hat und wie
    hoch der Z-Schritt ist. positions = physische Fachpositionen je Regal-Turm.
 
@@ -42,8 +48,8 @@ export const HOLDERS = [
     name: 'Kompakt-Regal',
     vendor: 'printloom',
     badge: 'Neu',
-    desc: 'Alle 16 mm ein Fach, 24 Fächer je Regal, kein Magazin. Fach 1 ist oben. Die leeren Platten liegen im letzten Regal ab Fach 1, fertige Drucke füllen Regal 1 ab Fach 1 nach unten — jeder bekommt genau so viel Platz, wie er hoch ist. Abgelegt wird waagerecht: Platte an den Regaleingang, auf Fachhöhe hineinschieben. Nur mit dem Magnet-Greifer.',
-    positions: 24,
+    desc: 'Alle 16 mm ein Fach, 23 Fächer je Regal, kein Magazin. Fach 1 ist oben. Die leeren Platten liegen im letzten Regal ab Fach 1, fertige Drucke füllen Regal 1 ab Fach 1 nach unten — jeder bekommt genau so viel Platz, wie er hoch ist. Abgelegt wird waagerecht: Platte an den Regaleingang, auf Fachhöhe hineinschieben. Nur mit dem Magnet-Greifer.',
+    positions: COMPACT_DEFAULT_SLOTS,
     pitch: 16,
     // Beim Kompakt-Regal ist die „Fachhöhe" der Fachabstand: Ein Druck belegt so viele
     // Fächer, wie er samt Zugabe hoch ist (backend rack_logic „Kompakt-Regal").
@@ -143,6 +149,13 @@ export function optionOf(groupId, selectedId) {
       || g.options.find(o => !o.soon) || g.options[0]
 }
 
+/** Eingestellter Fachabstand einer Geometrie: der Wert von Regal 1 (Drucker-Tab), sonst der
+ *  gemeinsame. null = unbekannt. */
+export function savedSlotGap(geometry) {
+  const gap = geometry?.rack_geo?.['1']?.slot_gap ?? geometry?.storage?.slot_gap
+  return gap != null && Number.isFinite(+gap) ? +gap : null
+}
+
 /**
  * Komponenten-Auswahl → konkrete Konfiguration.
  *   slots_per_rack / magazine_slot / slot_height_mm → Rack-Konfiguration
@@ -150,30 +163,50 @@ export function optionOf(groupId, selectedId) {
  *   plates_per_rack                                → magazine_defaults je Regal
  * Mit Magazin: oberste Position ist das Magazin, darunter wird gelagert.
  * Ohne Magazin: alle Positionen lagern UND sind mit leeren Platten vorbelegt.
+ *
+ * savedRack = gespeichertes Regal (GET /api/rack-manager/), savedGeometry = gespeicherte
+ * Geometrie. Dieselbe Bauart ist schon eingerichtet → Positionen, Fachhöhe und der
+ * gemessene Fachabstand bleiben (keep_gap): Sonst setzte ein zweiter Durchlauf des
+ * Assistenten eine eingemessene Anlage still auf die Vorgabe zurück.
  */
-export function derivedConfig(selection) {
+export function derivedConfig(selection, savedRack = null, savedGeometry = null) {
   const sel = { ...DEFAULT_COMPONENTS, ...(selection || {}) }
   const holder = optionOf('holder', sel.holder)
   const gripper = optionOf('gripper', holder.implies?.gripper || sel.gripper)
   const compact = holder.rackType === 'compact'
   const withMag = !compact && optionOf('topSlot', sel.topSlot)?.id !== 'storage'
-  const positions = holder.positions
+  const same = !!savedRack && (savedRack.rack_type === 'compact') === compact
+  const savedSlots = same ? +savedRack.slots_per_rack : 0
+  const savedMag = same ? +savedRack.magazine_slot || 0 : 0
+  // Positionen = Lagerfächer plus Magazin-Fach, falls es eins gibt.
+  const positions = savedSlots > 0 ? savedSlots + (savedMag > 0 ? 1 : 0) : holder.positions
+  const slotHeight = same && +savedRack.slot_height_mm > 0 ? +savedRack.slot_height_mm : holder.slot_height_mm
+  const savedGap = savedSlotGap(savedGeometry)
+  const keepGap = same && (savedGeometry?.holder || 'standard') === holder.id && savedGap != null
+  // Kompakt: Die Fachhöhe IST der Fachabstand (CompactRackPlan speichert beide gleich).
+  const pitch = keepGap ? gapToPitch(savedGap) : compact ? slotHeight : holder.pitch
+  // Magazin gab es schon: Fach und Sollzahlen bleiben (das Fach darf auch höher liegen).
+  const keepMagazine = withMag && savedMag > 0
+  const savedDefaults = keepMagazine && Array.isArray(savedRack.magazine_defaults) ? savedRack.magazine_defaults : []
   return {
     rack_type: compact ? 'compact' : 'standard',
     holder_id: holder.id,
     gripper_id: gripper.id,
     gripper_motion: gripper.motion || 'clamp',
     positions,
-    pitch: holder.pitch,
-    slot_gap: pitchToGap(holder.pitch),
-    slot_height_mm: holder.slot_height_mm,
+    pitch,
+    slot_gap: pitchToGap(pitch),
+    keep_gap: keepGap,
+    slot_height_mm: slotHeight,
     with_magazine: withMag,
     slots_per_rack: withMag ? positions - 1 : positions,
-    magazine_slot: withMag ? positions : 0,
+    magazine_slot: keepMagazine ? savedMag : withMag ? positions : 0,
+    keep_magazine: keepMagazine,
     // Mit Magazin = Stapelhöhe im Magazin; ohne Magazin = wie viele Fächer
     // beim Start mit einer leeren Platte belegt sind (von unten gezählt). Beim
     // Kompakt-Regal trägt man die Zahl der leeren Platten selbst ein (ein Regal voll).
-    plates_per_rack: withMag ? 4 : positions,
+    // Verschiedene Sollzahlen je Regal → „4/6" (nur Anzeige).
+    plates_per_rack: savedDefaults.length ? [...new Set(savedDefaults)].join('/') : withMag ? 4 : positions,
   }
 }
 

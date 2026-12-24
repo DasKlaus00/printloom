@@ -36,6 +36,11 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PORT = 7125
 TIMEOUT_S = 5.0
+# So lange wartet die Oberfläche auf einen G-code, danach gilt er als „läuft noch".
+RUN_GCODE_TIMEOUT_S = 15.0
+# Upload: Grenze je Netzschritt (nicht für die ganze Datei). Ohne sie hing der Request
+# an einem verstummten Drucker für immer.
+UPLOAD_TIMEOUT_S = 120.0
 
 # Immer abgefragt (wenn vorhanden). Was ein Drucker nicht hat, fehlt in der Antwort
 # einfach — deshalb fragt Printloom erst die Objektliste und dann nur Vorhandenes.
@@ -502,12 +507,20 @@ def _error_text(e: httpx.HTTPStatusError) -> str:
     return msg or f"Drucker lehnt ab (HTTP {e.response.status_code})"
 
 
-async def run_gcode(device, script: str) -> None:
-    """G-code ausführen. Klipper meldet einen abgelehnten Befehl als Fehler (400)."""
+async def run_gcode(device, script: str) -> bool:
+    """G-code ausführen. Klipper meldet einen abgelehnten Befehl als Fehler (400).
+
+    → True, wenn er beim Ende der Wartezeit noch läuft: Moonraker antwortet erst nach
+    der Ausführung, ein G28 dauert knapp eine Minute. Als „nicht erreichbar" gemeldet
+    lud das zum zweiten Klick und damit zum zweiten Homing ein."""
     try:
-        await _post(device, "/printer/gcode/script", json={"script": script}, timeout=15.0)
+        await _post(device, "/printer/gcode/script", json={"script": script},
+                    timeout=RUN_GCODE_TIMEOUT_S)
+    except httpx.ReadTimeout:
+        return True
     except httpx.HTTPStatusError as e:
         raise RuntimeError(_error_text(e))
+    return False
 
 
 async def print_action(device, action: str) -> None:
@@ -537,8 +550,11 @@ async def assert_may_start(device) -> None:
         raise RuntimeError(NOT_IDLE)
 
 
-async def start_print(device, filename: str) -> None:
+async def start_print(device, filename: str, before_start=None) -> None:
+    """before_start: wie bei upload_and_print."""
     await assert_may_start(device)
+    if before_start is not None:
+        await before_start()
     await _post(device, "/printer/print/start", json={"filename": filename}, timeout=15.0)
 
 
@@ -547,7 +563,8 @@ async def upload(device, path: str, name: str) -> str:
     if not str(name).lower().endswith(".gcode"):
         raise ValueError(ONLY_GCODE)
     with open(path, "rb") as fh:
-        async with httpx.AsyncClient(timeout=None) as c:
+        limit = httpx.Timeout(UPLOAD_TIMEOUT_S, connect=TIMEOUT_S)
+        async with httpx.AsyncClient(timeout=limit) as c:
             resp = await c.post(base_url(device) + "/server/files/upload",
                                 files={"file": (name, fh, "application/octet-stream")},
                                 data={"root": "gcodes"}, headers=headers(device))
@@ -555,12 +572,17 @@ async def upload(device, path: str, name: str) -> str:
     return item.get("path") or name
 
 
-async def upload_and_print(device, path: str, name: str) -> None:
-    """Datei auf den Drucker laden und starten (Standard-Moonraker-Upload)."""
+async def upload_and_print(device, path: str, name: str, before_start=None) -> None:
+    """Datei auf den Drucker laden und starten (Standard-Moonraker-Upload).
+
+    before_start: läuft nach dem Upload, direkt vor dem Startbefehl; wirft es, wird
+    nicht gestartet (während eines langen Uploads kann sich alles geändert haben)."""
     if not str(name).lower().endswith(".gcode"):
         raise ValueError(ONLY_GCODE)
     await assert_may_start(device)
     remote = await upload(device, path, name)
+    if before_start is not None:
+        await before_start()
     await _post(device, "/printer/print/start", json={"filename": remote}, timeout=15.0)
 
 

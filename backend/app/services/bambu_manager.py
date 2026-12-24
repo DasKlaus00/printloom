@@ -46,23 +46,33 @@ def _key(device):
             or getattr(device, "ip_address", None))
 
 
+# Alles, was in die Verbindung eingeht. Die Seriennummer steckt im Abo-Topic: Ohne sie
+# im Vergleich kam nach einer Korrektur bis zum Neustart kein Status mehr.
+_LINK_FIELDS = ("ip_address", "access_code", "serial_number", "mqtt_port", "use_tls")
+
+
+def _signature(device) -> tuple:
+    return tuple(getattr(device, f, None) for f in _LINK_FIELDS)
+
+
 def get_client(device):
     """Den persistenten Client für dieses Gerät holen (bei Bedarf anlegen, noch NICHT
-    verbinden). Ändert sich IP/Access-Code, wird die alte Verbindung verworfen."""
+    verbinden). Ändern sich die Verbindungsdaten, wird die alte Verbindung verworfen."""
     k = _key(device)
     with _registry_lock:
         c = _clients.get(k)
         if c is not None:
-            old, new = c.device, device
-            if (getattr(old, "ip_address", None) != getattr(new, "ip_address", None) or
-                    getattr(old, "access_code", None) != getattr(new, "access_code", None)):
+            # Gemerkter Stand statt c.device: Dasselbe Objekt kann inzwischen
+            # geändert worden sein, dann sähe der Vergleich keinen Unterschied.
+            if (getattr(c, "_signature", None) or _signature(c.device)) != _signature(device):
                 try:
                     c.disconnect()
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning(f"Old MQTT connection not closed: {e}")
                 c = None
         if c is None:
             c = _make(device)
+            c._signature = _signature(device)
             _clients[k] = c
         else:
             c.device = device
@@ -135,6 +145,16 @@ def status_age(device) -> Optional[float]:
     return None if ts is None else time.monotonic() - ts
 
 
+# Älter als das ist ein Telegramm nicht mehr „jetzt": Der Drucker gilt als nicht da.
+STATUS_FRESH_S = 60.0
+
+
+def is_fresh(device) -> bool:
+    """Verbindung steht UND das letzte Telegramm ist höchstens STATUS_FRESH_S alt."""
+    age = status_age(device)
+    return is_connected(device) and age is not None and age <= STATUS_FRESH_S
+
+
 def _has_ams(raw: dict) -> bool:
     return bool((((raw or {}).get("print", {}) or {}).get("ams", {}) or {}).get("ams"))
 
@@ -162,12 +182,19 @@ def request_pushall(device) -> bool:
 def fetch_status(device, want_ams: bool = True, max_wait: float = 4.0) -> Optional[dict]:
     """Frischen Status liefern, ohne je eine zweite Verbindung zu öffnen.
     Normalfall: die persistente Verbindung hat laufend Deltas → Cache ist frisch, kein
-    Warten. Nur wenn noch nichts (oder kein AMS) da ist, einmal pushall + kurz warten."""
+    Warten. Nur wenn noch nichts (oder kein AMS) da oder der Cache alt ist, einmal
+    pushall + kurz warten."""
     if not ensure(device):
         return last_status(device)   # evtl. veralteter Cache statt gar nichts
     c = get_client(device)
     raw = c.get_last_message()
-    if raw is None or (want_ams and not _has_ams(raw)):
+
+    def _alt() -> bool:
+        # Ein stiller Drucker (idle) soll nicht als „weg" gelten: erst nachfragen.
+        age = status_age(device)
+        return age is None or age > STATUS_FRESH_S / 2
+
+    if raw is None or _alt() or (want_ams and not _has_ams(raw)):
         # Warte-Dedupe: liefert der Drucker dauerhaft kein AMS (z. B. keins verbaut),
         # würde sonst JEDER Poll hier max_wait Sekunden einen Worker blockieren.
         now = time.monotonic()
@@ -178,7 +205,7 @@ def fetch_status(device, want_ams: bool = True, max_wait: float = 4.0) -> Option
             while time.monotonic() < deadline:
                 time.sleep(0.3)
                 raw = c.get_last_message()
-                if raw and (not want_ams or _has_ams(raw)):
+                if raw and not _alt() and (not want_ams or _has_ams(raw)):
                     break
     return c.get_last_message()
 

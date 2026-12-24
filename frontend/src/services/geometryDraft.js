@@ -31,3 +31,16 @@ export function invalidFields(g) {
   check(g?.storage, 'storage', ['x_unclamp', 'y_engage', 'first_z_flat', 'slot_gap', 'rack_x_gap'])
   return bad
 }
+
+/* Die geladene Geometrie bleibt die Basis des Drucker-Tabs (seit v1.1.94).
+   Er kennt nicht jedes Feld (z. B. den Einlege-Punkt des Kompakt-Regals) und schrieb
+   beim Speichern sonst eine Datei ohne sie. Was der Tab führt, gewinnt. */
+export function mergeOntoLoaded(loaded, draft) {
+  if (!loaded) return draft
+  const rack_geo = Object.fromEntries(Object.entries(draft.rack_geo || {}).map(([nr, r]) => {
+    // Ein gelöschter Regalname soll nicht aus der Basis zurückkommen.
+    const { name, ...alt } = loaded.rack_geo?.[nr] || {}   // eslint-disable-line no-unused-vars
+    return [nr, { ...alt, ...r }]
+  }))
+  return { ...loaded, ...draft, rack_geo, storage: { ...loaded.storage, ...draft.storage } }
+}

@@ -9,6 +9,7 @@ import base64
 import json
 import logging
 import os
+import threading
 
 from app.services import storage
 from app.paths import db_path
@@ -33,28 +34,58 @@ except Exception as e:  # pragma: no cover - depends on optional deps
     logger.warning(f"web-push unavailable ({e}) — push notifications disabled")
 
 
+# Schlüssel und Abo-Liste werden gelesen, geändert und geschrieben — aus Threadpool und
+# Farm gleichzeitig. storage sperrt nur den einzelnen Zugriff.
+_LOCK = threading.RLock()
+
+
 def available() -> bool:
     return _HAS_PUSH
 
 
 def _ensure_keys() -> dict:
     """Return {'public_key': ...}, generating + persisting a VAPID keypair once."""
+    with _LOCK:
+        return _ensure_keys_locked()
+
+
+def _public_b64(priv) -> str:
+    raw = priv.public_key().public_bytes(
+        serialization.Encoding.X962,
+        serialization.PublicFormat.UncompressedPoint,
+    )
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def _ensure_keys_locked() -> dict:
     meta = storage.read_json(VAPID_META_PATH, {})
-    if meta.get("public_key") and os.path.exists(VAPID_PEM_PATH):
+    if isinstance(meta, dict) and meta.get("public_key") and os.path.exists(VAPID_PEM_PATH):
         return meta
     if not _HAS_PUSH:
         return {}
+    if os.path.exists(VAPID_PEM_PATH):
+        # vapid.json fehlt oder ist kaputt, der private Schlüssel nicht: Den öffentlichen
+        # daraus ableiten. Ein neues Paar machte alle bestehenden Abos wertlos.
+        try:
+            with open(VAPID_PEM_PATH, "rb") as f:
+                priv = serialization.load_pem_private_key(f.read(), password=None)
+            meta = {"public_key": _public_b64(priv)}
+        except OSError as e:
+            logger.warning(f"VAPID key not readable: {e}")
+            return {}
+        except (ValueError, TypeError) as e:
+            copy = storage.backup_broken(VAPID_PEM_PATH)
+            logger.error(f"VAPID key unusable ({e}), copy: {copy} — generating a new one, "
+                         "devices have to subscribe again")
+        else:
+            storage.write_json(VAPID_META_PATH, meta)
+            return meta
     priv = ec.generate_private_key(ec.SECP256R1())
     pem = priv.private_bytes(
         serialization.Encoding.PEM,
         serialization.PrivateFormat.PKCS8,
         serialization.NoEncryption(),
     )
-    raw_pub = priv.public_key().public_bytes(
-        serialization.Encoding.X962,
-        serialization.PublicFormat.UncompressedPoint,
-    )
-    pub_b64 = base64.urlsafe_b64encode(raw_pub).rstrip(b"=").decode()
     try:
         os.makedirs(os.path.dirname(VAPID_PEM_PATH), exist_ok=True)
         with open(VAPID_PEM_PATH, "wb") as f:
@@ -62,7 +93,7 @@ def _ensure_keys() -> dict:
     except Exception as e:
         logger.warning(f"VAPID key write failed: {e}")
         return {}
-    meta = {"public_key": pub_b64}
+    meta = {"public_key": _public_b64(priv)}
     storage.write_json(VAPID_META_PATH, meta)
     return meta
 
@@ -75,23 +106,31 @@ def _load_subs() -> list:
     return storage.read_json(SUBS_PATH, [])
 
 
+def _load_subs_checked() -> list:
+    """Vor jedem Zurückschreiben: Aus einer kaputten Datei würde sonst eine Liste mit
+    höchstens einem Abo, und alle anderen Geräte bekämen keine Meldungen mehr."""
+    return storage.read_json_checked(SUBS_PATH, [], expect=list)
+
+
 def _save_subs(subs: list):
     storage.write_json(SUBS_PATH, subs)
 
 
 def add_subscription(sub: dict) -> int:
-    subs = _load_subs()
-    endpoint = sub.get("endpoint")
-    if endpoint and not any(s.get("endpoint") == endpoint for s in subs):
-        subs.append(sub)
-        _save_subs(subs)
-    return len(subs)
+    with _LOCK:
+        subs = _load_subs_checked()
+        endpoint = sub.get("endpoint")
+        if endpoint and not any(s.get("endpoint") == endpoint for s in subs):
+            subs.append(sub)
+            _save_subs(subs)
+        return len(subs)
 
 
 def remove_subscription(endpoint: str) -> int:
-    subs = [s for s in _load_subs() if s.get("endpoint") != endpoint]
-    _save_subs(subs)
-    return len(subs)
+    with _LOCK:
+        subs = [s for s in _load_subs_checked() if s.get("endpoint") != endpoint]
+        _save_subs(subs)
+        return len(subs)
 
 
 def subscription_count() -> int:
@@ -144,6 +183,12 @@ def send_to_all(title: str, body: str = "", url: str = "/") -> dict:
             errors.append(str(e)[:160])
             logger.warning(f"web-push send failed: {e}")
     if dead:
-        _save_subs([s for s in subs if s.get("endpoint") not in dead])
+        # Neu laden: Während des Versands (bis 10 s je Abo) kann sich die Liste geändert
+        # haben. Die alte zurückzuschreiben verlöre neue Abos und holte abgemeldete zurück.
+        with _LOCK:
+            try:
+                _save_subs([s for s in _load_subs_checked() if s.get("endpoint") not in dead])
+            except storage.BrokenFile as e:      # send_to_all wirft nie
+                logger.warning(f"Dead push subscriptions not removed: {e}")
     return {"sent": sent, "failed": failed, "total": len(subs),
             "disabled": False, "errors": errors[:5]}

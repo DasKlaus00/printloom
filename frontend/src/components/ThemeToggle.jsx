@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { THEMES, getTheme, applyTheme } from '../services/theme'
+import IconSwap from './IconSwap'
 import { useLanguage } from '../services/i18n'
 
 // Eigene Symbole statt ☀ ☾ ◐ — die Zeichen fallen je nach Schrift winzig aus.
@@ -16,9 +17,8 @@ export function ThemeIcon({ id, size = 14 }) {
   )
 }
 
-/* Hell · Dunkel · System — der kleine Umschalter oben rechts, wie in der
-   Prüfplanung. Dieselbe Einstellung wie unter System → Darstellung; beide
-   bleiben über das themeChanged-Ereignis gleich. */
+/* Eine Taste im Kopf: Hell → Dunkel → System. Die volle Auswahl steht unter
+   System → Darstellung; beide bleiben über das themeChanged-Ereignis gleich. */
 export default function ThemeToggle() {
   const { tr } = useLanguage()
   const [theme, setTheme] = useState(getTheme())
@@ -27,15 +27,14 @@ export default function ThemeToggle() {
     window.addEventListener('printloom:themeChanged', sync)
     return () => window.removeEventListener('printloom:themeChanged', sync)
   }, [])
+  const label = `${tr('Darstellung')}: ${tr(THEMES.find(t => t.id === theme)?.label ?? '')}`
+  const next = () => {
+    const id = THEMES[(THEMES.findIndex(t => t.id === theme) + 1) % THEMES.length].id
+    applyTheme(id); setTheme(id)
+  }
   return (
-    <div className="segmented" role="group" aria-label={tr('Darstellung')}>
-      {THEMES.map(t => (
-        <button key={t.id} type="button" title={tr(t.label)} aria-pressed={theme === t.id}
-          className={`w-[28px] flex items-center justify-center ${theme === t.id ? 'active' : ''}`}
-          onClick={() => { applyTheme(t.id); setTheme(t.id) }}>
-          <ThemeIcon id={t.id} size={13} />
-        </button>
-      ))}
-    </div>
+    <button type="button" className="btn-icon" onClick={next} title={label} aria-label={label}>
+      <IconSwap id={theme}><ThemeIcon id={theme} size={18} /></IconSwap>
+    </button>
   )
 }

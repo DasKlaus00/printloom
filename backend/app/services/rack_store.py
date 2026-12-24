@@ -166,10 +166,15 @@ def load() -> dict:
         if not os.path.exists(SLOTS_PATH):
             return default_data()
         data = storage.read_json_checked(SLOTS_PATH, None, expect=dict)
+        if not isinstance(data.get("slots", {}), (dict, type(None))):
+            raise storage.BrokenFile(SLOTS_PATH, "Fächer unlesbar")       # nie still „alles frei"
         try:
             changed = _normalize(data)
-        except (TypeError, ValueError, AttributeError) as e:
+        except (TypeError, ValueError, AttributeError, OverflowError) as e:
             raise storage.BrokenFile(SLOTS_PATH, f"Aufbau unlesbar ({e})")
+        kaputt = [k for k, s in data["slots"].items() if s is not None and not isinstance(s, dict)]
+        if kaputt:
+            raise storage.BrokenFile(SLOTS_PATH, f"Fach {kaputt[0]} unlesbar")
         if changed:
             save(data)
         return data
@@ -217,7 +222,7 @@ def edit():
 # Oberfläche bekommt sie über GET /api/rack-manager/ (limits) für ihre Formulare.
 LIMITS = {
     "num_racks":         (1, 10),
-    # Bis 40: Das Kompakt-Regal hat ~24 Fächer (bis v1.1.79 war bei 20 Schluss).
+    # Bis 40: Das Kompakt-Regal hat 23 Fächer, eigene Bauten auch mehr (bis v1.1.79 war bei 20 Schluss).
     "slots_per_rack":    (1, 40),
     "compact_clearance_mm": (0.0, 60.0),
     "slot_height_mm":    (1.0, 500.0),
@@ -269,6 +274,22 @@ def _slot_in_use(s) -> bool:
         return False
     return (s.get("status", "free") not in ("free", "ready") or bool(s.get("empty_plate"))
             or bool(s.get("object_height_mm")))
+
+
+def set_magazine_count(data: dict, rack: int, count) -> list:
+    """Bestand EINES Magazins setzen, die übrigen bleiben, wie sie gerade sind.
+    Geprüft und geklemmt wie in apply_config. → alle Bestände."""
+    nr = int(data["num_racks"])
+    if not 1 <= rack <= nr:
+        raise ValueError(f"Ungültiges Regal {rack} (1–{nr})")
+    if isinstance(count, bool):
+        raise ValueError(f"count: keine Zahl ({count!r})")
+    try:
+        n = _number({"magazine_count": count}, "magazine_count", int)
+    except (ValueError, OverflowError):
+        raise ValueError(f"count: keine Zahl ({count!r})")
+    data["magazine_counts"][rack - 1] = n
+    return data["magazine_counts"]
 
 
 def apply_config(data: dict, body: dict) -> dict:
@@ -382,7 +403,8 @@ def place_empty_plates(data: dict, count: int) -> list:
     """Kompakt-Regal: „Ich habe `count` leere Platten eingelegt." Markiert genau so
     viele Fächer in der Einlege-Reihenfolge (rack_logic.compact_fill_order: letztes
     Regal ab Fach 1 (oben), dann das davor) und löscht alle anderen Leerplatten-Marken.
-    Fächer mit einem Druck werden übersprungen — dort liegt keine leere Platte.
+    Fächer mit einem Druck werden übersprungen, ebenso alle, in die ein Druck von
+    unten hineinragt (rack_logic.compact_covered) — dort liegt keine leere Platte.
     → markierte Fächer als ["3-1", …]. Zu viele Platten → ValueError."""
     if not rack_logic.is_compact(data):
         raise ValueError("Leere Platten nach Reihenfolge einlegen gibt es nur beim Kompakt-Regal")
@@ -396,18 +418,22 @@ def place_empty_plates(data: dict, count: int) -> list:
     for s in slots.values():
         if isinstance(s, dict):
             s["empty_plate"] = False
+    covered = rack_logic.compact_covered(data)
     marked = []
     for r, s in rack_logic.compact_fill_order(data):
         if len(marked) >= count:
             break
         slot = slots.get(f"{r}-{s}")
         if not isinstance(slot, dict) or slot.get("status", "free") not in ("free", "ready") \
-                or slot.get("object_height_mm"):
+                or slot.get("object_height_mm") or f"{r}-{s}" in covered:
             continue
         slot["empty_plate"] = True
         marked.append(f"{r}-{s}")
     if len(marked) < count:
-        raise ValueError(f"Nur {len(marked)} freie Fächer für {count} leere Platten")
+        unbekannt = sorted({src for src, height in covered.values() if height is None})
+        hinweis = (f" (Druckhöhe unbekannt in Fach {', '.join(unbekannt)} — die Fächer darüber "
+                   "bleiben frei)" if unbekannt else "")
+        raise ValueError(f"Nur {len(marked)} freie Fächer für {count} leere Platten{hinweis}")
     data["empty_plates_migrated"] = True
     return marked
 

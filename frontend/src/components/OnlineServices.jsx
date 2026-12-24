@@ -3,6 +3,9 @@ import { apiError } from '../services/apiError'
 import { onlineService, systemService } from '../services/api'
 import { useLanguage } from '../services/i18n'
 import { timeAgo } from '../services/timeAgo'
+import Sheet from './Sheet'
+import Switch from './Switch'
+import Icon from './Icon'
 
 /* ── Online-Dienste (Opt-in) ─────────────────────────────────────────────────
    Printloom verbindet sich NIE ungefragt nach außen. Hier schaltet der Nutzer
@@ -25,16 +28,7 @@ const SEV_STYLE = {
   warning:  'border-amber-800/60 bg-amber-950/20 text-amber-300',
   info:     'border-surface-700 bg-surface-900/40 text-surface-300',
 }
-const SEV_ICON = { critical: '⛔', warning: '⚠', info: 'ℹ' }
-
-function Toggle({ on, onClick, disabled, color = 'bg-blue-600' }) {
-  return (
-    <button type="button" onClick={onClick} disabled={disabled} aria-pressed={!!on}
-      className={`relative w-10 h-6 rounded-full transition-colors shrink-0 disabled:opacity-40 ${on ? color : 'bg-surface-700'}`}>
-      <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${on ? 'left-[18px]' : 'left-0.5'}`} />
-    </button>
-  )
-}
+const SEV_ICON = { critical: <Icon name="ban" size={11} />, warning: '⚠', info: 'ℹ' }
 
 export default function OnlineServices({ setCurrentPage }) {
   const { tr } = useLanguage()
@@ -117,13 +111,13 @@ export default function OnlineServices({ setCurrentPage }) {
       {/* Einzelschalter */}
       <div className="space-y-2 pt-1 border-t border-surface-700">
         {FEATURES.map(f => (
-          <div key={f.key} className="flex items-start gap-2.5">
-            <Toggle on={!!cfg[f.key]} disabled={busy} onClick={() => toggleFeature(f.key)} />
-            <div className="min-w-0">
-              <p className={`text-[12px] ${cfg[f.key] ? 'text-surface-200' : 'text-surface-400'}`}>{tr(f.label)}</p>
-              <p className="text-[10px] text-surface-600 leading-relaxed">{tr(f.desc)}</p>
-            </div>
-          </div>
+          <label key={f.key} className="flex items-start gap-2.5 min-h-[44px] cursor-pointer">
+            <Switch on={!!cfg[f.key]} disabled={busy} onChange={() => toggleFeature(f.key)} label={tr(f.label)} />
+            <span className="min-w-0">
+              <span className={`block text-[12px] ${cfg[f.key] ? 'text-surface-200' : 'text-surface-400'}`}>{tr(f.label)}</span>
+              <span className="block text-[10px] text-surface-600 leading-relaxed">{tr(f.desc)}</span>
+            </span>
+          </label>
         ))}
       </div>
 
@@ -133,7 +127,7 @@ export default function OnlineServices({ setCurrentPage }) {
             {tr('Server')}: <span className="font-mono text-surface-500">{cfg.server_url}</span>
           </span>
           <button onClick={revoke} disabled={busy}
-            className="text-xs text-red-400/80 hover:text-red-300 ml-auto">
+            className="btn btn-ghost btn-sm ml-auto">
             {tr('Verbindung widerrufen & Zwischenspeicher löschen')}
           </button>
         </div>
@@ -148,7 +142,7 @@ export default function OnlineServices({ setCurrentPage }) {
             </p>
             <div className="flex items-center gap-2">
               <span className="text-[10px] text-surface-600">{tr('Stand')}: {timeAgo(notices?.fetched_at, tr)}</span>
-              <button onClick={() => loadNotices(true)} className="text-xs text-blue-400 hover:text-blue-300">{tr('⟳ prüfen')}</button>
+              <button onClick={() => loadNotices(true)} className="btn btn-ghost btn-sm">{tr('⟳ prüfen')}</button>
             </div>
           </div>
           {notices?.error && <p className="text-[10px] text-amber-400">{tr('Abruf fehlgeschlagen')}: {notices.error}</p>}
@@ -197,12 +191,9 @@ export default function OnlineServices({ setCurrentPage }) {
 
       {/* ── Hinweis-Dialog VOR der ersten Aktivierung ── */}
       {askConsent && (
-        <div className="fixed inset-0 z-dialog bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setAsk(null)}>
-          <div className="card p-5 max-w-lg w-full space-y-3" onClick={e => e.stopPropagation()}>
-            <h3 className="text-sm font-semibold text-surface-100">
-              {tr('⚠ Verbindung nach außen bestätigen')}
-            </h3>
+        <Sheet title={tr('⚠ Verbindung nach außen bestätigen')} onClose={() => setAsk(null)}
+          footer={<button type="button" onClick={acceptConsent} className="btn btn-primary">{tr('Verstanden — verbinden')}</button>}>
+          <div className="space-y-3">
             <p className="text-[12px] text-surface-300 leading-relaxed">
               {tr('Damit verbindet sich Printloom mit einem Server AUSSERHALB deines Netzwerks:')}
             </p>
@@ -219,12 +210,8 @@ export default function OnlineServices({ setCurrentPage }) {
             <p className="text-[10px] text-amber-400/90">
               {tr('Die Update-Prüfung geht zusätzlich an GitHub (github.com / ghcr.io), da dort die Versionen liegen.')}
             </p>
-            <div className="flex justify-end gap-2 pt-1">
-              <button onClick={() => setAsk(null)} className="btn-secondary text-sm">{tr('Abbrechen')}</button>
-              <button onClick={acceptConsent} className="btn-primary text-sm">{tr('Verstanden — verbinden')}</button>
-            </div>
           </div>
-        </div>
+        </Sheet>
       )}
 
     </div>

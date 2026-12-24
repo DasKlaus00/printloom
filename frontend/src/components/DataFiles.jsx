@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { apiError } from '../services/apiError'
 import { systemService } from '../services/api'
 import { useLanguage } from '../services/i18n'
-import { confirmDialog } from '../services/confirm'
+import HoldButton from './HoldButton'
 import { pushToast } from '../services/toast'
 
 /* Datenspeicher (System): Welche Datendatei ist unlesbar?
@@ -28,11 +28,6 @@ export default function DataFiles() {
   }, [load])
 
   const reset = async (f) => {
-    if (!(await confirmDialog({
-      title: tr('Datei zurücksetzen?'),
-      message: tr('„{0}“ wird durch die Vorgabe ersetzt. Die kaputte Fassung bleibt als Kopie liegen ({0}.broken-…). Was darin stand, ist danach in Printloom weg.', f.file),
-      confirmLabel: tr('Zurücksetzen'),
-    }))) return
     setBusy(f.key)
     try {
       const r = await systemService.resetDataFile(f.key)
@@ -59,9 +54,10 @@ export default function DataFiles() {
             <p className="text-[11px] text-red-300/80 break-words">{tr('unlesbar: {0}', f.reason || '?')}</p>
           </div>
           {f.resettable
-            ? <button onClick={() => reset(f)} disabled={busy === f.key} className="btn btn-danger btn-sm text-xs">
+            ? <HoldButton onConfirm={() => reset(f)} targetKey={f.key} disabled={busy === f.key}
+                hint={tr('„{0}“ wird durch die Vorgabe ersetzt. Die kaputte Fassung bleibt als Kopie liegen ({0}.broken-…). Was darin stand, ist danach in Printloom weg.', f.file)}>
                 {tr('Zurücksetzen (Kopie bleibt)')}
-              </button>
+              </HoldButton>
             : <span className="text-[11px] text-surface-400">{tr('Aus einem Backup einspielen')}</span>}
         </div>
       ))}

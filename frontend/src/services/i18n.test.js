@@ -99,6 +99,23 @@ function backendKeys() {
       if (HAS_LETTER.test(key) && !keys.has(key)) keys.set(key, rel)
     }
   }
+  // Fehlerkarte und Trockenlauf: Titel, Handgriffe und Gründe (auch über mehrere Zeilen).
+  const add = (key, rel) => {
+    if (/[a-zäöü]/.test(key) && key.includes(' ') && !keys.has(key)) keys.set(key, rel)
+  }
+  for (const rel of ['app/services/compact_dry_run.py', 'app/routers/dry_run.py']) {
+    const p = path.join(BACKEND, rel)
+    if (!fs.existsSync(p)) continue
+    const re = /(?:\breason\(\s*"[^"]*"\s*,|_refused\()\s*((?:"(?:\\.|[^"\\])*"\s*)+)/g
+    for (const m of fs.readFileSync(p, 'utf8').matchAll(re)) add(pyJoin(m[1]), rel)
+  }
+  const help = path.join(BACKEND, 'app/services/farm_help.py')
+  if (fs.existsSync(help)) {
+    // ab den Klassen; ohne Kommentare und Docstrings
+    const src = fs.readFileSync(help, 'utf8')
+    const code = src.slice(src.indexOf('CLASSES = {')).replace(/"""[\s\S]*?"""/g, '').replace(/#.*$/gm, '')
+    for (const m of code.matchAll(/(?:"(?:\\.|[^"\\\n])*"\s*)+/g)) add(pyJoin(m[0]), 'app/services/farm_help.py')
+  }
   return keys
 }
 

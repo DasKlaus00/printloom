@@ -138,6 +138,8 @@ def read_ui_language() -> dict:
 
 def write_ui_language(language=None, active=None) -> dict:
     """Nur übergebene Felder ändern. ValueError bei ungültiger Kennung."""
+    # Kaputte Datei → BrokenFile: Sonst ginge das nicht übergebene Feld verloren.
+    storage.read_json_checked(_ui_language_file(), {}, expect=dict)
     cur = read_ui_language()
     if language is not None:
         lang = clean_lang_code(language)

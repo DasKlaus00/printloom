@@ -3,7 +3,7 @@
 `except …: pass` verschluckt einen Fehler, ohne dass ihn je jemand sieht. Ein Teil
 davon ist harmlos (Aufräumen beim Beenden), ein Teil hat echte Fehler versteckt.
 Die vorhandenen werden nach und nach behandelt oder geloggt. Dieser Test sorgt dafür,
-dass keine neuen dazukommen (CLAUDE.md: „Keine neuen stillen except Exception: pass").
+dass keine neuen dazukommen (Projektregel: „Keine neuen stillen except Exception: pass").
 
 BASELINE darf nur sinken, nie steigen. Wer einen stillen Block entfernt, senkt die
 Zahl hier mit.

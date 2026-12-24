@@ -5,9 +5,13 @@ import { apiError } from '../services/apiError'
 import { deviceService, deviceSettingsService, systemService, autofarmService, rackManagerService, printerService } from '../services/api'
 import { useLanguage } from '../services/i18n'
 import LanguageStore from '../components/LanguageStore'
-import { confirmDialog } from '../services/confirm'
+import HoldButton from '../components/HoldButton'
+import Switch from '../components/Switch'
+import GlideTabs from '../components/GlideTabs'
 import { parseRackForm, rackSaveError } from '../services/rackForm'
 import { loadFarmPrinter } from '../services/farmPrinter'
+import Icon from '../components/Icon'
+import BusyButton from '../components/BusyButton'
 
 
 /* ─── Farm-Einstellungen ─────────────────────────────────────────── */
@@ -61,7 +65,7 @@ function FarmSettings() {
         // Erst nach erfolgreichem Laden speichern dürfen (bis v1.1.47 auch nach einem
         // Ladefehler — dann gingen die Vorgaben über die echten Einstellungen).
         setLoaded(true)
-      }).catch(e => console.warn('Laden fehlgeschlagen:', e?.message || e))
+      }).catch(e => setStatus({ ok: false, msg: tr('Nicht geladen: {0} — „Speichern“ bleibt gesperrt.', apiError(e)) }))
     autofarmService.getHomingFileInfo()
       .then(r => setHomingFile(r.data)).catch(() => {})
   }, [])
@@ -119,35 +123,26 @@ function FarmSettings() {
           </div>
         </div>
       </div>
-      <div className="flex items-center gap-3">
-        <label className="text-xs text-surface-400 select-none">{tr('AMS verwenden')}</label>
-        <button onClick={() => setUseAms(v => !v)}
-          className={`relative w-9 h-5 rounded-full transition-colors ${useAms ? 'bg-blue-600' : 'bg-surface-700'}`}>
-          <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${useAms ? 'translate-x-4' : 'translate-x-0'}`} />
-        </button>
-      </div>
+      <label className="flex items-center gap-3 min-h-[44px] cursor-pointer">
+        <span className="text-xs text-surface-400 select-none">{tr('AMS verwenden')}</span>
+        <Switch on={useAms} onChange={setUseAms} label={tr('AMS verwenden')} />
+      </label>
       {useAms && (
-        <div className="flex items-center gap-3">
-          <label className="text-xs text-surface-400 select-none flex-1">{tr('Nur exakte Farbe drucken')}
-            <span className="block text-[10px] text-surface-700">{tr('Keine ähnliche Ersatzfarbe — ohne exakten Treffer pausiert die Farm zur manuellen Zuordnung')}</span></label>
-          <button onClick={() => setExactColorOnly(v => !v)}
-            className={`relative w-9 h-5 rounded-full transition-colors shrink-0 ${exactColorOnly ? 'bg-blue-600' : 'bg-surface-700'}`}>
-            <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${exactColorOnly ? 'translate-x-4' : 'translate-x-0'}`} />
-          </button>
-        </div>
+        <label className="flex items-center gap-3 cursor-pointer">
+          <span className="text-xs text-surface-400 select-none flex-1">{tr('Nur exakte Farbe drucken')}
+            <span className="block text-[10px] text-surface-700">{tr('Keine ähnliche Ersatzfarbe — ohne exakten Treffer pausiert die Farm zur manuellen Zuordnung')}</span></span>
+          <Switch on={exactColorOnly} onChange={setExactColorOnly} label={tr('Nur exakte Farbe drucken')} />
+        </label>
       )}
 
       {/* Watchdog (Roadmap 1.1 / 1.7) */}
       <div className="border-t border-surface-700 pt-3 space-y-2.5">
         <p className="text-[10px] text-surface-400 font-medium">{tr('Watchdog')}</p>
-        <div className="flex items-center gap-3">
-          <label className="text-xs text-surface-400 select-none flex-1">{tr('Alarm bei Verbindungsverlust')}
-            <span className="block text-[10px] text-surface-700">{tr('Push, wenn der Reconnect zum Drucker mehrfach scheitert')}</span></label>
-          <button onClick={() => setConnAlarm(v => !v)}
-            className={`relative w-9 h-5 rounded-full transition-colors shrink-0 ${connAlarm ? 'bg-blue-600' : 'bg-surface-700'}`}>
-            <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${connAlarm ? 'translate-x-4' : 'translate-x-0'}`} />
-          </button>
-        </div>
+        <label className="flex items-center gap-3 cursor-pointer">
+          <span className="text-xs text-surface-400 select-none flex-1">{tr('Alarm bei Verbindungsverlust')}
+            <span className="block text-[10px] text-surface-700">{tr('Push, wenn der Reconnect zum Drucker mehrfach scheitert')}</span></span>
+          <Switch on={connAlarm} onChange={setConnAlarm} label={tr('Alarm bei Verbindungsverlust')} />
+        </label>
         <div>
           <label className="text-[10px] text-surface-500 block mb-1">{tr('Stillstand-Watchdog (Minuten ohne Fortschritt)')}</label>
           <div className="flex items-center gap-2">
@@ -171,14 +166,11 @@ function FarmSettings() {
             ))}
           </select>
         </div>
-        <div className="flex items-center gap-3 border-t border-surface-700 pt-2.5">
-          <label className="text-xs text-surface-400 select-none flex-1">{tr('Betriebszeiten')}
-            <span className="block text-[10px] text-surface-700">{tr('Neue Drucke nur im Zeitfenster starten (Ruhezeiten / Stromtarif). Laufende Drucke werden nicht unterbrochen.')}</span></label>
-          <button onClick={() => setOphEnabled(v => !v)}
-            className={`relative w-9 h-5 rounded-full transition-colors shrink-0 ${ophEnabled ? 'bg-blue-600' : 'bg-surface-700'}`}>
-            <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${ophEnabled ? 'translate-x-4' : 'translate-x-0'}`} />
-          </button>
-        </div>
+        <label className="flex items-center gap-3 border-t border-surface-700 pt-2.5 cursor-pointer">
+          <span className="text-xs text-surface-400 select-none flex-1">{tr('Betriebszeiten')}
+            <span className="block text-[10px] text-surface-700">{tr('Neue Drucke nur im Zeitfenster starten (Ruhezeiten / Stromtarif). Laufende Drucke werden nicht unterbrochen.')}</span></span>
+          <Switch on={ophEnabled} onChange={setOphEnabled} label={tr('Betriebszeiten')} />
+        </label>
         {ophEnabled && (
           <div className="space-y-1">
             {[tr('Mo'), tr('Di'), tr('Mi'), tr('Do'), tr('Fr'), tr('Sa'), tr('So')].map((label, i) => {
@@ -186,10 +178,10 @@ function FarmSettings() {
               const setDay = (patch) => setOphSchedule(s => s.map((d, j) => j === i ? { ...d, ...patch } : d))
               return (
                 <div key={i} className="flex items-center gap-2">
-                  <button onClick={() => setDay({ enabled: !day.enabled })}
-                    className={`text-xs w-8 h-7 rounded border transition-colors shrink-0 ${day.enabled
-                      ? 'bg-blue-900/40 border-blue-700/60 text-blue-300'
-                      : 'bg-surface-900 border-surface-700 text-surface-600'}`}>{label}</button>
+                  <button onClick={() => setDay({ enabled: !day.enabled })} aria-pressed={day.enabled}
+                    className={`btn btn-sm w-11 !px-0 shrink-0 ${day.enabled
+                      ? 'bg-select text-ink border-edge'
+                      : 'border-line text-sub'}`}>{label}</button>
                   {day.enabled ? (
                     <>
                       <input type="time" value={day.start} onChange={e => setDay({ start: e.target.value })}
@@ -226,7 +218,7 @@ function FarmSettings() {
         <p className="text-[10px] text-surface-700 font-mono">{tr('Generiert eine .3mf mit G28+Z200 — im Sequenzeditor als ⇫ Homing verwenden')}</p>
       </div>
       <div className="flex items-center gap-2">
-        <button onClick={save} disabled={saving} className="btn btn-secondary btn-sm">{tr('Speichern')}</button>
+        <button onClick={save} disabled={saving || !loaded} className="btn btn-secondary btn-sm">{tr('Speichern')}</button>
         {status && (
           <span className={`text-[11px] font-mono ${status.ok ? 'text-emerald-400' : 'text-red-400'}`}>{status.msg}</span>
         )}
@@ -440,12 +432,17 @@ function PowerSettings() {
   const [cost, setCost] = useState({ power_price_eur_kwh: 0.30, machine_rate_eur_h: 0, filament_price_eur_kg: 20, idle_off_min: 0 })
   const [live, setLive] = useState(null)   // { watts, on, energy_kwh } | 'loading'
   const [status, setStatus] = useState(null)
+  // „Speichern“ schreibt Steckdose UND Kosten: beides muss gelesen sein, sonst gingen
+  // die Vorgaben dieses Formulars über die echten Werte.
+  const [plugLoaded, setPlugLoaded] = useState(false)
+  const [costLoaded, setCostLoaded] = useState(false)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
+    const failed = (e) => setStatus({ ok: false, msg: tr('Nicht geladen: {0} — „Speichern“ bleibt gesperrt.', apiError(e)) })
     // Steckdose gehört zum Drucker der Farm — die Farm liest sie dort (auch beim U1).
     loadFarmPrinter().then(async b => {
-      if (!b) return
+      if (!b) { setStatus({ ok: false, msg: tr('Kein Drucker für die Farm konfiguriert') }); return }
       setBambuId(b.id)
       try {
         const s = await deviceSettingsService.getSettings(b.id)
@@ -460,15 +457,19 @@ function PowerSettings() {
           plug_power_entity:  s.data.plug_power_entity ?? '',
           plug_energy_entity: s.data.plug_energy_entity ?? '',
         }))
-      } catch {}
-    }).catch(() => {})
-    autofarmService.getSettings().then(r => setCost({
-      power_price_eur_kwh:   r.data.power_price_eur_kwh ?? 0.30,
-      machine_rate_eur_h:    r.data.machine_rate_eur_h ?? 0,
-      filament_price_eur_kg: r.data.filament_price_eur_kg ?? 20,
-      idle_off_min:          r.data.idle_off_min ?? 0,
-    })).catch(() => {})
-  }, [])
+        setPlugLoaded(true)
+      } catch (e) { failed(e) }
+    }).catch(failed)
+    autofarmService.getSettings().then(r => {
+      setCost({
+        power_price_eur_kwh:   r.data.power_price_eur_kwh ?? 0.30,
+        machine_rate_eur_h:    r.data.machine_rate_eur_h ?? 0,
+        filament_price_eur_kg: r.data.filament_price_eur_kg ?? 20,
+        idle_off_min:          r.data.idle_off_min ?? 0,
+      })
+      setCostLoaded(true)
+    }).catch(failed)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps -- einmal laden
 
   const isHa = cfg.plug_type === 'ha'
   const isHttp = cfg.plug_type === 'tasmota' || cfg.plug_type === 'shelly'
@@ -615,7 +616,7 @@ function PowerSettings() {
       </div>
 
       <div className="flex items-center gap-2">
-        <button onClick={save} disabled={saving} className="btn btn-secondary btn-sm">{tr('Speichern')}</button>
+        <button onClick={save} disabled={saving || !plugLoaded || !costLoaded} className="btn btn-secondary btn-sm">{tr('Speichern')}</button>
         {status && <span className={`text-[11px] font-mono ${status.ok ? 'text-emerald-400' : 'text-red-400'}`}>{status.msg}</span>}
       </div>
     </div>
@@ -630,15 +631,15 @@ const ERROR_CATALOG = [
   // Der nächste Job würde in den laufenden Druck fahren (bis v1.1.44 die Vorgabe).
   { key: 'connection_lost', label: 'Verbindung verloren',          desc: 'Drucker nach mehreren Reconnects nicht erreichbar — der Druck läuft am Gerät weiter', actions: ['pause', 'stop'] },
   { key: 'progress_stall',  label: 'Stillstand / kein Fortschritt', desc: 'Watchdog: kein Druckfortschritt (mögliche Verstopfung)',      actions: ['pause', 'skip', 'stop'] },
-  { key: 'no_slot',         label: 'Kein freies Regalfach',        desc: 'Regal voll — kein Platz für die fertige Platte',              actions: ['pause', 'stop'] },
-  { key: 'ams_unmatched',   label: 'AMS-Festlegung nötig',         desc: 'Kein passendes Filament im AMS gefunden',                     actions: ['pause', 'skip'] },
+  { key: 'no_slot',         label: 'Kein freies Regalfach',        desc: 'Regal voll — kein Platz für die fertige Platte',              actions: ['pause', 'defer', 'stop'] },
+  { key: 'ams_unmatched',   label: 'AMS-Festlegung nötig',         desc: 'Kein passendes Filament im AMS gefunden',                     actions: ['pause', 'defer', 'skip'] },
   // Seit v1.1.60: Die Farm druckt eine Datei mit Crash-Risiko nicht mehr unbeaufsichtigt.
   { key: 'crash_risk',      label: 'Kollisionsgefahr für den Arm',  desc: 'Datei ragt in die Bahn des OTTOeject oder lässt sich nicht prüfen — Vorgabe: nicht drucken', actions: ['skip', 'pause', 'stop', 'ignore'] },
   { key: 'move_timeout',    label: 'Bewegung hängt',               desc: 'OTTOeject meldet die Bewegung nicht als beendet — Arm steht an unbekannter Stelle', actions: ['pause', 'skip', 'stop'] },
 ]
 // Die Vorgaben kommen vom Backend (farm_settings.ERROR_DEFAULTS, eine Quelle). Bis
 // v1.1.44 stand hier eine eigene Kopie, die mit der Zeit auseinanderlief.
-const ACTION_LABEL = { pause: 'Pausieren', skip: 'Job überspringen', stop: 'Farm stoppen', ignore: 'Ignorieren', eject: 'Platte auswerfen & weiter' }
+const ACTION_LABEL = { pause: 'Pausieren', skip: 'Job überspringen', stop: 'Farm stoppen', ignore: 'Ignorieren', eject: 'Platte auswerfen & weiter', defer: 'Job zurückstellen' }
 
 function ErrorStrategy() {
   const { tr } = useLanguage()
@@ -649,6 +650,7 @@ function ErrorStrategy() {
   const [moveTimeout, setMoveTimeout] = useState(180)
   const [saving, setSaving]     = useState(false)
   const [status, setStatus]     = useState(null)
+  const [loaded, setLoaded]     = useState(false)
 
   useEffect(() => {
     autofarmService.getSettings().then(r => {
@@ -660,8 +662,9 @@ function ErrorStrategy() {
       setStrategy({ ...d, ...saved })
       setRetries(r.data.failed_retries ?? 0)
       setMoveTimeout(r.data.move_timeout_s ?? 180)
-    }).catch(e => console.warn('Fehlerstrategie nicht geladen:', e?.message || e))
-  }, [])
+      setLoaded(true)
+    }).catch(e => setStatus({ ok: false, msg: tr('Nicht geladen: {0} — „Speichern“ bleibt gesperrt.', apiError(e)) }))
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps -- einmal laden
 
   const save = async () => {
     setSaving(true); setStatus(null)
@@ -705,6 +708,11 @@ function ErrorStrategy() {
                   </p>
                 </>
               )}
+              {err.actions.includes('defer') && (
+                <p className="text-[10px] text-surface-400 mt-1 leading-snug">
+                  {tr('„Job zurückstellen": Der Job rückt ans Ende der Warteschlange und die Farm druckt den nächsten, der jetzt geht — entschieden wird, bevor sich etwas bewegt.')}
+                </p>
+              )}
               {err.key === 'move_timeout' && (
                 <>
                   <div className="flex items-center gap-1.5 mt-1">
@@ -728,7 +736,7 @@ function ErrorStrategy() {
         ))}
       </div>
       <div className="flex items-center gap-2">
-        <button onClick={save} disabled={saving} className="btn btn-secondary btn-sm">{tr('Speichern')}</button>
+        <button onClick={save} disabled={saving || !loaded} className="btn btn-secondary btn-sm">{tr('Speichern')}</button>
         {status && <span className={`text-[11px] font-mono ${status.ok ? 'text-emerald-400' : 'text-red-400'}`}>{status.msg}</span>}
       </div>
     </div>
@@ -767,6 +775,7 @@ function Configuration() {
   const [haCams, setHaCams]           = useState({})       // { [id]: { url, token, entity, tokenSet } }
   const [haTest, setHaTest]           = useState({})       // { [id]: { ok, detail } | 'loading' }
   const [savingWebcam, setSavingWebcam] = useState(null)
+  const [camLoaded, setCamLoaded]     = useState({})       // { [id]: true } nur nach Erfolg
   const [saving, setSaving]       = useState(false)
   const [error, setError]         = useState(null)
   const [tab, setTab]             = useState('devices')
@@ -787,11 +796,14 @@ function Configuration() {
   }, [])
   const modelLabel = (id) => models.find(m => m.id === id)?.label || id
 
+  const [loadErr, setLoadErr] = useState('')   // sonst läse sich ein Ausfall wie „kein Gerät"
   const load = async () => {
-    const d = await deviceService.listDevices()
+    let d
+    try { d = await deviceService.listDevices() } catch (e) { setLoadErr(apiError(e)); return }
+    setLoadErr('')
     setDevices(d.data)
     // load webcam urls for each device (untere + obere Kamera + Home-Assistant-Kamera)
-    const urls = {}, tops = {}, ha = {}, fans = {}, cams = {}
+    const urls = {}, tops = {}, ha = {}, fans = {}, cams = {}, read = {}
     for (const dev of d.data) {
       try {
         const s = await deviceSettingsService.getSettings(dev.id)
@@ -800,6 +812,7 @@ function Configuration() {
         ha[dev.id]   = { url: s.data.ha_url ?? '', token: '', entity: s.data.ha_camera ?? '', tokenSet: !!s.data.ha_token_set }
         fans[dev.id] = !!s.data.chamber_fan_off
         cams[dev.id] = s.data.camera_type || 'auto'
+        read[dev.id] = true
       } catch { urls[dev.id] = ''; tops[dev.id] = ''; ha[dev.id] = { url: '', token: '', entity: '', tokenSet: false }; fans[dev.id] = false; cams[dev.id] = 'auto' }
     }
     setWebcamUrls(urls)
@@ -807,6 +820,7 @@ function Configuration() {
     setHaCams(ha)
     setFanOff(fans)
     setCamTypes(cams)
+    setCamLoaded(read)
   }
 
   // Bauraumlüftung dauerhaft aus (pro Bambu-Gerät). Optimistisch, bei Fehler zurück.
@@ -953,7 +967,6 @@ function Configuration() {
   }
 
   const handleDelete = async (id) => {
-    if (!(await confirmDialog({ title: tr('Gerät löschen'), message: tr('Dieses Gerät wirklich löschen?'), confirmLabel: tr('Löschen') }))) return
     await deviceService.deleteDevice(id)
     await load()
     window.dispatchEvent(new CustomEvent('printloom:devicesChanged'))
@@ -979,15 +992,8 @@ function Configuration() {
       <PageHeader title={tr('Konfiguration')} />
 
       {/* ── Tabs ─────────────────────────────────────────────────── */}
-      <div className="flex gap-1 border-b border-surface-700">
-        {[['devices', 'Geräte'], ['cameras', 'Kameras'], ['general', 'Allgemein']].map(([id, label]) => (
-          <button key={id} onClick={() => setTab(id)}
-            className={`px-4 py-2 text-sm border-b-2 -mb-px transition-colors ${
-              tab === id ? 'border-blue-500 text-surface-100' : 'border-transparent text-surface-500 hover:text-surface-300'}`}>
-            {tr(label)}
-          </button>
-        ))}
-      </div>
+      <GlideTabs label={tr('Konfiguration')} value={tab} onChange={setTab}
+        options={[{ id: 'devices', label: tr('Geräte') }, { id: 'cameras', label: tr('Kameras') }, { id: 'general', label: tr('Allgemein') }]} />
 
       {/* ── Allgemein: Farm + Regal ──────────────────────────────── */}
       {tab === 'general' && <FarmSettings />}
@@ -1001,10 +1007,8 @@ function Configuration() {
         <div className="flex items-center justify-between mb-4">
           <p className="section-label mb-0">{tr('Geräte')}</p>
           <div className="flex items-center gap-2">
-            <button onClick={() => runDiscover()} disabled={discovering} className="btn btn-ghost btn-sm disabled:opacity-50"
-              title={tr('Netzwerk nach Bambu-Druckern (SSDP) und Klipper/Moonraker durchsuchen')}>
-              {discovering ? tr('Suche…') : tr('🔍 Netzwerk durchsuchen')}
-            </button>
+            <BusyButton busy={discovering} busyLabel={tr('Suche…')} onClick={() => runDiscover()} disabled={discovering} className="btn btn-ghost btn-sm disabled:opacity-50"
+              title={tr('Netzwerk nach Bambu-Druckern (SSDP) und Klipper/Moonraker durchsuchen')}>{<><Icon name="search" /> {tr('Netzwerk durchsuchen')}</>}</BusyButton>
             <button onClick={() => (showForm ? closeForm() : setShowForm(true))} className="btn btn-primary btn-sm">
               {showForm ? tr('Abbrechen') : tr('+ Gerät hinzufügen')}
             </button>
@@ -1042,7 +1046,7 @@ function Configuration() {
             {discovered.bambu?.map((b, i) => (
               <div key={`b${i}`} className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-surface-950 border border-surface-700">
                 <div className="min-w-0">
-                  <p className="text-sm text-surface-200 truncate">🖨 {b.name || 'Bambu Lab'} <span className="text-surface-500 font-mono text-xs">· {b.ip}</span></p>
+                  <p className="text-sm text-surface-200 truncate"><Icon name="printer" /> {b.name || 'Bambu Lab'} <span className="text-surface-500 font-mono text-xs">· {b.ip}</span></p>
                   <p className="text-[11px] text-surface-600 font-mono">
                     {b.serial ? `S/N: ${b.serial}` : tr('Seriennummer nicht ermittelt (Port-Scan) — bitte manuell')}
                     {b.model ? ` · ${b.model}` : ''}
@@ -1054,7 +1058,7 @@ function Configuration() {
             {discovered.klipper?.map((k, i) => (
               <div key={`k${i}`} className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-surface-950 border border-surface-700">
                 <div className="min-w-0">
-                  <p className="text-sm text-surface-200 truncate">{k.kind === 'printer' ? '🖨' : '🦾'} {k.hostname || (k.kind === 'printer' ? 'Snapmaker U1' : 'Klipper / OTTOeject')} <span className="text-surface-500 font-mono text-xs">· {k.ip}:{k.port}</span></p>
+                  <p className="text-sm text-surface-200 truncate"><Icon name={k.kind === 'printer' ? 'printer' : 'arm'} /> {k.hostname || (k.kind === 'printer' ? 'Snapmaker U1' : 'Klipper / OTTOeject')} <span className="text-surface-500 font-mono text-xs">· {k.ip}:{k.port}</span></p>
                   <p className="text-[11px] text-surface-600 font-mono">
                     {k.kind === 'printer' ? tr('Moonraker · Drucker mit Extruder (z. B. Snapmaker U1) — nicht der Arm') : 'Moonraker'}
                   </p>
@@ -1163,15 +1167,15 @@ function Configuration() {
             )}
 
             <div className="flex justify-end">
-              <button type="submit" disabled={saving} className="btn btn-primary">
-                {saving ? tr('Speichert…') : (editId != null ? tr('Änderungen speichern') : tr('Gerät hinzufügen'))}
-              </button>
+              <BusyButton busy={saving} busyLabel={tr('Speichert…')} type="submit" disabled={saving} className="btn btn-primary">{(editId != null ? tr('Änderungen speichern') : tr('Gerät hinzufügen'))}</BusyButton>
             </div>
           </form>
         )}
 
         {/* Device list */}
-        {devices.length === 0 ? (
+        {loadErr ? (
+          <p role="alert" className="text-sm text-red-400 py-6 text-center">{tr('Geräte nicht geladen: {0}', loadErr)}</p>
+        ) : devices.length === 0 ? (
           <p className="text-sm text-surface-500 py-6 text-center">{tr('Noch kein Gerät angelegt')}</p>
         ) : (
           <div className="space-y-3">
@@ -1206,31 +1210,26 @@ function Configuration() {
                         <path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>
                       </svg>
                     </button>
-                    <button onClick={() => handleDelete(device.id)} className="btn-icon" title={tr('Gerät löschen')}>
+                    <HoldButton compact className="btn-icon" targetKey={device.id} onConfirm={() => handleDelete(device.id)}
+                      aria-label={tr('Gerät löschen')} hint={tr('„{0}“ wird aus der Geräteliste entfernt.', device.name)}>
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                         <polyline points="3 6 5 6 21 6"/>
                         <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
                       </svg>
-                    </button>
+                    </HoldButton>
                   </div>
                 </div>
                 {/* Bauraumlüfter dauerhaft aus — nur für Bambu-Drucker (X1C mit Bauraumlüftung).
                     Prüft im 5-s-Takt über die MQTT-Verbindung, ob der Lüfter läuft, und schaltet ihn aus. */}
                 {device.device_type === 'bambu_lab' && (
-                  <div className="flex items-center gap-3 px-4 py-2.5 mt-1 rounded-lg bg-surface-900/60 border border-surface-700">
-                    <button
-                      onClick={() => toggleFanOff(device.id)}
-                      aria-pressed={!!fanOff[device.id]}
-                      title={tr('Bauraumlüftung dauerhaft ausgeschaltet halten')}
-                      className={`w-10 h-6 rounded-full transition-colors relative shrink-0 ${fanOff[device.id] ? 'bg-blue-600' : 'bg-surface-700'}`}
-                    >
-                      <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all ${fanOff[device.id] ? 'left-[18px]' : 'left-0.5'}`} />
-                    </button>
-                    <div className="min-w-0">
-                      <p className={`text-sm ${fanOff[device.id] ? 'text-blue-300' : 'text-surface-300'}`}>{tr('🌀 Bauraumlüftung dauerhaft aus')}</p>
-                      <p className="text-[11px] text-surface-600">{tr('Prüft laufend über die MQTT-Verbindung und schaltet den Bauraumlüfter (P3) aus, sobald er anläuft.')}</p>
-                    </div>
-                  </div>
+                  <label className="flex items-center gap-3 px-4 py-2.5 mt-1 rounded-lg bg-surface-900/60 border border-surface-700 cursor-pointer">
+                    <Switch on={!!fanOff[device.id]} onChange={() => toggleFanOff(device.id)}
+                      label={tr('Bauraumlüftung dauerhaft aus')} />
+                    <span className="min-w-0">
+                      <span className={`block text-sm ${fanOff[device.id] ? 'text-blue-300' : 'text-surface-300'}`}>{tr('Bauraumlüftung dauerhaft aus')}</span>
+                      <span className="block text-[11px] text-surface-600">{tr('Prüft laufend über die MQTT-Verbindung und schaltet den Bauraumlüfter (P3) aus, sobald er anläuft.')}</span>
+                    </span>
+                  </label>
                 )}
                 {testResults[device.id] && <TestResultBar result={testResults[device.id]} />}
               </div>
@@ -1244,20 +1243,13 @@ function Configuration() {
       {tab === 'cameras' && (
         <div className="card space-y-3">
           <p className="section-label">{tr('Kamera')}</p>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={toggleCamera}
-              disabled={camDisabled === null}
-              aria-pressed={!!camDisabled}
-              title={tr('Kamera komplett deaktivieren (Energiesparmodus)')}
-              className={`w-10 h-6 rounded-full transition-colors relative shrink-0 disabled:opacity-50 ${camDisabled ? 'bg-red-600' : 'bg-surface-700'}`}
-            >
-              <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all ${camDisabled ? 'left-[18px]' : 'left-0.5'}`} />
-            </button>
+          <label className="flex items-center gap-3 min-h-[44px] cursor-pointer">
+            <Switch on={!!camDisabled} onChange={toggleCamera} disabled={camDisabled === null}
+              label={tr('Kamera komplett deaktivieren (Energiesparmodus)')} />
             <span className={`text-sm ${camDisabled ? 'text-red-300' : 'text-surface-300'}`}>
               {camDisabled ? tr('Kamera ist komplett deaktiviert (Energiesparmodus)') : tr('Kamera komplett deaktivieren (Energiesparmodus)')}
             </span>
-          </div>
+          </label>
           <p className="text-xs text-surface-500">
             {tr('Schaltet den Kamera-Transcoder (ffmpeg) vollständig ab — Live-Bild und Drucker-Snapshots sind dann aus. Empfohlen für schwache Geräte wie Raspberry Pi: der Live-Stream kostet sonst mehrere CPU-Kerne. Externe Webcams (HTTP-URL) funktionieren weiter. Bei Neuinstallationen ist die Kamera standardmäßig deaktiviert.')}
           </p>
@@ -1314,7 +1306,7 @@ function Configuration() {
               {/* Home-Assistant-Kamera (eingebaute X1C-Cam, Firmware ≥01.11). */}
               <div className="mt-1 pt-2 border-t border-surface-700 space-y-2">
                 <p className="text-[11px] text-surface-500 font-medium">
-                  {tr('🏠 X1C-Kamera über Home Assistant')}
+                  <Icon name="home" /> {tr('X1C-Kamera über Home Assistant')}
                   <span className="text-surface-600 font-normal">{tr(' — für die eingebaute Cam (oben). Wird in AutoFarm automatisch als „Oben"-Kamera genutzt.')}</span>
                 </p>
                 <div className="flex items-center gap-2">
@@ -1350,17 +1342,18 @@ function Configuration() {
                     : haTest[bambu.id]
                       ? <span className={`text-[10px] ${haTest[bambu.id].ok ? 'text-green-400' : 'text-red-400'}`}>{haTest[bambu.id].detail}</span>
                       : <span className="text-[10px] text-surface-600">{tr('erst speichern, dann testen')}</span>}
-                  <button onClick={async () => {
+                  <HoldButton onConfirm={async () => {
                     // HA komplett entfernen (inkl. gespeichertem Token → ha_token: null löscht serverseitig).
                     try {
                       await deviceSettingsService.updateSettings(bambu.id, { ha_url: '', ha_camera: '', ha_token: null })
                       setHaCams(prev => ({ ...prev, [bambu.id]: { url: '', entity: '', token: '', tokenSet: false } }))
                       setHaTest(prev => ({ ...prev, [bambu.id]: null }))
                       window.dispatchEvent(new CustomEvent('printloom:cameraSettingsSaved', { detail: { source: 'configuration' } }))
-                    } catch (e) { console.error(e) }
-                  }} className="btn btn-ghost btn-sm text-xs ml-auto text-red-400/80 hover:text-red-300">
+                    } catch (e) { console.error(e); throw e }   // HoldButton zeigt die Meldung
+                  }} className="btn btn-hold btn-sm ml-auto" targetKey={bambu.id}
+                    hint={tr('Adresse und Zugang der HA-Kamera werden gelöscht.')}>
                     {tr('HA-Kamera entfernen')}
-                  </button>
+                  </HoldButton>
                 </div>
               </div>
 
@@ -1383,10 +1376,13 @@ function Configuration() {
                     window.dispatchEvent(new CustomEvent('printloom:cameraSettingsSaved', { detail: { source: 'configuration' } }))
                   } catch(e) { console.error(e) }
                   finally { setSavingWebcam(null) }
-                }} disabled={savingWebcam === bambu.id} className="btn btn-ghost btn-sm flex-shrink-0 text-xs">
+                }} disabled={savingWebcam === bambu.id || !camLoaded[bambu.id]} className="btn btn-ghost btn-sm flex-shrink-0 text-xs">
                   {savingWebcam === bambu.id ? '...' : tr('Speichern')}
                 </button>
               </div>
+              {!camLoaded[bambu.id] && (
+                <p className="text-[10px] text-red-400">{tr('Kamera-Einstellungen nicht geladen — „Speichern“ bleibt gesperrt.')}</p>
+              )}
             </>
           )}
         </div>

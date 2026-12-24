@@ -1,6 +1,9 @@
-"""Kompakt-Regal (seit v1.1.80): 16 mm Fachabstand, 24 Fächer, kein Magazin.
+"""Kompakt-Regal (seit v1.1.80): 16 mm Fachabstand, kein Magazin.
 
-So hat Alex es beschrieben (18.11.2026):
+Vorgabe sind 23 Fächer (365 mm Z-Weg). Die Beispiele rechnen mit einem Regal mit 24:
+Solche Regale gibt es, sie müssen weiter funktionieren.
+
+So ist es festgelegt (18.11.2026):
 - FACH 1 IST OBEN, die Nummern zählen nach unten (seit v1.1.81).
 - Leere Platten liegen in Regal 3 (bei 18 Platten in den Fächern 1–18, also oben);
   gegriffen wird die oberste, sie wird mit dem Magnet-Greifer angehoben und herausgezogen.
@@ -33,11 +36,29 @@ def ablegen(data, slot, hoehe):
 
 # ── Konfiguration ───────────────────────────────────────────────────────────
 
-def test_kompakt_hat_kein_magazin_und_24_faecher():
+def test_kompakt_hat_kein_magazin_und_behaelt_24_faecher():
     data = kompakt()
     assert data["rack_type"] == "compact"
     assert data["magazine_slot"] == 0
     assert data["slots_per_rack"] == 24 and "3-24" in data["slots"]
+
+
+def test_ohne_fachzahl_gilt_die_vorgabe_23():
+    data = kompakt()
+    del data["slots_per_rack"]
+    assert rack_logic.DEFAULT_COMPACT_SLOTS == 23
+    assert max(s for _, s in rack_logic.compact_fill_order(data)) == 23
+
+
+@pytest.mark.parametrize("spr", [20, 24, 40])
+def test_gespeichertes_regal_behaelt_beim_laden_seine_fachzahl(tmp_path, monkeypatch, spr):
+    monkeypatch.setattr(rack_store, "SLOTS_PATH", str(tmp_path / "rack_slots.json"))
+    data = kompakt(spr=spr, platten=18)
+    ablegen(data, f"1-{spr}", 8)
+    rack_store.save(data)
+    geladen = rack_store.load()
+    assert geladen["slots_per_rack"] == spr and len(geladen["slots"]) == 3 * spr
+    assert geladen["slots"][f"1-{spr}"]["status"] == "done"
 
 
 def test_unbekannte_bauart_wird_abgelehnt():
@@ -307,3 +328,86 @@ def test_zurueck_auf_standard_geht():
     data = kompakt()
     rack_store.apply_config(data, {"rack_type": "standard", "slots_per_rack": 6, "magazine_slot": 7})
     assert not rack_logic.is_compact(data) and data["magazine_slot"] == 7
+
+
+# ── Gleiche Fälle wie compactRack.test.js, je Fachzahl ──────────────────────
+
+FACHZAHLEN = [20, 23, 24, 40]
+
+
+@pytest.mark.parametrize("spr", FACHZAHLEN)
+def test_fachwahl_am_letzten_fach_und_bei_vollem_regal(spr):
+    data = kompakt(spr=spr)
+    assert rack_logic.compact_store_slot(data, 8) == "1-1"
+    ablegen(data, f"1-{spr - 1}", 8)
+    assert rack_logic.compact_store_slot(data, 8) == f"1-{spr}"
+    assert rack_logic.compact_store_slot(data, 30) == "2-1"
+    ablegen(data, f"1-{spr}", 8)
+    assert rack_logic.compact_store_slot(data, 8) == "2-1"
+    eins = kompakt(nr=1, spr=spr)
+    ablegen(eins, f"1-{spr}", 8)
+    assert rack_logic.compact_store_slot(eins, 8) is None
+
+
+@pytest.mark.parametrize("spr", FACHZAHLEN)
+def test_auffuellen_bis_das_regal_voll_ist(spr):
+    data = kompakt(nr=1, spr=spr)
+    for fach in range(1, spr + 1):
+        assert rack_logic.compact_store_slot(data, 8) == f"1-{fach}"
+        ablegen(data, f"1-{fach}", 8)
+    assert rack_logic.compact_store_slot(data, 8) is None
+
+
+@pytest.mark.parametrize("spr", FACHZAHLEN)
+def test_oben_zu_hoechster_druck_je_fachzahl(spr):
+    data = kompakt(spr=spr, top_open=False)
+    assert rack_logic.compact_store_slot(data, spr * 16 - 8) == f"1-{spr}"
+    assert rack_logic.compact_store_slot(data, spr * 16 - 7) is None
+    assert rack_logic.compact_storable(spr * 16 - 8, data)["max_height_mm"] == spr * 16 - 8
+
+
+@pytest.mark.parametrize("spr", FACHZAHLEN)
+def test_plattenquelle_je_fachzahl(spr):
+    data = kompakt(spr=spr, platten=spr + 1)          # Regal 3 voll, eine in Regal 2
+    assert rack_logic.plate_source(data) == (3, 1, False)
+    for fach in range(1, spr + 1):
+        data["slots"][f"3-{fach}"]["empty_plate"] = False
+    assert rack_logic.plate_source(data) == (2, 1, False)
+
+
+def test_fach_23_liegt_22_abstaende_unter_fach_1():
+    g = motion.apply_rack_config(geometrie(), kompakt(spr=23))
+    z = 400 - 22 * 16
+    assert motion.slot_position(g, 1, 23)[2] == z
+    assert f"G1 Z{z} F1000" in motion.build_op(g, "grab", rack=3, slot=23, check=False)
+    assert f"Z{z + 5}" in motion.build_op(g, "store", rack=1, slot=23, check=False)
+
+
+# ── Verkleinern 24 → 23 über die API ────────────────────────────────────────
+
+@pytest.mark.parametrize("fach, inhalt", [
+    ("1-24", {"status": "done", "object_height_mm": 8}),
+    ("3-24", {"empty_plate": True}),
+])
+def test_verkleinern_ueber_belegtes_fach_24_gibt_409_und_loescht_nichts(api, fach, inhalt):
+    client, _ = api
+    assert client.put("/api/rack-manager/config", json={
+        "num_racks": 3, "slots_per_rack": 24, "slot_height_mm": 16,
+        "rack_type": "compact"}).status_code == 200
+    with rack_store.edit() as data:
+        data["slots"][fach].update(inhalt)
+    vorher = rack_store.load()
+    r = client.put("/api/rack-manager/config", json={"slots_per_rack": 23})
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["slots"] == [fach]
+    nachher = rack_store.load()
+    assert nachher == vorher
+    assert nachher["slots_per_rack"] == 24 and len(nachher["slots"]) == 72
+
+
+def test_verkleinern_mit_leerem_fach_24_geht(api):
+    client, _ = api
+    client.put("/api/rack-manager/config", json={"slots_per_rack": 24, "rack_type": "compact"})
+    r = client.put("/api/rack-manager/config", json={"slots_per_rack": 23})
+    assert r.status_code == 200, r.text
+    assert r.json()["slots_per_rack"] == 23 and "1-24" not in rack_store.load()["slots"]

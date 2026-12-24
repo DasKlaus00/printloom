@@ -1,11 +1,13 @@
 import { useState, useEffect, useCallback } from 'react'
+import { pushToast } from '../services/toast'
 import ColorDot from '../components/ColorDot'
-import { PageTitle } from '../components/PageHeader'
+import PageHeader from '../components/PageHeader'
 import { filamentService, deviceService, printerService } from '../services/api'
 import { learnFromAms } from '../services/amsLearn'
 import { useAutoRefresh } from '../services/useAutoRefresh'
 import { useLanguage } from '../services/i18n'
-import { confirmDialog } from '../services/confirm'
+import HoldButton from '../components/HoldButton'
+import BusyButton from '../components/BusyButton'
 
 const MATERIALS = [
   'Alle', 'PLA Basic', 'PLA Matte', 'PLA Silk', 'PLA Sparkle', 'PLA Marble',
@@ -18,6 +20,7 @@ function ColorSwatch({ hex, size = 'md' }) {
 }
 
 function FilamentCard({ f, isCustom, onEdit, onDelete }) {
+  const { tr } = useLanguage()
   return (
     <div className="flex items-center gap-3 px-3 py-2 rounded-lg bg-surface-900/50 border border-surface-700 hover:border-surface-600 transition-colors group">
       <ColorSwatch hex={f.color_hex} />
@@ -29,9 +32,11 @@ function FilamentCard({ f, isCustom, onEdit, onDelete }) {
         <span className="text-[10px] font-mono text-surface-600 shrink-0 hidden sm:block">{f.article}</span>
       )}
       {isCustom && (
-        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-          <button onClick={() => onEdit(f)} className="text-surface-600 hover:text-blue-400 text-xs px-1">✎</button>
-          <button onClick={() => onDelete(f)} className="text-surface-600 hover:text-red-400 text-xs px-1">×</button>
+        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity shrink-0">
+          <button onClick={() => onEdit(f)} className="btn-icon" aria-label={tr('Filament bearbeiten')}>✎</button>
+          <HoldButton compact className="btn-icon" targetKey={f.id} onConfirm={() => onDelete(f)}
+            aria-label={tr('Filament löschen')}
+            hint={tr('„{0}“ wird gelöscht.', [f.brand, f.material, f.name || f.color_hex].filter(Boolean).join(' · '))}>×</HoldButton>
         </div>
       )}
     </div>
@@ -105,7 +110,6 @@ export default function FilamentLibrary() {
   const [showForm, setShowForm]     = useState(false)
   const [editEntry, setEditEntry]   = useState(null)
   const [editIdx, setEditIdx]       = useState(null)
-  const [feedback, setFeedback]     = useState(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -114,7 +118,7 @@ export default function FilamentLibrary() {
       setBuiltin(r.data.builtin ?? [])
       setCustom(r.data.custom ?? [])
     } catch {
-      setFeedback({ ok: false, msg: tr('Fehler beim Laden') })
+      pushToast(tr('Fehler beim Laden'), 'error')
     } finally {
       setLoading(false)
     }
@@ -124,11 +128,6 @@ export default function FilamentLibrary() {
   // z. B. nach AMS-Lernen im Hintergrund; kein F5 mehr nötig.
   useAutoRefresh(load, 0)
 
-  useEffect(() => {
-    if (!feedback) return
-    const t = setTimeout(() => setFeedback(null), 3000)
-    return () => clearTimeout(t)
-  }, [feedback])
 
   const filter = (list) => list.filter(f => {
     const matchMat = filterMat === 'Alle' || f.material === filterMat
@@ -142,9 +141,9 @@ export default function FilamentLibrary() {
       await filamentService.addCustom(data)
       await load()
       setShowForm(false)
-      setFeedback({ ok: true, msg: tr('Filament hinzugefügt.') })
+      pushToast(tr('Filament hinzugefügt.'), 'success')
     } catch {
-      setFeedback({ ok: false, msg: tr('Fehler beim Speichern') })
+      pushToast(tr('Fehler beim Speichern'), 'error')
     }
   }
 
@@ -153,22 +152,19 @@ export default function FilamentLibrary() {
       await filamentService.updateCustom(editIdx, data)   // editIdx = ID des Filaments
       await load()
       setEditEntry(null); setEditIdx(null)
-      setFeedback({ ok: true, msg: tr('Filament aktualisiert.') })
+      pushToast(tr('Filament aktualisiert.'), 'success')
     } catch {
-      setFeedback({ ok: false, msg: tr('Fehler beim Speichern') })
+      pushToast(tr('Fehler beim Speichern'), 'error')
     }
   }
 
   const handleDelete = async (f) => {
-    // Die Rückfrage nennt das Filament: Bis v1.1.63 traf „×" mit Filter ein anderes.
-    const label = [f.brand, f.material, f.name || f.color_hex].filter(Boolean).join(' · ')
-    if (!(await confirmDialog({ title: tr('Filament löschen'), message: tr('„{0}“ wirklich löschen?', label), confirmLabel: tr('Löschen') }))) return
     try {
       await filamentService.deleteCustom(f.id)
       await load()
-      setFeedback({ ok: true, msg: tr('Gelöscht.') })
+      pushToast(tr('Gelöscht.'), 'success')
     } catch {
-      setFeedback({ ok: false, msg: tr('Fehler beim Löschen') })
+      pushToast(tr('Fehler beim Löschen'), 'error')
     }
   }
 
@@ -178,7 +174,7 @@ export default function FilamentLibrary() {
     try {
       const d = await deviceService.listDevices()
       const bambu = (d.data ?? []).find(x => x.device_type === 'bambu_lab')
-      if (!bambu) { setFeedback({ ok: false, msg: tr('Kein Bambu Lab Gerät konfiguriert') }); return }
+      if (!bambu) { pushToast(tr('Kein Bambu Lab Gerät konfiguriert'), 'error'); return }
       const r = await printerService.getStatus(bambu.id)
       const slots = []
       for (const unit of (r.data?.ams?.ams ?? [])) {
@@ -187,27 +183,24 @@ export default function FilamentLibrary() {
           if (type) slots.push({ type, color: (tray.tray_color || '').replace('#', '').slice(0, 6) })
         }
       }
-      if (!slots.length) { setFeedback({ ok: false, msg: tr('Kein AMS erkannt — Drucker offline oder keine Spulen?') }); return }
+      if (!slots.length) { pushToast(tr('Kein AMS erkannt — Drucker offline oder keine Spulen?'), 'error'); return }
       const added = await learnFromAms(slots)
       await load()
-      setFeedback({ ok: true, msg: added.length ? tr('{0} aus dem AMS hinzugefügt', added.length) : tr('AMS bereits aktuell ({0} Spulen)', slots.length) })
+      pushToast(added.length ? tr('{0} aus dem AMS hinzugefügt', added.length) : tr('AMS bereits aktuell ({0} Spulen)', slots.length), 'success')
     } catch {
-      setFeedback({ ok: false, msg: tr('AMS konnte nicht gelesen werden') })
+      pushToast(tr('AMS konnte nicht gelesen werden'), 'error')
     } finally {
       setRefreshing(false)
     }
   }
 
   const handleClearAll = async () => {
-    if (!(await confirmDialog({ title: tr('Alle Filamente löschen'),
-      message: tr('Die gesamte Filament-Bibliothek leeren? Sie wird danach automatisch wieder aus dem aktiven AMS gelernt.'),
-      confirmLabel: tr('Alle löschen') }))) return
     try {
       await filamentService.clearCustom()
       await load()
-      setFeedback({ ok: true, msg: tr('Bibliothek geleert.') })
+      pushToast(tr('Bibliothek geleert.'), 'success')
     } catch {
-      setFeedback({ ok: false, msg: tr('Fehler beim Löschen') })
+      pushToast(tr('Fehler beim Löschen'), 'error')
     }
   }
 
@@ -229,19 +222,8 @@ export default function FilamentLibrary() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div>
-        <PageTitle className="mb-1">{tr('Filamente')}</PageTitle>
-        <p className="text-sm text-surface-500 mt-0.5">
-          {tr('Automatisch aus dem aktiven AMS gelernt + manuell · {0} Filament(e)', custom.length)}
-        </p>
-      </div>
-
-      {/* Feedback */}
-      {feedback && (
-        <div className={`text-xs px-3 py-2 rounded-lg border ${feedback.ok ? 'bg-emerald-950/30 border-emerald-800/40 text-emerald-300' : 'bg-red-950/30 border-red-800/40 text-red-300'}`}>
-          {feedback.msg}
-        </div>
-      )}
+      <PageHeader title={tr('Filamente')}
+        subtitle={tr('Automatisch aus dem aktiven AMS gelernt + manuell · {0} Filament(e)', custom.length)} />
 
       {/* Search + Filter */}
       <div className="flex flex-wrap gap-2 items-center">
@@ -256,9 +238,9 @@ export default function FilamentLibrary() {
             <button
               key={m}
               onClick={() => setFilterMat(m)}
-              className={`text-xs px-2 py-0.5 rounded-full border transition-colors ${
+              className={`hit text-xs px-2 rounded-full border transition-colors ${
                 filterMat === m
-                  ? 'border-blue-600/80 bg-blue-900/30 text-blue-300'
+                  ? 'bg-select text-ink border-edge'
                   : 'border-surface-700/50 text-surface-500 hover:text-surface-300'
               }`}
             >{tr(m)}</button>
@@ -273,13 +255,12 @@ export default function FilamentLibrary() {
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <p className="section-label">{tr('Filamente (AMS + manuell)')}</p>
           <div className="flex items-center gap-2">
-            <button onClick={refreshFromAms} disabled={refreshing} className="btn btn-ghost btn-sm text-xs">
-              {refreshing ? tr('Lese AMS…') : tr('↻ Aus AMS aktualisieren')}
-            </button>
+            <BusyButton busy={refreshing} busyLabel={tr('Lese AMS…')} onClick={refreshFromAms} disabled={refreshing} className="btn btn-ghost btn-sm text-xs">{tr('↻ Aus AMS aktualisieren')}</BusyButton>
             {custom.length > 0 && (
-              <button onClick={handleClearAll} className="btn btn-ghost btn-sm text-xs text-red-400 hover:text-red-300">
+              <HoldButton onConfirm={handleClearAll} targetKey={`alle:${custom.length}`}
+                hint={tr('Die gesamte Filament-Bibliothek wird geleert. Danach wird sie wieder aus dem aktiven AMS gelernt.')}>
                 {tr('Alle löschen')}
-              </button>
+              </HoldButton>
             )}
             <button
               onClick={() => { setShowForm(true); setEditEntry(null); setEditIdx(null) }}

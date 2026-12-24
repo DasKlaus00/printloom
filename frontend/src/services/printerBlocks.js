@@ -62,3 +62,15 @@ export function withConfirmReset(patch) {
   if (!patch || 'confirmed_for' in patch) return patch
   return Object.keys(patch).some(k => MOTION_KEYS.includes(k)) ? { ...patch, confirmed_for: null } : patch
 }
+
+/* Eigenen G-code eines Druckers setzen (`text`) oder löschen (null). Auch das ist eine
+   geänderte Bewegung: Die Bestätigung wird zurückgenommen (bis v1.1.93 blieb sie). */
+export function setPrinterOverride(ps, pid, op, text) {
+  return ps.map(p => {
+    if (p.id !== pid) return p
+    const gcode_override = { ...(p.gcode_override || {}) }
+    if (text == null) delete gcode_override[op]
+    else gcode_override[op] = text
+    return { ...p, ...withConfirmReset({ gcode_override }) }
+  })
+}

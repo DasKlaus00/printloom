@@ -46,6 +46,9 @@ one unattended, with live status, cameras and ETA in a clean web UI.
   print right after slicing against your farm (arm collision zone, rack height, spools),
   sends it to the queue with Orca's own *Send* button and shows farm and printer in a
   Printloom tab inside Orca.
+- **AI access (MCP)** — connect Claude Code or another AI program: read status, queue, rack
+  and camera, upload and queue prints, start and stop the farm. Off by default (see
+  [AI access](#ai-access-mcp)).
 - **Backup / restore** — credentials (access codes, tokens) only on request and
   optionally password-encrypted; multi-language UI, downloadable language packs.
 
@@ -61,7 +64,7 @@ one unattended, with live status, cameras and ETA in a clean web UI.
   moves as G-code. The farm only starts once the U1's arm positions are measured in the
   Printer tab and confirmed. Not yet tested on real hardware.
 - **OTTOeject** running Klipper/Moonraker (the auto-ejector). Racks: the original holders
-  (55 mm per slot, magazine on top) or the **compact rack** (16 mm per slot, 24 slots,
+  (55 mm per slot, magazine on top) or the **compact rack** (16 mm per slot, 23 slots,
   no magazine, magnet gripper — set up in the setup wizard).
 - A host for Printloom: anything that runs Docker (a small x86/ARM box, NUC, Pi 4/5, a
   Proxmox LXC), a Windows PC (native app, see below) or a Linux box without Docker
@@ -115,6 +118,10 @@ background update**. In the **System** page you can:
 
 To pick the beta channel from the CLI instead: `PRINTLOOM_CHANNEL=beta docker compose up -d`.
 
+The switch in the web UI does not edit your compose file: a later `docker compose up -d`
+uses `PRINTLOOM_CHANNEL` again (default `latest`) and would downgrade a beta without asking.
+To stay on beta, replace `${PRINTLOOM_CHANNEL:-latest}` in the `image` line with `beta`.
+
 If you prefer not to give the app Docker access, remove the `docker.sock` mount from
 the `printloom` service — updating then needs a manual `docker compose pull && docker compose up -d`.
 
@@ -151,6 +158,12 @@ reverse proxy must pass the browser's `Host` on, including the port (nginx:
 only be shown in an iframe on its own pages; for Home Assistant, set
 `PRINTLOOM_FRAME_ANCESTORS` (e.g. `https://ha.example.com`).
 
+The key for [AI access](#ai-access-mcp) only protects the AI endpoint `/api/mcp`. *Read only*
+limits the tools offered there; it is not a login for Printloom. If your proxy asks for a
+login, exempt only `/api/mcp` and `/api/mcp/upload` for the AI program (uploads use a random
+one-time link); mode and key are managed elsewhere. An AI program that can run commands on a
+computer in your LAN could call the rest of the API like any other device there.
+
 ### Securing the OTTOeject
 
 Moonraker on the OTTOeject accepts commands without a login from every address listed
@@ -180,6 +193,24 @@ Do not forward Moonraker's port (7125) to the internet.
   entity and a long-lived token (Configuration → Cameras; the token stays on the server).
 - **Weak hosts** (Raspberry Pi Zero/3): converting the X1 stream takes a full CPU. Turn
   the camera off under Configuration → Cameras → "Kamera komplett deaktivieren".
+
+### AI access (MCP)
+
+1. **System → AI access:** choose *Read only* or *Read and control*, then *Create key*.
+2. Claude Code: run the command shown there in a terminal, e.g.
+   `claude mcp add --transport http --scope user printloom http://<host>:8000/api/mcp --header "Authorization: Bearer <KEY>"`.
+   Other programs: Streamable HTTP with the same address and header (the JSON is shown too).
+3. Ask, for example: *“What is the farm doing?”* or *“Upload bracket.gcode.3mf and queue it twice.”*
+
+The AI works through the same checks as the interface. It cannot release an emergency stop,
+confirm that the gripper or bed is empty, resume a pause set by a person, send G-code, move
+the arm by hand, change settings or delete files. Uploading needs an AI program that can run
+`curl` (Claude Code can). Everything the AI reads, including file names, log and camera image,
+goes to the provider of your AI program. If a proxy already uses the `Authorization` header,
+send the key as `X-Printloom-Key`.
+
+For your own scripts there is a REST API: `http://<host>:8000/openapi.json`, readable at
+`http://<host>:8000/docs` (that page loads its viewer from the internet).
 
 ### OrcaSlicer plugin
 

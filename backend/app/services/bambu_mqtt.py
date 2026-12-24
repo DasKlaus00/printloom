@@ -137,10 +137,19 @@ class BambuLabMQTT:
         dem Reconnect erneut. Ein „Druck starten", das Printloom als gescheitert
         gemeldet hat, käme so Minuten später doch noch an, oder ein altes „pause"
         mitten in den nächsten Druck. Wer False meldet, muss den Befehl auch
-        zurücknehmen. Nutzt pahos interne Ablage (paho 2.x: _out_messages)."""
+        zurücknehmen. Nutzt pahos interne Ablage (paho 2.x: _out_messages).
+
+        Wartete die Nachricht schon auf ihr PUBACK, belegt sie einen von pahos 20
+        Sendeplätzen. Den gibt nur das PUBACK zurück, und das findet die Nachricht nach
+        dem Herausnehmen nicht mehr: Nach 20 Fällen ging nichts mehr raus, auch keine
+        Pause. Darum den Zähler hier selbst senken."""
         try:
             with self.client._out_message_mutex:
-                self.client._out_messages.pop(mid, None)
+                msg = self.client._out_messages.pop(mid, None)
+                if getattr(msg, "qos", 0) > 0 and msg.state in (
+                        mqtt.mqtt_ms_wait_for_puback, mqtt.mqtt_ms_wait_for_pubrec):
+                    self.client._inflight_messages -= 1
+                    self.client._update_inflight()
         except AttributeError as e:
             logger.warning(f"Unacknowledged MQTT command not withdrawn (paho version?): {e}")
 

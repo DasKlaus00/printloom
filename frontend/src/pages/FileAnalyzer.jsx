@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import ColorDot from '../components/ColorDot'
-import { PageTitle } from '../components/PageHeader'
+import PageHeader from '../components/PageHeader'
 import { apiError } from '../services/apiError'
 import { fileService } from '../services/api'
 import { useLanguage } from '../services/i18n'
@@ -294,12 +294,8 @@ function FileAnalyzer() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <PageTitle className="mb-1">{tr('Datei-Analyse')}</PageTitle>
-        <p className="text-sm text-surface-500">
-          {tr('Slicing-Metadaten, Temperaturen, Filamente und AMS-Mapping aus .3mf / .gcode extrahieren. Zwei Dateien gleichzeitig wählen für Side-by-Side-Vergleich — Unterschiede werden orange hervorgehoben.')}
-        </p>
-      </div>
+      <PageHeader title={tr('Datei-Analyse')}
+        subtitle={tr('Slicing-Metadaten, Temperaturen, Filamente und AMS-Mapping aus .3mf / .gcode extrahieren. Zwei Dateien gleichzeitig wählen für Side-by-Side-Vergleich — Unterschiede werden orange hervorgehoben.')} />
 
       {/* File selector */}
       <div className="card">

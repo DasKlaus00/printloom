@@ -1,4 +1,6 @@
+import threading
 import uuid
+from functools import wraps
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import Optional
@@ -8,6 +10,20 @@ from app.paths import db_path
 router = APIRouter()
 
 CUSTOM_PATH = db_path("filaments_custom.json")
+
+# Die Endpunkte laufen im Threadpool. storage sperrt nur das einzelne Lesen bzw.
+# Schreiben; fällt das AMS-Lernen (alle 60 s) mit einem Hinzufügen zusammen, ging sonst
+# ein Eintrag verloren.
+_LOCK = threading.RLock()
+
+
+def _locked(fn):
+    """Lesen, Ändern und Speichern eines Endpunkts als EIN Schritt."""
+    @wraps(fn)
+    def run(*args, **kwargs):
+        with _LOCK:
+            return fn(*args, **kwargs)
+    return run
 
 # ── Bambu Lab built-in catalog ─────────────────────────────────────────────
 BUILTIN_CATALOG = [
@@ -195,10 +211,11 @@ def _key(material, color) -> tuple:
 def list_filaments():
     # Kein eingebauter Katalog mehr — die Bibliothek besteht NUR aus dem, was aus dem
     # aktiven AMS gelernt oder manuell hinzugefügt wurde.
-    return {
-        "builtin": [],
-        "custom": _load_custom(),
-    }
+    with _LOCK:          # auch Lesen schreibt ggf. (IDs für den Altbestand)
+        return {
+            "builtin": [],
+            "custom": _load_custom(),
+        }
 
 
 class LearnPayload(BaseModel):
@@ -206,6 +223,7 @@ class LearnPayload(BaseModel):
 
 
 @router.post("/learn")
+@_locked
 def learn_filaments(payload: LearnPayload):
     """Aus dem aktiven AMS lernen: jede neue Material+Farbe-Kombination der Bibliothek
     hinzufügen. Gibt die NEU hinzugefügten zurück (für die Notification „… hinzugefügt")."""
@@ -232,6 +250,7 @@ def learn_filaments(payload: LearnPayload):
 
 
 @router.delete("/custom")
+@_locked
 def clear_custom():
     """Alle Filamente löschen (Bibliothek leeren) — wird danach neu aus dem AMS gelernt."""
     _save_custom([])
@@ -239,6 +258,7 @@ def clear_custom():
 
 
 @router.post("/custom")
+@_locked
 def add_custom(f: CustomFilament):
     custom = _load_custom()
     entry = {"id": _new_id(), **f.model_dump(), "source": "manual"}
@@ -248,6 +268,7 @@ def add_custom(f: CustomFilament):
 
 
 @router.put("/custom/id/{fid}")
+@_locked
 def update_custom(fid: str, f: CustomFilament):
     """Ein Filament über seine ID ändern; ID und Herkunft (AMS/manuell) bleiben.
     Bis v1.1.63 über die Listen-Position, und „source" fiel beim Speichern weg."""
@@ -259,6 +280,7 @@ def update_custom(fid: str, f: CustomFilament):
 
 
 @router.delete("/custom/id/{fid}")
+@_locked
 def delete_custom(fid: str):
     custom = _load_custom()
     removed = custom.pop(_find(custom, fid))

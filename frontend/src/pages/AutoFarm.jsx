@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
-import { PageTitle } from '../components/PageHeader'
+import PageHeader from '../components/PageHeader'
 import { createPortal } from 'react-dom'
 import { apiError } from '../services/apiError'
 import { withBase } from '../services/basePath'
@@ -11,19 +11,26 @@ import {
 } from '../services/dashboardLayout'
 import { parseSlotKey, slotsNeeded, autoSlot, slotTolerance, slotForRow } from '../services/rackUtils'
 import { amsMissing } from '../services/amsUtils'
+import { slotsFromStatus } from '../services/amsSlots'
+import { spaceShouldPause, DIALOG_SELECTOR } from '../services/farmPause'
 import { useQueueEta, fmtDur, getCachedMeta } from '../services/useQueueEta'
 import { useFarmStatusStream } from '../services/useFarmStatusStream'
 import { usePageActive, useAutoRefresh } from '../services/useAutoRefresh'
 import { useLanguage, tr as translate, locale } from '../services/i18n'
 import RecoveryBanner from '../components/RecoveryBanner'
 import { mergeServerJobs, pendingOrder } from '../services/queueModel'
-import { confirmDialog } from '../services/confirm'
 import PrinterOverview from '../components/PrinterOverview'
 import { AmsPreview, AmsMapper } from '../components/farm/Ams'
 import { CameraPanel } from '../components/farm/Camera'
 import QueuePlanner from '../components/farm/QueuePlanner'
 import { pickFarmPrinter } from '../services/farmPrinter'
 import { farmLogFor } from '../services/farmLog'
+import Icon from '../components/Icon'
+import HoldButton from '../components/HoldButton'
+import FaultCard from '../components/FaultCard'
+import { needsHold } from '../services/faultHelp'
+import DeferredBadge from '../components/DeferredBadge'
+import { replacesRecovery } from '../services/faultHelp'
 
 /* Snapshot eines Jobs — blendet sich aus, wenn kein Bild da ist (z. B. keine
    Webcam am Drucker → 404), statt ein kaputtes Bild-Icon zu zeigen. */
@@ -213,7 +220,8 @@ function AutoFarm({ setCurrentPage } = {}) {
   const dashSaveRef   = useRef(null)
   const rootRef       = useRef(null)   // Q3: Sichtbarkeits-Check für Tastenkürzel
   const logFilterRef  = useRef(null)
-  const togglePauseRef = useRef(null)
+  const setPausedRef = useRef(null)
+  const pausedRef = useRef(false)
   const dashLoadedRef = useRef(false)
   const prevRunningRef = useRef(false)
   const pollTimerRef = useRef(null)
@@ -236,6 +244,7 @@ function AutoFarm({ setCurrentPage } = {}) {
   } : null
 
   runningRef.current  = running
+  pausedRef.current   = paused
   rackDataRef.current = rackData
 
   const showFeedback = (msg, ok = true) => {
@@ -315,28 +324,15 @@ function AutoFarm({ setCurrentPage } = {}) {
   }, [])
 
   const fetchAmsSlots = useCallback(async () => {
-    if (!bambuId) { setAmsSlots([]); return }
+    if (!bambuId) { setAmsSlots([]); return [] }
     setAmsLoading(true)
+    let slots = []
     try {
-      const r   = await printerService.getStatus(bambuId)
-      const raw = r.data?.ams?.ams ?? []
-      const slots = []
-      for (const unit of raw) {
-        const uid = +unit.id
-        for (const tray of (unit.tray ?? [])) {
-          // Loaded = has a material type; remain (-1 = unknown) does NOT mean empty.
-          const type = tray.tray_type || tray.tray_sub_brands || ''
-          if (!type) continue
-          slots.push({
-            gid:   uid * 4 + +tray.id,
-            type,
-            color: (tray.tray_color || '').replace('#','').slice(0,6),
-          })
-        }
-      }
-      setAmsSlots(slots)
-    } catch { setAmsSlots([]) }
+      slots = slotsFromStatus((await printerService.getStatus(bambuId)).data)
+    } catch (e) { console.warn('AMS-Stand nicht geladen:', e?.message || e) }
+    setAmsSlots(slots)
     setAmsLoading(false)
+    return slots
   }, [bambuId])
 
   /* ── Warteschlange vom Server (Status/WebSocket), immer ─────────
@@ -562,7 +558,9 @@ function AutoFarm({ setCurrentPage } = {}) {
 
   // Load live AMS slots up front so the queue can flag filament mismatches
   // ("manuelle AMS-Festlegung notwendig") before the farm is even started.
-  useEffect(() => { if (bambuId) fetchAmsSlots() }, [bambuId, fetchAmsSlots])
+  // Im Takt, weil Spulen gewechselt werden: Die Seite bleibt montiert, und mit dem
+  // einmal geladenen Stand blieb „Aktivieren“ bis F5 gesperrt.
+  useAutoRefresh(fetchAmsSlots, 15000)
 
   // Detect multi-plate .3mf for the file selected in the "add job" picker.
   useEffect(() => {
@@ -604,14 +602,29 @@ function AutoFarm({ setCurrentPage } = {}) {
   }, [bambuId])
 
   // Filaments of a job that have no confident match in the live AMS.
-  const jobAmsMissing = (job) =>
-    (useAms && amsSlots.length > 0 && !(job.amsMap || '').trim() && job.filaments?.length > 0)
-      ? amsMissing(job.filaments, amsSlots, exactColorOnly) : []
-  const jobNeedsAms = (job) => job.needs_ams === true || jobAmsMissing(job).length > 0
+  const jobAmsMissing = (job, live = { slots: amsSlots, use: useAms, exact: exactColorOnly }) =>
+    (live.use && live.slots.length > 0 && !(job.amsMap || '').trim() && job.filaments?.length > 0)
+      ? amsMissing(job.filaments, live.slots, live.exact) : []
+  const jobNeedsAms = (job, live) => job.needs_ams === true || jobAmsMissing(job, live).length > 0
 
   /* ── Job helpers ─────────────────────────────────────────── */
   const setJobField = (id, updates) =>
     setJobs(prev => prev.map(j => j.id === id ? { ...j, ...updates } : j))
+
+  const toggleAmsOpen = (id) => setAmsOpenIds(prev => {
+    const next = new Set(prev)
+    if (!next.delete(id)) next.add(id)
+    return next
+  })
+  // Erst nach der Antwort übernehmen: Bei Ablehnung bleibt sichtbar, was wirklich gilt.
+  const applyAmsMap = async (id, map) => {
+    try {
+      const r = await autofarmService.patchJob(id, { amsMap: map })
+      setJobField(id, { amsMap: map, needs_ams: false })
+      applyServer(r)
+      setAmsOpenIds(prev => { const next = new Set(prev); next.delete(id); return next })
+    } catch (e) { showFeedback(apiError(e), false) }
+  }
 
   // Einreihen macht der Server: Name, Platten, Höhe und ID kommen von dort.
   // plate = null → alle Platten der Datei, je `count`.
@@ -752,10 +765,10 @@ function AutoFarm({ setCurrentPage } = {}) {
     const n = parsed.value
     const cur = rackDataRef.current?.magazine_counts ?? []
     if (n === (cur[ri] ?? 0)) { setMagEdit(m => { const x = { ...m }; delete x[ri]; return x }); return }
-    const counts = Array.from({ length: numRacks }, (_, i) => (i === ri ? n : (cur[i] ?? 0)))
     try {
-      await rackManagerService.updateConfig({ magazine_counts: counts })
-      setRackData(d => d ? { ...d, magazine_counts: counts, magazine_count: counts.reduce((a, b) => a + b, 0) } : d)
+      // Nur DIESES Regal: Die Kopie hier ist bis zu 5 s alt, die Farm zählt derweil.
+      const r = await rackManagerService.setMagazine(ri + 1, n)
+      setRackData(d => d ? { ...d, magazine_counts: r.data.magazine_counts, magazine_count: r.data.magazine_count } : d)
       window.dispatchEvent(new CustomEvent('printloom:rackConfigSaved'))
       showFeedback(tr('Magazin R{0}: {1} Platten', ri + 1, n))
     } catch (e) {
@@ -779,13 +792,8 @@ function AutoFarm({ setCurrentPage } = {}) {
   }, [bambuId])
 
   // Bis v1.1.57 setzte „Reset" ALLE Jobs auf „wartet", auch fertige (Doppeldruck).
+  // Ohne Rückfrage: Die Taste gibt es nur bei stehender Farm, es fährt nichts los.
   const resetFarm = async () => {
-    const n = jobs.filter(j => j.status === 'error').length
-    if (!n || !(await confirmDialog({
-      title: tr('Fehlgeschlagene wiederholen?'),
-      message: tr('{0} fehlgeschlagene Job(s) kommen wieder in die Warteschlange. Fertige bleiben fertig.', n),
-      confirmLabel: tr('Wiederholen'),
-    }))) return
     try { applyServer(await autofarmService.resetFailed()) }
     catch (e) { showFeedback(apiError(e), false) }
   }
@@ -850,25 +858,12 @@ function AutoFarm({ setCurrentPage } = {}) {
     }
   }
 
-  const assignJobToSlot = async (slotKey) => {
-    try {
-      await rackManagerService.updateSlot(slotKey, { status: 'free', file_id: null, file_name: null })
-      const r = await rackManagerService.getAll()
-      setRackData(r.data)
-      removeDoneJobsForSlots([slotKey])
-      // Kein Fach am Job mehr: Der Server wählt es erst beim Druckstart (das hier
-      // gesetzte Fach hatte nie eine Wirkung, der Start schickte immer '1-0').
-      showFeedback(tr('Fach {0} geleert — der nächste Job nimmt beim Start ein freies Fach', slotKey))
-    } catch {
-      showFeedback(tr('Zuweisung fehlgeschlagen'), false)
-    }
-  }
-
   const clearAllDoneSlots = async () => {
     try {
       const done = Object.entries(rackData?.slots ?? {}).filter(([, s]) => s.status === 'done')
       if (!done.length) return
-      const res = await rackManagerService.clearSlots({ slot_ids: done.map(([n]) => n) })
+      // Nur, was beim Drücken als fertig zu sehen war UND es im Server noch ist.
+      const res = await rackManagerService.clearSlots({ slot_ids: done.map(([n]) => n), only_status: 'done' })
       const r = await rackManagerService.getAll()
       setRackData(r.data)
       removeDoneJobsForSlots(done.map(([n]) => n))
@@ -932,7 +927,8 @@ function AutoFarm({ setCurrentPage } = {}) {
     if (!pending.length) return showFeedback(tr('Keine Jobs in der Warteschlange'), false)
 
     // Queue preflight (hard block): every job's filaments must match the live AMS.
-    const amsBlocked = pending.filter(j => jobNeedsAms(j))
+    const live = { slots: await fetchAmsSlots(), use: fresh.use_ams ?? true, exact: !!fresh.exact_color_only }
+    const amsBlocked = pending.filter(j => jobNeedsAms(j, live))
     if (amsBlocked.length) {
       return showFeedback(
         tr('Manuelle AMS-Festlegung notwendig für {0} Job(s) — Filament zuweisen, dann starten', amsBlocked.length),
@@ -985,16 +981,22 @@ function AutoFarm({ setCurrentPage } = {}) {
     catch (e) { showFeedback(apiError(e), false) }
   }
 
-  const togglePause = async () => {
-    try { await autofarmService.pause(); await fetchStatus() }
+  // Zielzustand statt Umschalter: Eine veraltete Anzeige oder ein zweiter Klick darf
+  // die pausierte Farm nicht fortsetzen. Während der Anfrage gesperrt.
+  const pauseBusyRef = useRef(false)
+  const setPaused = async (target) => {
+    if (pauseBusyRef.current) return
+    pauseBusyRef.current = true
+    try { await autofarmService.pause(target); await fetchStatus() }
     catch (e) { showFeedback(apiError(e), false) }
+    finally { pauseBusyRef.current = false }
   }
-  togglePauseRef.current = togglePause
+  setPausedRef.current = setPaused
 
   /* ── Q3: Tastenkürzel — nur aktiv, wenn diese Seite sichtbar ist ──
      (App.jsx hält Seiten im DOM, daher Sichtbarkeits-Check via offsetParent).
-     '/' fokussiert den Log-Filter · Esc verlässt ihn · Leertaste pausiert/
-     setzt fort (nur während eines Laufs; Start bleibt bewusst nur per Klick). */
+     '/' fokussiert den Log-Filter · Esc verlässt ihn · Leertaste pausiert (nur
+     während eines Laufs; Start und Fortsetzen bleiben bewusst nur per Klick). */
   useEffect(() => {
     const onKey = (e) => {
       if (!rootRef.current || rootRef.current.offsetParent === null) return
@@ -1007,9 +1009,10 @@ function AutoFarm({ setCurrentPage } = {}) {
       } else if (e.key === 'Escape' && t === logFilterRef.current) {
         setLogFilter('')
         t.blur()
-      } else if (e.code === 'Space' && !typing && runningRef.current) {
+      } else if (spaceShouldPause(e, { running: runningRef.current, paused: pausedRef.current,
+                                       dialogOpen: !!document.querySelector(DIALOG_SELECTOR) })) {
         e.preventDefault()
-        togglePauseRef.current?.()
+        setPausedRef.current?.(true)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -1081,74 +1084,24 @@ function AutoFarm({ setCurrentPage } = {}) {
   return (
     <div className="space-y-4" ref={rootRef}>
 
-      {/* Feedback */}
-      {/* ── Schwebende Hinweise: FIXED oben mittig unter der Kopfzeile (z-float, siehe tailwind.config.js).
-             Bewusst KEIN Element im Layoutfluss — ein auftauchender Hinweis darf das
-             Dashboard nicht mehr nach unten schieben. pageActive-Gate: die Seite bleibt
-             versteckt gemountet, das Overlay darf nur auf der aktiven Seite erscheinen. ── */}
-      {pageActive && (feedback || !bambuId || paused
-        || (running && !curJobId && !pendingJobs.length)
-        || (running && !!curJobId && !jobs.find(j => j.id === curJobId))) && (
-        // Unter der Kopfzeile (47 px, z-40): Bis v1.1.67 lagen die Hinweise darüber und
-        // verdeckten Logo, Statuspillen und Theme-Schalter (#74).
-        <div className="fixed top-[55px] left-1/2 -translate-x-1/2 z-float flex flex-col items-center gap-1.5 w-max max-w-[92vw] pointer-events-none">
-          {feedback && (
-            <div className={`pointer-events-auto max-w-full min-w-0 flex items-center gap-2 px-4 py-1.5 rounded-full text-sm border shadow-xl backdrop-blur-md ${
-              feedback.ok
-                ? 'bg-emerald-950/85 border-emerald-800 text-emerald-300'
-                : 'bg-red-950/85 border-red-800 text-red-300'
-            }`}>
-              <span className={`dot shrink-0 ${feedback.ok ? 'dot-green' : 'dot-red'}`} />
-              <span className="truncate">{feedback.msg}</span>
-            </div>
-          )}
-          {!bambuId && (
-            <div className="pointer-events-auto max-w-full min-w-0 flex items-center gap-2 px-4 py-1.5 rounded-full bg-amber-950/85 border border-amber-800 text-amber-300 text-sm shadow-xl backdrop-blur-md">
-              <span className="dot dot-amber shrink-0" /> <span className="truncate">{tr('Kein Drucker für die Farm konfiguriert — bitte erst unter Konfiguration → Geräte einrichten')}</span>
-            </div>
-          )}
-          {paused && (
-            <div className="pointer-events-auto max-w-full min-w-0 flex items-center gap-2 px-4 py-1.5 rounded-full bg-amber-950/85 border border-amber-800 text-amber-300 text-sm shadow-xl backdrop-blur-md">
-              <span className="dot dot-amber animate-pulse shrink-0" /> <span className="truncate">{tr('Pausiert — warte auf Fortsetzen…')}</span>
-            </div>
-          )}
-          {running && !curJobId && !pendingJobs.length && (
-            <div className="pointer-events-auto max-w-full min-w-0 flex items-center gap-2 px-4 py-1.5 rounded-full bg-surface-800/90 border border-surface-700 text-surface-400 text-sm shadow-xl backdrop-blur-md">
-              <span className="dot dot-gray animate-pulse shrink-0" /> <span className="truncate">{tr('Wartet auf neue Jobs — Dateien in der Datei-Bibliothek einreihen')}</span>
-            </div>
-          )}
-          {running && !jobs.find(j => j.id === curJobId) && !!curJobId && (
-            <div className="pointer-events-auto max-w-full min-w-0 flex items-center gap-2 px-4 py-1.5 rounded-full bg-blue-950/85 border border-blue-800 text-blue-300 text-sm shadow-xl backdrop-blur-md">
-              <span className="dot dot-blue animate-pulse shrink-0" /> <span className="truncate">{tr('Auto Farm läuft im Server — Status wird live aktualisiert')}</span>
-            </div>
-          )}
+      {/* Flüchtige Rückmeldung: unten eingeblendet, damit sie weder die Überschrift
+          verdeckt noch das Dashboard verschiebt. pageActive: die Seite bleibt versteckt
+          gemountet. */}
+      {pageActive && feedback && (
+        <div role="status" className="fixed bottom-4 left-1/2 -translate-x-1/2 z-float w-max max-w-[92vw] pointer-events-none">
+          <div className={`flex items-center gap-2 px-4 py-1.5 rounded-lg text-sm border shadow-xl ${
+            feedback.ok ? 'bg-emerald-950/95 border-emerald-800 text-emerald-300' : 'bg-red-950/95 border-red-800 text-red-300'
+          }`}>
+            <span className={`dot shrink-0 ${feedback.ok ? 'dot-green' : 'dot-red'}`} />
+            <span className="min-w-0">{feedback.msg}</span>
+          </div>
         </div>
       )}
-
-      {/* Unterbrochener Lauf (Neustart/Update mitten im Zyklus) — ganz oben, weil
-          es beantwortet werden muss, bevor irgendetwas wieder losfährt. */}
-      <RecoveryBanner onDismissed={() => load()} reloadKey={`${running}-${recoveryPing}`} />
-
-      {queueError && (
-        <div className="rounded-lg border border-red-700 bg-red-950 px-4 py-2 flex flex-wrap items-center gap-3" role="alert">
-          <span className="text-[12px] text-red-200 flex-1">
-            {tr('Warteschlange nicht geladen: {0}. Nichts wird gespeichert, bis sie geladen ist.', queueError)}
-          </span>
-          <button onClick={loadQueue} className="btn btn-secondary btn-sm text-xs">{tr('Erneut laden')}</button>
-        </div>
-      )}
-
-      {/* Mehrere Drucker + Arm-Status — nur mit eingerichtetem Farm-Layout */}
-      <PrinterOverview />
 
       {/* ── Top bar ────────────────────────────────────────────── */}
-      <div className="flex items-center gap-3 flex-wrap">
-        {/* Title */}
-        <div className="flex items-center gap-3 flex-1 min-w-0">
-          <div>
-            <PageTitle className="mb-1">Auto Farm</PageTitle>
-            {running && (
-              <p className="text-[11px] text-surface-600 font-mono mt-0.5">
+      <PageHeader title="Auto Farm"
+        subtitle={running && (
+          <span className="text-[11px] font-mono">
                 {paused
                   ? tr('Pausiert')
                   : curJobId
@@ -1156,9 +1109,10 @@ function AutoFarm({ setCurrentPage } = {}) {
                     : pendingJobs.length
                       ? tr('{0} Job(s) wartet', pendingJobs.length)
                       : tr('Wartet auf Jobs…')}
-              </p>
-            )}
-          </div>
+          </span>
+        )}
+        actions={<>
+        <div className="flex items-center gap-3 min-w-0">
           {running && (
             <div className="flex items-center gap-1.5">
               <span className="dot dot-blue animate-pulse" />
@@ -1214,23 +1168,72 @@ function AutoFarm({ setCurrentPage } = {}) {
             </>
           ) : (
             <>
-              <button
-                onClick={togglePause}
-                title={tr('Tastenkürzel: Leertaste')}
+              {paused && needsHold('resume', farmStatus?.error_help?.class) ? (
+                // Fortsetzen ist hier selbst die Bestätigung — wie auf der Fehlerkarte.
+                <HoldButton onConfirm={() => setPaused(false)} targetKey="crash" hint={tr(farmStatus.error_help.fix)}>
+                  {tr('▶ Fortsetzen')}
+                </HoldButton>
+              ) : <button
+                onClick={e => {
+                  if (e.detail > 1) return   // Doppelklick: der zweite träfe „Fortsetzen“
+                  e.currentTarget.blur()     // sonst setzt die nächste Leertaste fort
+                  setPaused(!paused)
+                }}
+                onKeyDown={e => { if (e.repeat) e.preventDefault() }}
+                title={paused ? undefined : tr('Tastenkürzel: Leertaste')}
                 className={`btn btn-sm ${paused ? 'btn-primary' : 'btn-ghost text-amber-400 hover:text-amber-300'}`}
               >
                 {paused ? tr('▶ Fortsetzen') : tr('⏸ Pause')}
-              </button>
-              <button onClick={stopFarm} className="btn btn-danger btn-sm">{tr('■ Stopp')}</button>
-              <button
-                onClick={forceReset}
-                title={tr('Erzwingt das Zurücksetzen des Farm-States — benutze dies wenn Stopp nicht reagiert')}
-                className="btn btn-ghost btn-sm text-surface-600 hover:text-red-400 text-xs"
-              >↺</button>
+              </button>}
+              <HoldButton onConfirm={stopFarm} hint={tr('Die Farm stoppt. Ein laufender Druck wird abgebrochen.')}>
+                {tr('■ Stopp')}
+              </HoldButton>
+              <HoldButton compact onConfirm={forceReset} aria-label={tr('Zwangs-Reset')} hint={tr('Erzwingt das Zurücksetzen des Farm-States — benutze dies wenn Stopp nicht reagiert')}>↺</HoldButton>
             </>
           )}
         </div>
-      </div>
+        </>} />
+
+      {/* Dauerhafte Hinweise stehen im Seitenfluss (verdecken nichts). */}
+      {!bambuId && (
+        <div className="max-w-full min-w-0 flex items-center gap-2 px-4 py-1.5 rounded-lg bg-amber-950/85 border border-amber-800 text-amber-300 text-sm">
+          <span className="dot dot-amber shrink-0" /> <span className="min-w-0">{tr('Kein Drucker für die Farm konfiguriert — bitte erst unter Konfiguration → Geräte einrichten')}</span>
+        </div>
+      )}
+      {paused && !farmStatus?.error_help && (
+        <div className="max-w-full min-w-0 flex items-center gap-2 px-4 py-1.5 rounded-lg bg-amber-950/85 border border-amber-800 text-amber-300 text-sm">
+          <span className="dot dot-amber animate-pulse shrink-0" /> <span className="min-w-0">{tr('Pausiert — warte auf Fortsetzen…')}</span>
+        </div>
+      )}
+      {running && !curJobId && !pendingJobs.length && (
+        <div className="max-w-full min-w-0 flex items-center gap-2 px-4 py-1.5 rounded-lg bg-surface-800/90 border border-surface-700 text-surface-400 text-sm">
+          <span className="dot dot-gray animate-pulse shrink-0" /> <span className="min-w-0">{tr('Wartet auf neue Jobs — Dateien in der Datei-Bibliothek einreihen')}</span>
+        </div>
+      )}
+      {running && !jobs.find(j => j.id === curJobId) && !!curJobId && (
+        <div className="max-w-full min-w-0 flex items-center gap-2 px-4 py-1.5 rounded-lg bg-blue-950/85 border border-blue-800 text-blue-300 text-sm">
+          <span className="dot dot-blue animate-pulse shrink-0" /> <span className="min-w-0">{tr('Auto Farm läuft im Server — Status wird live aktualisiert')}</span>
+        </div>
+      )}
+
+      {/* Unterbrochener Lauf (Neustart/Update mitten im Zyklus) — ganz oben, weil
+          es beantwortet werden muss, bevor irgendetwas wieder losfährt. */}
+      <FaultCard status={farmStatus} onReload={fetchStatus} setCurrentPage={setCurrentPage} />
+      <RecoveryBanner onDismissed={() => load()} reloadKey={`${running}-${recoveryPing}`}
+        hidden={replacesRecovery(farmStatus?.error_help)} />
+
+      {queueError && (
+        <div className="rounded-lg border border-red-700 bg-red-950 px-4 py-2 flex flex-wrap items-center gap-3" role="alert">
+          <span className="text-[12px] text-red-200 flex-1">
+            {tr('Warteschlange nicht geladen: {0}. Nichts wird gespeichert, bis sie geladen ist.', queueError)}
+          </span>
+          <button onClick={loadQueue} className="btn btn-secondary btn-sm text-xs">{tr('Erneut laden')}</button>
+        </div>
+      )}
+
+      {/* Mehrere Drucker + Arm-Status — nur mit eingerichtetem Farm-Layout */}
+      <PrinterOverview />
+
 
       {/* ── Bearbeiten-Leiste: Panels ein-/ausblenden ── */}
       {editingDash && (
@@ -1240,7 +1243,7 @@ function AutoFarm({ setCurrentPage } = {}) {
             const on = !dashHidden.includes(p.id)
             return (
               <button key={p.id} onClick={() => toggleDashPanel(p.id)}
-                className={`text-xs font-medium px-2 h-7 rounded-lg border transition-colors ${
+                className={`hit text-xs font-medium px-2 rounded-lg border transition-colors ${
                   on ? 'border-blue-700 bg-blue-950/40 text-blue-300'
                      : 'border-surface-700 text-surface-600 hover:text-surface-400'}`}
                 title={on ? tr('Ausblenden') : tr('Einblenden')}>
@@ -1289,7 +1292,7 @@ function AutoFarm({ setCurrentPage } = {}) {
                     ? <>{tr('~{0} gesamt', fmtDur(eta.totalSec))}{eta.finishAt && <span className="text-surface-600">{tr(' · fertig ~{0} Uhr', eta.finishAt.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }))}</span>}</>
                     : tr('Gesamtzeit unbekannt')}
                   {eta.known < eta.jobs && <span className="text-surface-600"> {tr('({0}/{1} mit Zeit)', eta.known, eta.jobs)}</span>}
-                  {eta.histCount > 0 && <span className="text-emerald-500/80" title={tr('Basierend auf echten früheren Druckzeiten')}> {tr('· 📊 {0} aus Historie', eta.histCount)}</span>}
+                  {eta.histCount > 0 && <span className="text-emerald-500/80" title={tr('Basierend auf echten früheren Druckzeiten')}> · <Icon name="chart" size={11} /> {tr('{0} aus Historie', eta.histCount)}</span>}
                 </p>
               )}
             </div>
@@ -1300,7 +1303,7 @@ function AutoFarm({ setCurrentPage } = {}) {
                   onClick={() => setPlannerOpen(o => !o)}
                   className={`btn btn-sm shrink-0 ${plannerOpen ? 'btn-primary' : 'btn-ghost'}`}
                   title={tr('Zeitplan der Warteschlange anzeigen (Was-wäre-wenn)')}
-                >{tr('🗓 Planer')}</button>
+                ><Icon name="calendar" /> {tr('Planer')}</button>
               )}
               {/* Queue-Vorlagen */}
               <div className="relative">
@@ -1347,11 +1350,9 @@ function AutoFarm({ setCurrentPage } = {}) {
                                 <span className="text-[11px] text-surface-200 truncate block">{name}</span>
                                 <span className="text-[10px] text-surface-600 font-mono">{tr('{0} Datei(en) · {1} Jobs', entries.length, total)}</span>
                               </button>
-                              <button
-                                onClick={() => deleteTemplate(name)}
-                                className="text-xs text-surface-700 hover:text-red-400 transition-colors shrink-0"
-                                title={tr('Vorlage löschen')}
-                              >×</button>
+                              <HoldButton compact className="btn-icon shrink-0" targetKey={name}
+                                onConfirm={() => deleteTemplate(name)}
+                                aria-label={tr('Vorlage löschen')} hint={tr('„{0}“ wird gelöscht.', name)}>×</HoldButton>
                             </div>
                           )
                         })
@@ -1378,11 +1379,11 @@ function AutoFarm({ setCurrentPage } = {}) {
           {doneJobsCount > 0 && (
             <div className="flex items-center gap-2 mb-3 text-[11px]">
               <span className="text-surface-600">{tr('{0} fertig — ausgeblendet', doneJobsCount)}</span>
-              <button onClick={() => setShowDone(s => !s)} className="text-blue-400 hover:text-blue-300">
+              <button onClick={() => setShowDone(s => !s)} className="hit text-blue-400 hover:text-blue-300">
                 {showDone ? tr('ausblenden') : tr('anzeigen')}
               </button>
               <span className="text-surface-700">·</span>
-              <button onClick={() => setCurrentPage?.('history')} className="text-surface-500 hover:text-surface-300">
+              <button onClick={() => setCurrentPage?.('history')} className="hit text-surface-500 hover:text-surface-300">
                 {tr('Historie öffnen →')}
               </button>
             </div>
@@ -1478,9 +1479,9 @@ function AutoFarm({ setCurrentPage } = {}) {
                       {pending && (
                         <>
                           <button onClick={() => moveJobUp(job.id)} disabled={idx === 0}
-                            className="w-5 h-5 flex items-center justify-center text-xs text-surface-700 hover:text-surface-300 disabled:opacity-20 transition-colors">▲</button>
+                            className="hit text-xs text-surface-500 hover:text-surface-300 disabled:opacity-20 transition-colors">▲</button>
                           <button onClick={() => moveJobDown(job.id)} disabled={idx === visibleJobs.length - 1}
-                            className="w-5 h-5 flex items-center justify-center text-xs text-surface-700 hover:text-surface-300 disabled:opacity-20 transition-colors">▼</button>
+                            className="hit text-xs text-surface-500 hover:text-surface-300 disabled:opacity-20 transition-colors">▼</button>
                           <span
                             draggable
                             onDragStart={(e) => { setDragId(job.id); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', String(job.id)) } catch {} }}
@@ -1513,21 +1514,26 @@ function AutoFarm({ setCurrentPage } = {}) {
 
                     {/* ── Manuelle AMS-Festlegung — nur wenn die Farm wirklich darauf
                            wartet (sonst kein AMS-Block, hält die Karte kompakt) ── */}
-                    {jobNeedsAms(job) && (
+                    {/* Eine übernommene Zuordnung bleibt änderbar, solange der Job wartet. */}
+                    {!jobNeedsAms(job) && pending && !!(job.amsMap || '').trim() && job.filaments?.length > 0 && (
+                      <button onClick={() => toggleAmsOpen(job.id)} aria-expanded={amsOpenIds.has(job.id)}
+                        className="text-xs text-blue-400 hover:text-blue-300">
+                        {tr('AMS-Zuordnung ändern')}
+                      </button>
+                    )}
+                    {(jobNeedsAms(job) || (pending && amsOpenIds.has(job.id))) && (
                       <div className="space-y-1">
-                        <span
-                          className="inline-block text-[10px] font-mono px-1 rounded border border-red-800/60 bg-red-950/30 text-red-400"
-                          title={jobAmsMissing(job).map(m => `${m.type ?? '?'} ${m.color ?? ''} (${tr(m.reason)})`).join(', ')}
-                        >{tr('⚠ Manuelle AMS-Festlegung')}</span>
+                        {jobNeedsAms(job) && (
+                          <span
+                            className="inline-block text-[10px] font-mono px-1 rounded border border-red-800/60 bg-red-950/30 text-red-400"
+                            title={jobAmsMissing(job).map(m => `${m.type ?? '?'} ${m.color ?? ''} (${tr(m.reason)})`).join(', ')}
+                          >{tr('⚠ Manuelle AMS-Festlegung')}</span>
+                        )}
                         <AmsMapper
                           filaments={job.filaments ?? []}
                           amsSlots={amsSlots}
                           value={job.amsMap}
-                          onChange={map => {
-                            setJobField(job.id, { amsMap: map })
-                            autofarmService.patchJob(job.id, { amsMap: map })
-                              .catch(e => showFeedback(apiError(e), false))
-                          }}
+                          onChange={map => applyAmsMap(job.id, map)}
                         />
                       </div>
                     )}
@@ -1542,11 +1548,12 @@ function AutoFarm({ setCurrentPage } = {}) {
                     <JobSnapshot name={job.snapshot} />
 
                     {/* ── Error state ── */}
+                    {job.status === 'pending' && <DeferredBadge deferred={job.deferred} />}
                     {job.status === 'error' && (
                       <div className="flex items-center gap-3 pt-0.5">
                         <span className="text-xs text-red-400 flex-1">{tr('Fehlgeschlagen')}</span>
                         {!running && (
-                          <button onClick={() => resetJob(job.id)} className="text-xs text-blue-400 hover:text-blue-300 font-mono transition-colors">
+                          <button onClick={() => resetJob(job.id)} className="btn btn-sm btn-secondary">
                             {tr('↺ Wiederholen')}
                           </button>
                         )}
@@ -1581,20 +1588,17 @@ function AutoFarm({ setCurrentPage } = {}) {
                     title={noMagazine
                       ? tr('Leere Platten in den Fächern (mit ▭ markiert) — Nachschub der Farm')
                       : tr('Platten im Magazin')}>
-                    {noMagazine ? '▭' : '📦'} {rackData.magazine_count}/{rackData.magazine_total ?? (numRacks * slotsPerRack)}
+                    <Icon name="box" size={11} /> {rackData.magazine_count}/{rackData.magazine_total ?? (numRacks * slotsPerRack)}
                   </span>
                 )}
               </div>
               <div className="flex items-center gap-2">
-                <button onClick={load} className="text-xs text-surface-700 hover:text-surface-400 transition-colors">↺</button>
+                <button onClick={load} aria-label={tr('Aktualisieren')} className="hit text-xs text-surface-500 hover:text-surface-400 transition-colors">↺</button>
                 {doneSlots.length > 0 && (
-                  <button
-                    onClick={clearAllDoneSlots}
-                    className="text-xs text-amber-500 hover:text-amber-400 font-medium transition-colors"
-                    title={tr('Fertige Platten entnehmen — Magazin füllt sich automatisch wieder auf')}
-                  >
+                  <HoldButton onConfirm={clearAllDoneSlots} targetKey={doneSlots.map(([k]) => k).join()}
+                    hint={tr('Fertige Platten entnehmen — Magazin füllt sich automatisch wieder auf')}>
                     {tr('Alle entnehmen')}
-                  </button>
+                  </HoldButton>
                 )}
               </div>
             </div>
@@ -1614,7 +1618,7 @@ function AutoFarm({ setCurrentPage } = {}) {
                     {noMagazine ? (
                       <div className="flex items-center justify-center gap-1 mb-1.5"
                         title={tr('Leere Platten in R{0} — je Fach mit ▭ markieren', ri + 1)}>
-                        <span className="text-[10px] opacity-60">▭</span>
+                        <Icon name="box" size={11} className="opacity-60" />
                         <span className={`text-[10px] font-mono ${
                           [...plateSlots].filter(k => k.startsWith(`${ri + 1}-`)).length === 0
                             ? 'text-red-400' : 'text-surface-500'
@@ -1627,7 +1631,7 @@ function AutoFarm({ setCurrentPage } = {}) {
                         className="flex items-center justify-center gap-1 mb-1.5"
                         title={tr('Magazin R{0} — Bestand nach dem Auffüllen hier setzen', ri + 1)}
                       >
-                        <span className={`text-[10px] ${(rackData?.magazine_counts?.[ri] ?? 0) === 0 ? 'opacity-100' : 'opacity-60'}`}>📦</span>
+                        <Icon name="box" size={11} className={(rackData?.magazine_counts?.[ri] ?? 0) === 0 ? '' : 'opacity-60'} />
                         <input
                           type="number" min="0"
                           value={magEdit[ri] ?? (rackData?.magazine_counts?.[ri] ?? 0)}
@@ -1712,9 +1716,9 @@ function AutoFarm({ setCurrentPage } = {}) {
                                 <p className="text-[10px] text-amber-600/80 truncate leading-tight" title={tr('Hängendes Fach (Status: {0}) — ✓ zum Leeren', slot.status)}>{slot.file_name?.replace(/\.[^.]+$/, '') || tr('belegt')}</p>
                               ) : hasPlate ? (
                                 <p className="text-[10px] text-emerald-500/90 truncate leading-tight"
-                                   title={tr('Leere Platte liegt hier — die Farm holt sich von hier Nachschub')}>{tr('▭ Leerplatte')}</p>
+                                   title={tr('Leere Platte liegt hier — die Farm holt sich von hier Nachschub')}><Icon name="box" /> {tr('Leerplatte')}</p>
                               ) : (
-                                <p className={`text-[10px] ${isLocked ? 'text-surface-400' : 'text-surface-500'}`}>{isLocked ? tr('🔒 Belegt') : ''}</p>
+                                <p className={`text-[10px] ${isLocked ? 'text-surface-400' : 'text-surface-500'}`}>{isLocked ? tr('Belegt') : ''}</p>
                               )}
                             </div>
                             {(heightPct > 0 || isGhost) && (
@@ -1727,10 +1731,7 @@ function AutoFarm({ setCurrentPage } = {}) {
                             )}
                             {canClear && (
                               <div className="flex items-center gap-0.5 shrink-0 ml-0.5">
-                                <button onClick={() => clearRackSlot(key)} title={tr('Fach leeren')} className={`text-xs hover:text-amber-300 ${isStuck || isOther ? 'text-red-500' : 'text-amber-500'}`}>✓</button>
-                                {isDone && (
-                                  <button onClick={() => assignJobToSlot(key)} title={tr('Fach leeren')} className="text-xs text-blue-500 hover:text-blue-300">↻</button>
-                                )}
+                                <HoldButton compact targetKey={key} onConfirm={() => clearRackSlot(key)} aria-label={`${tr('Fach leeren')} ${key}`} hint={tr('Nur bestätigen, wenn die Platte wirklich heraus ist. Das Fach gilt danach als frei.')} className={`hit text-xs hover:text-amber-300 ${isStuck || isOther ? 'text-red-500' : 'text-amber-500'}`}>✓</HoldButton>
                               </div>
                             )}
                             {/* ▭ Leerplatte — nur ohne Magazin (mit Magazin kommt der
@@ -1740,17 +1741,20 @@ function AutoFarm({ setCurrentPage } = {}) {
                                 title={hasPlate
                                   ? tr('Hier liegt KEINE leere Platte mehr')
                                   : tr('Hier liegt eine leere Platte — die Farm holt sie von hier und legt nichts darauf ab')}
-                                className={`text-xs shrink-0 ml-0.5 ${hasPlate
+                                className={`hit text-xs shrink-0 ml-0.5 ${hasPlate
                                   ? 'text-emerald-500 hover:text-emerald-300'
                                   : 'text-surface-700 hover:text-emerald-400'}`}>▭</button>
                             )}
                             {canBlock && !hasPlate && (
                               <button onClick={() => toggleSlotBlocked(key)} title={tr('Fach als belegt markieren — der Roboter legt hier nichts ab')}
-                                className="text-xs text-surface-700 hover:text-surface-300 shrink-0 ml-0.5">🔒</button>
+                                aria-label={tr('Fach als belegt markieren — der Roboter legt hier nichts ab')}
+                                className="hit text-surface-500 hover:text-surface-300 shrink-0 ml-0.5"><Icon name="lock" /></button>
                             )}
                             {isLocked && (
-                              <button onClick={() => toggleSlotBlocked(key)} title={tr('Fach wieder freigeben')}
-                                className="text-xs text-surface-500 hover:text-emerald-300 shrink-0 ml-0.5">🔓</button>
+                              <HoldButton compact targetKey={key} onConfirm={() => toggleSlotBlocked(key)}
+                                aria-label={`${tr('Fach wieder freigeben')} ${key}`}
+                                hint={tr('Nur bestätigen, wenn die Platte wirklich heraus ist. Das Fach gilt danach als frei.')}
+                                className="hit text-surface-500 hover:text-emerald-300 shrink-0 ml-0.5"><Icon name="unlock" /></HoldButton>
                             )}
                           </div>
                         )
@@ -1783,11 +1787,11 @@ function AutoFarm({ setCurrentPage } = {}) {
                   <span className="dot dot-gray w-1.5 h-1.5 opacity-30" /> {tr('Leer')}
                 </span>
                 <span className="text-[10px] text-surface-700 flex items-center gap-1">
-                  🔒 {tr('Belegt')}
+                  <Icon name="lock" size={11} /> {tr('Belegt')}
                 </span>
                 {noMagazine && (
                   <span className="text-[10px] text-surface-700 flex items-center gap-1">
-                    <span className="dot dot-green w-1.5 h-1.5 opacity-70" /> {tr('▭ Leerplatte')}
+                    <span className="dot dot-green w-1.5 h-1.5 opacity-70" /> <Icon name="box" /> {tr('Leerplatte')}
                   </span>
                 )}
                 <span className="flex-1 text-right text-[10px] text-surface-700 font-mono">
@@ -1822,19 +1826,20 @@ function AutoFarm({ setCurrentPage } = {}) {
                       className="w-24 focus:w-32 transition-all bg-surface-900/60 border border-surface-700 rounded px-2 py-0.5 text-[10px] text-surface-300 placeholder-surface-700 focus:outline-none focus:border-blue-700"
                     />
                     {logFilter && (
-                      <button onClick={() => setLogFilter('')} className="absolute right-1 top-1/2 -translate-y-1/2 text-surface-600 hover:text-surface-300 text-xs" title={tr('Filter löschen')}>✕</button>
+                      <button onClick={() => setLogFilter('')} className="hit absolute right-0 top-1/2 -translate-y-1/2 text-surface-500 hover:text-surface-300 text-xs" title={tr('Filter löschen')}>✕</button>
                     )}
                   </div>
                 )}
                 {(() => {
                   const shown = logFilter ? farmLog.filter(l => l.toLowerCase().includes(logFilter.toLowerCase())) : farmLog
                   return (
-                    <button onClick={() => copyLog(shown)} disabled={!shown.length} className="text-xs text-surface-700 hover:text-blue-400 disabled:opacity-40 transition-colors" title={tr('Sichtbare Zeilen kopieren')}>⧉</button>
+                    <button onClick={() => copyLog(shown)} disabled={!shown.length} className="hit text-xs text-surface-500 hover:text-blue-400 disabled:opacity-40 transition-colors" title={tr('Sichtbare Zeilen kopieren')}>⧉</button>
                   )
                 })()}
-                <button onClick={() => autofarmService.downloadLogFile()} className="text-xs text-surface-700 hover:text-blue-400 transition-colors" title={tr('Persistentes Log-File herunterladen (alle Läufe)')}>{tr('↓ Log')}</button>
-                <button onClick={exportLog} className="text-xs text-surface-700 hover:text-surface-400 transition-colors" title={tr('Aktuellen Log als .txt')}>↓</button>
-                <button onClick={() => { autofarmService.clearLog().catch(() => {}); setFarmStatus(s => s ? { ...s, log: [] } : s) }} className="text-xs text-surface-700 hover:text-surface-400 transition-colors">✕</button>
+                <button onClick={() => autofarmService.downloadLogFile()} className="hit text-xs text-surface-500 hover:text-blue-400 transition-colors" title={tr('Persistentes Log-File herunterladen (alle Läufe)')}>{tr('↓ Log')}</button>
+                <button onClick={exportLog} className="hit text-xs text-surface-500 hover:text-surface-400 transition-colors" title={tr('Aktuellen Log als .txt')}>↓</button>
+                <HoldButton compact aria-label={tr('Log leeren')} hint={tr('Leert die Anzeige. Das Log-File bleibt.')} className="hit text-xs text-surface-500 hover:text-surface-400 transition-colors"
+                  onConfirm={async () => { await autofarmService.clearLog(); setFarmStatus(s => s ? { ...s, log: [] } : s) }}>✕</HoldButton>
               </div>
             </div>
             {!farmLog.length ? (

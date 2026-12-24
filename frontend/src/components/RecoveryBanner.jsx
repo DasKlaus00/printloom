@@ -2,6 +2,11 @@ import React, { useState, useEffect, useCallback } from 'react'
 import { autofarmService } from '../services/api'
 import { useLanguage, locale } from '../services/i18n'
 import { recoveryHint } from '../services/recovery'
+import { pushToast } from '../services/toast'
+import { apiError } from '../services/apiError'
+import Icon from './Icon'
+import HoldButton from './HoldButton'
+import { trFarmText } from '../services/faultHelp'
 
 /* Unterbrochener Lauf / Platte noch im Greifer oder Drucker (Phase 3.1, v1.1.47)
    ─────────────────────────────────────────────────────────────────────────────
@@ -17,7 +22,7 @@ import { recoveryHint } from '../services/recovery'
 
    `reloadKey`: ändert sich, wenn die Farm stoppt oder ein Start abgelehnt wurde —
    dann neu fragen, damit der Hinweis ohne Neuladen der Seite erscheint. */
-export default function RecoveryBanner({ onDismissed, reloadKey }) {
+export default function RecoveryBanner({ onDismissed, reloadKey, hidden = false }) {
   const { tr } = useLanguage()
   const [rec, setRec]       = useState(null)
   const [busy, setBusy]     = useState(false)
@@ -31,7 +36,8 @@ export default function RecoveryBanner({ onDismissed, reloadKey }) {
 
   useEffect(() => { load() }, [load, reloadKey])
 
-  if (!rec) return null
+  // hidden: Die Fehlerkarte klärt den Zustand gerade selbst — nicht doppelt fragen.
+  if (!rec || hidden) return null
 
   const h = recoveryHint(rec)
   const when = rec.saved_at ? new Date(rec.saved_at).toLocaleString(locale()) : ''
@@ -46,21 +52,24 @@ export default function RecoveryBanner({ onDismissed, reloadKey }) {
     } catch (e) {
       // Hinweis stehen lassen, damit er nicht still verschwindet.
       console.warn('Quittieren fehlgeschlagen:', e?.message || e)
+      pushToast(apiError(e), 'error')   // z. B. 409, während die Platte zurückgelegt wird
+      load()                            // der Hinweis kann veraltet sein
     } finally { setBusy(false) }
   }
 
   const confirmBtn = (
-    <button onClick={() => dismiss(true)} disabled={busy}
-      className="btn btn-primary btn-sm text-xs disabled:opacity-50">
+    <HoldButton onConfirm={() => dismiss(true)} disabled={busy} targetKey={`${h.armFull}:${h.bedFull}`}
+      hint={tr(h.bedFull && !h.armFull ? 'Nur bestätigen, wenn du nachgesehen hast: Auf dem Druckbett liegt nichts.'
+        : 'Nur bestätigen, wenn du nachgesehen hast: Greifer und Druckbett sind leer.')}>
       {h.bedFull && !h.armFull ? tr('Druckbett ist leer — bestätigen') : tr('Platte ist abgenommen — quittieren')}
-    </button>
+    </HoldButton>
   )
 
   if (short && !h.clean) {
     return (
       <div className="rounded-xl border border-amber-700/70 bg-amber-950/30 px-4 py-2 flex flex-wrap items-center gap-3">
         <span className="text-[12px] text-amber-300 flex-1">
-          ✋ {[h.armFull && tr(h.arm.key, ...h.arm.args), h.bedFull && tr(h.bed.key, ...h.bed.args)].filter(Boolean).join(' · ')}
+          <Icon name="hand" /> {[h.armFull && tr(h.arm.key, ...h.arm.args), h.bedFull && tr(h.bed.key, ...h.bed.args)].filter(Boolean).join(' · ')}
         </span>
         {confirmBtn}
       </div>
@@ -87,11 +96,12 @@ export default function RecoveryBanner({ onDismissed, reloadKey }) {
             </p>
           )}
           <p className={`text-[12px] font-medium ${h.armFull ? 'text-amber-300' : 'text-surface-300'}`}>
-            {h.armFull ? '✋ ' : '✓ '}{tr(h.arm.key, ...h.arm.args)}
+            {h.armFull ? <><Icon name="hand" />{' '}</> : '✓ '}{tr(h.arm.key, ...h.arm.args)}
           </p>
           <p className={`text-[12px] font-medium ${h.bedFull ? 'text-amber-300' : 'text-surface-300'}`}>
-            {h.bedFull ? '✋ ' : '✓ '}{tr(h.bed.key, ...h.bed.args)}
+            {h.bedFull ? <><Icon name="hand" />{' '}</> : '✓ '}{tr(h.bed.key, ...h.bed.args)}
           </p>
+          {rec.slot_hint && <p className="text-[12px] text-amber-300">{trFarmText(rec.slot_hint)}</p>}
           <p className="text-[11px] text-surface-400">
             {tr('Erst nachsehen: Steht eine Platte im Greifer oder im Drucker? Danach hier bestätigen — die Farm referenziert vor der nächsten Bewegung selbst.')}
           </p>

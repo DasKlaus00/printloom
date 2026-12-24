@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
-import { PageTitle } from '../components/PageHeader'
+import PageHeader from '../components/PageHeader'
 import { apiError } from '../services/apiError'
 import { safeHref } from '../services/safeUrl'
 import { profileService } from '../services/api'
 import { useLanguage } from '../services/i18n'
 import { useAutoRefresh } from '../services/useAutoRefresh'
+import HoldButton from '../components/HoldButton'
 
 const PRINTER_MODELS = [
   ['BBL_X1C',     'Bambu Lab X1 Carbon'],
@@ -268,12 +269,8 @@ function Profiles() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <PageTitle className="mb-1">{tr('Profile')}</PageTitle>
-        <p className="text-sm text-surface-500">
-          {tr('Bündele Kalibrierung, Sequenzen, Regal-Konfiguration, Einstellungen und Bauteil-Anleitungen zu einer Datei — exportieren, importieren oder lokal speichern. Das Importieren führt keinen G-Code aus; Sequenzen laufen erst beim nächsten Auto-Farm-Start.')}
-        </p>
-      </div>
+      <PageHeader title={tr('Profile')}
+        subtitle={tr('Bündele Kalibrierung, Sequenzen, Regal-Konfiguration, Einstellungen und Bauteil-Anleitungen zu einer Datei — exportieren, importieren oder lokal speichern. Das Importieren führt keinen G-Code aus; Sequenzen laufen erst beim nächsten Auto-Farm-Start.')} />
 
       <Banner kind="success" onClose={() => setMsg(null)}>{msg}</Banner>
       <Banner kind="error"   onClose={() => setErr(null)}>{err}</Banner>
@@ -310,7 +307,7 @@ function Profiles() {
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-[10px] text-surface-600">{tr('Bauteile & Anleitungen')}</label>
-              <button onClick={addComponent} className="text-xs text-blue-400 hover:underline">{tr('+ Bauteil')}</button>
+              <button onClick={addComponent} className="hit text-xs text-blue-400 hover:underline">{tr('+ Bauteil')}</button>
             </div>
             {components.map((c, i) => (
               <div key={i} className="rounded-lg border border-surface-700 p-2 space-y-1.5">
@@ -369,7 +366,8 @@ function Profiles() {
               <SectionTabs profile={preview} />
               <Components components={preview.components} />
               <div className="flex items-center gap-2 border-t border-surface-700 pt-3">
-                <button onClick={() => applyProfile(preview)} className="btn btn-primary btn-sm">{tr('Anwenden')}</button>
+                <HoldButton onConfirm={() => applyProfile(preview)} targetKey={preview.name}
+                  hint={tr('Überschreibt die aktuelle Kalibrierung, Sequenzen und Regal-Konfiguration.')}>{tr('Anwenden')}</HoldButton>
                 <button onClick={() => setPreview(null)} className="btn btn-ghost btn-sm">{tr('Abbrechen')}</button>
               </div>
               <p className="text-[10px] text-amber-600">
@@ -408,7 +406,8 @@ function Profiles() {
                   URL.revokeObjectURL(url)
                 }}
                 className="btn btn-ghost btn-sm shrink-0">↓</button>
-              <button onClick={() => deleteLibrary(p.name)} className="text-surface-700 hover:text-red-400 text-sm shrink-0 px-1">×</button>
+              <HoldButton compact className="btn-icon shrink-0" targetKey={p.name} onConfirm={() => deleteLibrary(p.name)}
+                aria-label={tr('Profil löschen')} hint={tr('„{0}“ wird gelöscht.', p.name)}>×</HoldButton>
             </div>
           ))}
         </div>

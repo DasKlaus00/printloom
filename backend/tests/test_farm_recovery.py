@@ -111,6 +111,7 @@ def test_quittieren_raeumt_auf(state):
     autofarm._farm["running"] = True
     autofarm._set_arm("printed")
     autofarm._farm["recovery"] = autofarm._load_recovery()
+    autofarm._farm["running"] = False               # Neustart: Die Farm läuft nicht mehr
     asyncio.run(autofarm.dismiss_recovery({"arm_cleared": True}))
     assert autofarm._farm["recovery"] is None
     assert autofarm._farm["arm"]["holding"] == "none"

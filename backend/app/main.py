@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from app.routers import (files, devices, control, printer, rack_manager, system, autofarm,
-                         project, profiles, filaments, push, folders, online, slicer)
+                         project, profiles, filaments, push, folders, online, slicer, dry_run, mcp)
 from app.db.database import init_db, SessionLocal
 from app import paths
 from app.services import credentials, request_guard, support_log
@@ -70,6 +70,11 @@ async def _lifespan(_app: FastAPI):
         _hide_device_secrets()
     except Exception as e:
         logging.getLogger(__name__).warning(f"Device secrets not registered for the log: {e}")
+    try:
+        from app.routers import system
+        system.sync_update_channel()
+    except Exception as e:
+        logging.getLogger(__name__).warning(f"Update channel not synced: {e}")
     # Bauraumlüfter-Guard: hält bei aktivierter Geräte-Option die Bauraumlüftung aus
     # (nutzt die persistente MQTT-Verbindung, ~5-s-Takt). Idempotent.
     try:
@@ -253,6 +258,7 @@ app.include_router(printer.router,       prefix="/api/printer",       tags=["Pri
 app.include_router(rack_manager.router,  prefix="/api/rack-manager",  tags=["Rack Manager"])
 app.include_router(system.router,        prefix="/api/system",        tags=["System"])
 app.include_router(autofarm.router,      prefix="/api/autofarm",      tags=["AutoFarm"])
+app.include_router(dry_run.router,       prefix="/api/autofarm",      tags=["AutoFarm"])
 app.include_router(project.router,       prefix="/api/project",        tags=["Project"])
 app.include_router(profiles.router,      prefix="/api/profiles",       tags=["Profiles"])
 app.include_router(filaments.router,     prefix="/api/filaments",       tags=["Filaments"])
@@ -260,6 +266,8 @@ app.include_router(push.router,          prefix="/api/push",            tags=["W
 app.include_router(folders.router,       prefix="/api/folders",         tags=["Folders"])
 app.include_router(online.router,        prefix="/api/online",          tags=["Online-Dienste"])
 app.include_router(slicer.router,        prefix="/api/slicer",          tags=["OrcaSlicer-Plugin"])
+app.include_router(mcp.router,           prefix="/api/mcp",             tags=["KI-Zugriff (MCP)"])
+app.include_router(mcp.admin,            prefix="/api/system/ai-access", tags=["KI-Zugriff (MCP)"])
 
 
 @app.get("/api/health")
@@ -341,7 +349,9 @@ if frontend_path.exists():
     async def custom_404_handler(request: Request, exc: StarletteHTTPException):
         # API: JSON mit dem Grund des Endpunkts („Job nicht gefunden", „Upload unbekannt").
         # Bis v1.1.56 stand hier immer „Not Found", und jede Meldung ging verloren.
-        if request.url.path.startswith("/api/"):
+        # /.well-known/: KI-Programme suchen dort nach einer Anmeldung; die Startseite als
+        # Antwort (200, HTML) hielten sie für eine kaputte.
+        if request.url.path.startswith(("/api/", "/.well-known/")):
             detail = getattr(exc, "detail", None) or "Not Found"
             return JSONResponse(status_code=404, content={"detail": detail})
         # Serve a real root-level static file (sw.js, manifest, icons) if it exists…

@@ -495,13 +495,15 @@ async def take_snapshot(device_id: int, db: Session = Depends(get_db)):
     if not webcam_url:
         raise HTTPException(status_code=400, detail="Keine Webcam-URL für dieses Gerät konfiguriert")
     SNAP_DIR.mkdir(parents=True, exist_ok=True)
+    # Derselbe Weg wie beim Schnappschuss der Farm: Ein MJPEG-Stream endet nie,
+    # client.get() las ihn bis zum vollen Speicher.
     try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            r = await client.get(webcam_url, follow_redirects=True)
-            r.raise_for_status()
-            img_bytes = r.content
+        img_bytes = await asyncio.wait_for(_fetch_webcam_jpeg(webcam_url), SNAP_TIMEOUT_S)
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Webcam nicht erreichbar: {e}")
+        raise HTTPException(status_code=502,
+                            detail=f"Webcam nicht erreichbar: {scrub(e) or type(e).__name__}")
+    if not img_bytes or not img_bytes.startswith(b"\xff\xd8\xff"):
+        raise HTTPException(status_code=502, detail="Webcam liefert kein Kamerabild")
     ts = datetime.now().strftime('%Y%m%d_%H%M%S')
     fname = f"snap_{device_id}_{ts}.jpg"
     (SNAP_DIR / fname).write_bytes(img_bytes)
@@ -526,20 +528,10 @@ async def _assert_printer_may_move(db: Session, device, allow_pause: bool = Fals
     keine Farm läuft (auch keine pausierte: dann kann der Arm im Bauraum stehen) und
     der Drucker laut FRISCHEM Status frei ist. Bis v1.1.43 reichte ein leerer oder
     alter Cache-Status, und ein G-code fürs Bett ging auch mitten in die Farm."""
-    from app.routers import autofarm
     from app.routers.control import assert_released
     from app.services import printer_guard
     assert_released(db)
-    farm_printer = autofarm._farm.get("bambu_id") == getattr(device, "id", None)
-    if farm_printer or not autofarm._farm.get("running"):
-        # Die Farm sperrt nur IHREN Drucker; ein zweiter Drucker bleibt bedienbar.
-        # Filamentwechsel (allow_pause) geht auch in der Farm-Pause: Dafür pausiert man.
-        farm_pause = allow_pause and autofarm._farm.get("running") and autofarm._farm.get("paused")
-        grund = autofarm.motion_owner(include_paused=not farm_pause)
-    else:
-        # Ein zweiter Drucker, den die Farm nicht bedient: nur der Stresstest zählt
-        # (er kann mit jedem Drucker-Block fahren), nicht Farm und Farm-Armbewegung.
-        grund = autofarm.motion_owner(ignore_farm=True)
+    grund = _motion_reason(device, allow_pause)
     if grund:
         raise HTTPException(409, grund)
     loop = asyncio.get_running_loop()
@@ -547,6 +539,66 @@ async def _assert_printer_may_move(db: Session, device, allow_pause: bool = Fals
     grund = printer_guard.busy_reason(state, allow_pause=allow_pause)
     if grund:
         raise HTTPException(409, grund)
+
+
+def _motion_reason(device, allow_pause: bool = False) -> Optional[str]:
+    """Fährt gerade etwas, das diesen Drucker sperrt? None = nein."""
+    from app.routers import autofarm
+    farm_printer = autofarm._farm.get("bambu_id") == getattr(device, "id", None)
+    if farm_printer or not autofarm._farm.get("running"):
+        # Die Farm sperrt nur IHREN Drucker; ein zweiter Drucker bleibt bedienbar.
+        # Filamentwechsel (allow_pause) geht auch in der Farm-Pause: Dafür pausiert man.
+        farm_pause = allow_pause and autofarm._farm.get("running") and autofarm._farm.get("paused")
+        return autofarm.motion_owner(include_paused=not farm_pause)
+    # Ein zweiter Drucker, den die Farm nicht bedient: nur der Stresstest zählt
+    # (er kann mit jedem Drucker-Block fahren), nicht Farm und Farm-Armbewegung.
+    return autofarm.motion_owner(ignore_farm=True)
+
+
+async def _assert_may_still_start(db: Session, device) -> None:
+    """Zweite Prüfung direkt vor dem Druckstart: Während eines minutenlangen Uploads
+    kann der Notaus gedrückt, die Farm gestartet oder der Drucker belegt worden sein."""
+    from app.routers import autofarm
+    from app.routers.control import NOTAUS_AKTIV
+    await _assert_printer_may_move(db, device)
+    # Zuletzt und ohne await danach: Die Statusabfrage oben dauert selbst. Der Notaus
+    # mit eigener Sitzung, die des Requests hat die Geräte schon geladen.
+    if autofarm._notaus_aktiv():
+        raise HTTPException(409, NOTAUS_AKTIV)
+    grund = _motion_reason(device)
+    if grund:
+        raise HTTPException(409, grund)
+
+
+def _book_direct_print(device):
+    """Der Direktdruck belegt das Druckbett. Ohne diese Buchung startete die Farm danach
+    und legte die nächste Platte auf den fertigen Druck (bis v1.1.46).
+
+    Gebucht wird VOR dem Startbefehl: Geht nur die Antwort verloren, druckt der Drucker
+    trotzdem. Ruht die Farm, zählt jeder Drucker (welchen sie als nächsten nimmt, steht
+    nicht fest); läuft sie mit einem anderen, bleibt ihr Bett unberührt.
+
+    → Rücknahme für den Fall, dass der Drucker eindeutig ablehnt."""
+    from app.routers import autofarm
+    farm = autofarm._farm
+    if farm.get("running") and farm.get("bambu_id") not in (None, device.id):
+        return lambda: None
+    vorher = farm.get("bed") or "empty"
+    autofarm._set_bed("printing")
+    farm["recovery"] = autofarm._load_recovery()
+
+    def undo():
+        autofarm._set_bed(vorher)
+        farm["recovery"] = autofarm._load_recovery()
+    return undo
+
+
+def _clearly_refused(e: Exception) -> bool:
+    """Hat der Drucker den Start sicher abgelehnt (Antwort 4xx oder Anmeldung fehlt)?
+    Zeitüberschreitung, Abbruch und Serverfehler lassen das offen."""
+    if isinstance(e, httpx.HTTPStatusError):
+        return 400 <= e.response.status_code < 500
+    return isinstance(e, PermissionError)
 
 
 def _moonraker_device(device_id: int, db: Session):
@@ -762,6 +814,14 @@ async def send_file_to_printer(device_id: int, file_id: int, use_ams: bool = Tru
 
     # ── Druckstart (über die persistente Verbindung) ─────────────
     await asyncio.sleep(3)
+    try:
+        await _assert_may_still_start(db, device)
+    except HTTPException as e:
+        _diag_add(sess, "Prüfung vor dem Druckstart", [str(e.detail)], ok=False)
+        _diag_finish(sess, "error")
+        raise
+    # MQTT kennt keine Ablehnung: Ohne Quittung bleibt offen, ob der Druck läuft.
+    _book_direct_print(device)
     print_ok = await loop.run_in_executor(
         bambu_manager.executor,
         lambda: bambu_manager.start_print(device, print_name, use_ams=use_ams,
@@ -779,14 +839,6 @@ async def send_file_to_printer(device_id: int, file_id: int, use_ams: bool = Tru
 
     if not print_ok:
         raise HTTPException(status_code=502, detail="Druckstart fehlgeschlagen (project_file)")
-
-    # Der Direktdruck belegt das Druckbett. Ohne diese Buchung startete die Farm danach
-    # und legte die nächste Platte auf den fertigen Druck (bis v1.1.46). Gilt für den
-    # Drucker der Farm (oder, solange sie noch keinen hatte, für jeden).
-    from app.routers import autofarm
-    if autofarm._farm.get("bambu_id") in (None, device.id):
-        autofarm._set_bed("printing")
-        autofarm._farm["recovery"] = autofarm._load_recovery()
 
     return {
         "success": True,
@@ -807,10 +859,10 @@ async def send_gcode(device_id: int, gcode: str, db: Session = Depends(get_db)):
         # Dieselben Sperren wie beim Bambu (Notaus, laufende Farm, Drucker frisch frei).
         await _assert_printer_may_move(db, moon)
         try:
-            await moonraker_printer.run_gcode(moon, gcode)
+            running = await moonraker_printer.run_gcode(moon, gcode)
         except (RuntimeError, PermissionError, httpx.HTTPError) as e:
             raise _moon_error(e)
-        return {"success": True, "gcode": gcode, "printer_response": None}
+        return {"success": True, "gcode": gcode, "printer_response": None, "running": running}
     device = _get_bambu_device(device_id, db)
     await _assert_printer_may_move(db, device)
     loop = asyncio.get_running_loop()
@@ -927,7 +979,8 @@ async def get_printer_status(device_id: int, db: Session = Depends(get_db)):
         resp["source"] = "farm"
         return resp
     if raw is None:
-        return {"status": "offline", "message": "Keine Verbindung zum Drucker", "online": False}
+        return {"status": "offline", "gcode_state": "OFFLINE",
+                "message": "Keine Verbindung zum Drucker", "online": False}
 
     p = raw.get("print", {}) if raw else {}
     gcode_state = p.get("gcode_state", "IDLE")
@@ -947,7 +1000,24 @@ async def get_printer_status(device_id: int, db: Session = Depends(get_db)):
         })
     _last_hist_state[device_id] = gcode_state
 
-    return _status_from_raw(raw)
+    resp = _status_from_raw(raw)
+    resp["status_age"] = bambu_manager.status_age(device)
+    if not bambu_manager.is_fresh(device):
+        _mark_offline(resp)
+    return resp
+
+
+def _mark_offline(resp: dict) -> None:
+    """Der Cache ist alt oder die Verbindung weg: Nichts davon gilt als aktuell. Bis
+    v1.1.93 stand ein ausgeschalteter Drucker stundenlang als „online, RUNNING" da.
+    Das AMS bleibt als letzter Stand lesbar; die Schlüssel bleiben alle erhalten."""
+    resp["last_gcode_state"] = resp["gcode_state"]
+    resp.update({"online": False, "status": "offline", "gcode_state": "OFFLINE",
+                 "is_printing": False, "message": "Keine Verbindung zum Drucker",
+                 "raw": None})
+    for key in ("progress", "remaining_min", "subtask_name", "nozzle_temp",
+                "nozzle_target_temp", "bed_temp", "bed_target_temp"):
+        resp[key] = None
 
 
 # ── Drucker-Einstellungen (was man sonst am Display einstellt) ───────────────
@@ -976,7 +1046,8 @@ async def get_printer_settings(device_id: int, db: Session = Depends(get_db)):
         raw = bambu_manager.last_status(device)
     if raw is None:
         return {"online": False, "settings": {}}
-    return {"online": True, "settings": bambu_settings.read_settings(raw)}
+    return {"online": bambu_manager.is_fresh(device),
+            "settings": bambu_settings.read_settings(raw)}
 
 
 @router.post("/settings/{device_id}")
@@ -1080,33 +1151,43 @@ async def moonraker_files(device_id: int, db: Session = Depends(get_db)):
 async def moonraker_print(device_id: int, body: dict = None, db: Session = Depends(get_db)):
     """Snapmaker U1: eine Datei vom Drucker starten ({"filename": …}). Nur bei freiem,
     bereitem Drucker und ohne aktiven Notaus."""
-    from app.routers.control import assert_released
     device = _need_moonraker(device_id, db)
-    assert_released(db)
     name = str((body or {}).get("filename") or "").strip()
     if not name or ".." in name.replace("\\", "/").split("/"):
         raise HTTPException(400, "Dateiname fehlt oder ist ungültig")
-    try:
-        await moonraker_printer.start_print(device, name)
-    except _MOON_ERRORS as e:
-        raise _moon_error(e)
+    await _assert_printer_may_move(db, device)
+    await _start_booked(db, device, lambda before: moonraker_printer.start_print(
+        device, name, before_start=before))
     return {"success": True, "filename": name}
+
+
+async def _start_booked(db: Session, device: Device, start) -> None:
+    """U1-Druckstart: `start(before)` ruft `before` direkt vor dem Startbefehl; dort wird
+    erneut geprüft und das Bett gebucht."""
+    undo = []
+
+    async def before():
+        await _assert_may_still_start(db, device)
+        undo.append(_book_direct_print(device))
+    try:
+        await start(before)
+    except _MOON_ERRORS as e:
+        if undo and _clearly_refused(e):
+            undo[0]()
+        raise _moon_error(e)
 
 
 async def _send_to_moonraker(device: Device, file_id: int, db: Session) -> dict:
     """Direktdruck auf den Snapmaker U1: Datei hochladen und starten."""
-    from app.routers.control import assert_released
-    assert_released(db)
+    await _assert_printer_may_move(db, device)
     file = db.query(UploadedFile).filter(UploadedFile.id == file_id).first()
     if not file:
         raise HTTPException(status_code=404, detail="Datei nicht gefunden")
     if file.file_type != ".gcode":
         raise HTTPException(400, moonraker_printer.ONLY_GCODE)
     name = print_file.make_print_name(file.original_filename, file.file_type)
-    try:
-        await moonraker_printer.upload_and_print(device, file.file_path, name)
-    except _MOON_ERRORS as e:
-        raise _moon_error(e)
+    await _start_booked(db, device, lambda before: moonraker_printer.upload_and_print(
+        device, file.file_path, name, before_start=before))
     return {"success": True, "message": f"Druck gestartet: {name}", "file": name}
 
 

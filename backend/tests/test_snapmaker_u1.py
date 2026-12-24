@@ -242,8 +242,13 @@ def u1(db, monkeypatch):
             return "ok"
         return "ok"
 
+    # Die Sperre vor dem Druckstart liest den Zustand auch synchron (printer_guard).
+    def fake_query_sync(device, timeout=5.0):
+        return mp.pick_objects(OBJECTS), fake["status"]
+
     monkeypatch.setattr(mp, "_get", fake_get)
     monkeypatch.setattr(mp, "_post", fake_post)
+    monkeypatch.setattr(mp, "query_sync", fake_query_sync)
     return d, fake
 
 

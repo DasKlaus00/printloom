@@ -6,7 +6,7 @@ abgefangenen Bewegungen statt echter Mechanik. Was hier festgenagelt ist:
   • Erst das Bett auf Z200, DANN die Tuer, DANN erst der Arm in den Drucker.
   • Pro Platte: greifen → auflegen → herunternehmen → einlagern.
   • Homing und Tuer genau EINMAL, nicht pro Platte.
-  • Die Tuer geht am Ende zu — auch wenn der Lauf mit einem Fehler endet.
+  • Die Tuer geht am Ende zu — ausser der Arm steht nach einem Fehler unklar.
   • Ohne Haken passiert nichts davon.
 """
 import asyncio
@@ -50,7 +50,9 @@ def spur(tmp_path, monkeypatch):
     monkeypatch.setattr(autofarm._motion, "build_op", build_op)
     monkeypatch.setattr(autofarm, "_magazine_take", lambda r: None)
     monkeypatch.setattr(autofarm, "_rack_update", lambda *a, **kw: None)
-    monkeypatch.setattr(autofarm, "_set_arm", lambda *a, **kw: None)
+    monkeypatch.setitem(autofarm._farm, "arm", {"holding": "none"})
+    monkeypatch.setitem(autofarm._farm, "bed", "empty")
+    monkeypatch.setitem(autofarm._farm, "needs_home", False)
     monkeypatch.setattr(autofarm, "_magazine_slot_cfg", lambda: 7)
     monkeypatch.setattr(autofarm, "_persist_state", lambda: None)
     monkeypatch.setattr(autofarm, "STATE_PATH", str(tmp_path / "farm_state.json"))
@@ -114,19 +116,34 @@ def test_ohne_tuer_wird_keine_gefahren(spur, monkeypatch):
     assert "close_door" not in ops(spur)
 
 
-def test_die_tuer_geht_auch_nach_einem_fehler_zu(spur, monkeypatch):
-    """Eine offene Tuer ist ein offener Drucker — der Abbruch darf sie nicht so
-    stehen lassen."""
+def test_die_tuer_geht_auch_nach_einem_stopp_zu(spur, monkeypatch):
+    """Nach „Stopp" ist die Platte eingelagert und der Greifer leer: Tuer schliessen."""
+    echt = autofarm._do_macro
+
+    async def stopp(script, *a, **kw):
+        await echt(script)
+        if script == "store":
+            autofarm._stress["running"] = False
+
+    monkeypatch.setattr(autofarm, "_do_macro", stopp)
+    lauf(monkeypatch=monkeypatch)
+    assert ops(spur) == ["open_door", "grab_magazine", "place", "eject", "store", "close_door"]
+
+
+@pytest.mark.parametrize("fehler", [RuntimeError, autofarm._MoveTimeout])
+def test_die_tuer_bleibt_nach_einem_fehler_offen(spur, monkeypatch, fehler):
+    """Der Arm kann noch im Drucker stehen und eine Platte halten. Bis v1.1.93 fuhr er
+    trotzdem die Tuer zu, nach einem Haenger sogar mit Referenzfahrt davor."""
     echt = autofarm._do_macro
 
     async def kaputt(script, *a, **kw):
         await echt(script)
         if script == "eject":
-            raise RuntimeError("Bewegung fehlgeschlagen")
+            raise fehler("Bewegung fehlgeschlagen")
 
     monkeypatch.setattr(autofarm, "_do_macro", kaputt)
     lauf(monkeypatch=monkeypatch)
-    assert ops(spur)[-1] == "close_door"
+    assert ops(spur)[-1] == "eject"
     assert autofarm._stress["error"]
 
 

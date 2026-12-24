@@ -20,14 +20,35 @@
 # ─────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
 
-CHANNEL="${PRINTLOOM_CHANNEL:-latest}"
-BRANCH=$([ "$CHANNEL" = "beta" ] && echo beta || echo main)
 DIR="${PRINTLOOM_DIR:-$HOME/printloom}"
-PORT="${PRINTLOOM_PORT:-8000}"
+# Erneuter Aufruf über eine vorhandene Installation: Ohne neue Angabe bleiben Kanal und
+# Port, wie sie sind — sonst fiele eine Beta still auf Stabil zurück.
+UNIT=/etc/systemd/system/printloom.service
+CHANNEL="${PRINTLOOM_CHANNEL:-$(cat "$DIR/.printloom-channel" 2>/dev/null || echo latest)}"
+BRANCH=$([ "$CHANNEL" = "beta" ] && echo beta || echo main)
+PORT="${PRINTLOOM_PORT:-$(sed -n 's/^ExecStart=.*--port \([0-9]*\).*/\1/p' "$UNIT" 2>/dev/null || true)}"
+PORT="${PORT:-8000}"
 REPO="https://github.com/DasKlaus00/printloom.git"
 DIST_URL="https://github.com/DasKlaus00/printloom/releases/download/native-$CHANNEL/printloom-frontend-dist.tar.gz"
 
 echo "== Printloom native install ($CHANNEL) → $DIR =="
+
+# Läuft schon ein Dienst, wird nur bei Stillstand etwas angefasst (wie update-native.sh).
+assert_idle() {
+  curl -fsS --max-time 10 "http://127.0.0.1:$PORT/api/autofarm/$1" 2>/dev/null \
+    | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("running") is False else 1)' 2>/dev/null
+}
+idle() { assert_idle "status?light=1" && assert_idle "stress-test/status"; }
+WAR_AKTIV=0
+if systemctl is-active --quiet printloom 2>/dev/null; then
+  WAR_AKTIV=1
+  if ! idle; then
+    echo "ABBRUCH: Auto Farm oder Stresstest läuft (oder der Status ist nicht lesbar)." >&2
+    echo "Erst in Printloom stoppen. Reagiert Printloom nicht: Stillstand prüfen, dann" >&2
+    echo "sudo systemctl stop printloom und die Installation erneut starten." >&2
+    exit 1
+  fi
+fi
 
 # ── Grundpakete ──────────────────────────────────────────────────────────────
 sudo apt-get update -y
@@ -43,21 +64,11 @@ case "$PYV" in
      exit 1 ;;
 esac
 
-# ── Repo holen / aktualisieren ───────────────────────────────────────────────
-if [ -d "$DIR/.git" ]; then
-  git -C "$DIR" fetch origin
-  git -C "$DIR" checkout "$BRANCH"
-  git -C "$DIR" pull --ff-only
-else
+# ── Repo holen ───────────────────────────────────────────────────────────────
+if [ ! -d "$DIR/.git" ]; then
   git clone -b "$BRANCH" "$REPO" "$DIR"
 fi
 cd "$DIR"
-echo "$CHANNEL" > .printloom-channel
-
-# ── Python-Umgebung ──────────────────────────────────────────────────────────
-python3 -m venv .venv
-.venv/bin/pip install --upgrade pip wheel >/dev/null
-.venv/bin/pip install -r backend/requirements.txt
 
 # ── Fertiges Frontend laden (Zero 2 W & Co. können Vite nicht selbst bauen) ──
 # Nur entpacken, was zur Prüfsumme aus demselben Release passt (seit v1.1.75).
@@ -73,6 +84,24 @@ fetch_dist() {
 }
 echo "-- Frontend-Build laden ($DIST_URL) --"
 fetch_dist
+# Genau den Code holen, aus dem das Paket gebaut wurde (wie update-native.sh): Die
+# Zweigspitze kann neuer sein als das Frontend, solange die CI läuft oder rot ist.
+COMMIT=$(tar xzf /tmp/printloom-dist.tar.gz -O dist/build-commit.txt 2>/dev/null | tr -d '[:space:]' || true)
+git fetch origin
+if printf '%s' "$COMMIT" | grep -Eq '^[0-9a-f]{40}$'; then
+  git checkout --detach "$COMMIT"
+else
+  # Älteres Paket ohne Commit-Angabe: wie bisher die Zweigspitze.
+  git checkout "$BRANCH"
+  git pull --ff-only
+fi
+echo "$CHANNEL" > .printloom-channel
+
+# ── Python-Umgebung ──────────────────────────────────────────────────────────
+python3 -m venv .venv
+.venv/bin/pip install --upgrade pip wheel >/dev/null
+.venv/bin/pip install -r backend/requirements.txt
+
 rm -rf frontend/dist
 mkdir -p frontend
 tar xzf /tmp/printloom-dist.tar.gz -C frontend
@@ -122,6 +151,16 @@ EOF
 
 sudo systemctl daemon-reload
 sudo systemctl enable --now printloom
+# „enable --now" startet einen schon laufenden Dienst nicht neu. Neu starten nur, wenn
+# weiterhin Stillstand ist: Während der Installation kann die Farm gestartet worden sein.
+if [ "$WAR_AKTIV" = "1" ]; then
+  if idle; then
+    sudo systemctl restart printloom
+  else
+    echo "NICHT neu gestartet: Auto Farm oder Stresstest läuft (oder der Status ist nicht lesbar)." >&2
+    echo "Nach dem Stoppen: sudo systemctl restart printloom" >&2
+  fi
+fi
 
 # ── Fertig ───────────────────────────────────────────────────────────────────
 IP=$(hostname -I 2>/dev/null | awk '{print $1}')

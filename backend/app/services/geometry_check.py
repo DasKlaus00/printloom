@@ -40,11 +40,13 @@ AXES = ("x", "y", "z")
 # Gerät des Nutzers passen, weiß nur das Gerät selbst (siehe limits_from_toolhead).
 STANDARD_LIMITS = {"x": 485.0, "y": 340.0, "z": 365.0}
 
-_MOVE_RE = re.compile(r"^\s*G[0-3]\b", re.IGNORECASE)
-_REL_RE = re.compile(r"^\s*G91\b", re.IGNORECASE)
-_ABS_RE = re.compile(r"^\s*G90\b", re.IGNORECASE)
-_SETPOS_RE = re.compile(r"^\s*(G92\b|SET_KINEMATIC_POSITION\b)", re.IGNORECASE)
-_COORD_RE = re.compile(r"\b([XYZ])\s*(-?\d+(?:\.\d+)?)", re.IGNORECASE)
+# Keine Wortgrenzen: Klipper nimmt auch zusammengeschriebenen G-code an („G1X100Y900").
+# Mit \b wurde bis v1.1.93 dort nur ein Teil oder gar nichts geprüft.
+_MOVE_RE = re.compile(r"^\s*G[0-3](?![\d.])", re.IGNORECASE)
+_REL_RE = re.compile(r"^\s*G91(?![\d.])", re.IGNORECASE)
+_ABS_RE = re.compile(r"^\s*G90(?![\d.])", re.IGNORECASE)
+_SETPOS_RE = re.compile(r"^\s*(G92(?![\d.])|SET_KINEMATIC_POSITION\b)", re.IGNORECASE)
+_COORD_RE = re.compile(r"([XYZ])\s*([+-]?(?:\d+\.?\d*|\.\d+))", re.IGNORECASE)
 
 _OP_LABELS = {o["key"]: o["label_de"] for o in motion.APP_OPS}
 _OP_LABELS.update({"approach": "Fach anfahren", "park": "Parken", "home": "Referenzfahrt",

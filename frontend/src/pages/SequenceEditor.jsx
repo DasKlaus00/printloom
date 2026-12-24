@@ -1,13 +1,15 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { PageTitle } from '../components/PageHeader'
+import PageHeader from '../components/PageHeader'
 import { apiError, apiDetail } from '../services/apiError'
 import { DEFAULT_SEQ_NEW, DEFAULT_SEQ_NEXT } from '../services/sequenceData'
 import { prepAllowed } from '../services/sequenceRules'
 import { autofarmService, controlService } from '../services/api'
 import { useLanguage, tr as translate, currentLang, trProblem } from '../services/i18n'
 import { decideSequenceLoad, validateImportedSequences } from '../services/sequenceLoad'
-import { confirmDialog } from '../services/confirm'
+import { createSerialQueue } from '../services/serialQueue'
+import HoldButton from '../components/HoldButton'
 import { useAutoRefresh } from '../services/useAutoRefresh'
+import Icon from '../components/Icon'
 
 // Printloom-eigene Operationen (Drucker-Tab-Geometrie → G-code) — frei in Sequenzen
 // nutzbar wie Makros. Fallback, falls das /app-ops-Backend (noch) nicht da ist.
@@ -52,11 +54,11 @@ const TYPE_META = {
   gcode:          { label: 'Bambu GCode',      icon: '</>',  color: 'text-blue-400',    bg: 'bg-blue-950/20',    border: 'border-blue-900/40'   },
   bambu_move:     { label: 'Bambu Position Z', icon: '↕',    color: 'text-cyan-400',    bg: 'bg-cyan-950/20',    border: 'border-cyan-900/40'   },
   send_homing_file:{ label: 'Bambu Homing',    icon: '⌂',    color: 'text-indigo-400',  bg: 'bg-indigo-950/20',  border: 'border-indigo-900/40'  },
-  wait_homing:    { label: 'Auf Z200 warten',  icon: '⌂⏳',  color: 'text-indigo-400',  bg: 'bg-indigo-950/20',  border: 'border-indigo-900/40'  },
+  wait_homing:    { label: 'Auf Z200 warten',  icon: <><Icon name="home" size={11} /><Icon name="hourglass" size={11} /></>,  color: 'text-indigo-400',  bg: 'bg-indigo-950/20',  border: 'border-indigo-900/40'  },
   send_file:      { label: 'Druckdatei senden',icon: '↑',    color: 'text-emerald-400', bg: 'bg-emerald-950/20', border: 'border-emerald-900/50' },
-  wait_print:     { label: 'Auf Druckende warten', icon: '⏳', color: 'text-sky-400',   bg: 'bg-sky-950/20',    border: 'border-sky-900/50'   },
+  wait_print:     { label: 'Auf Druckende warten', icon: <Icon name="hourglass" size={11} />, color: 'text-sky-400',   bg: 'bg-sky-950/20',    border: 'border-sky-900/50'   },
   wait_cool:      { label: 'Auf Abkühlung warten', icon: '❄', color: 'text-sky-300',  bg: 'bg-sky-950/20',    border: 'border-sky-900/40'   },
-  delay:          { label: 'Wartezeit',        icon: '⏱',   color: 'text-amber-400',   bg: 'bg-amber-950/20',   border: 'border-amber-900/40'  },
+  delay:          { label: 'Wartezeit',        icon: <Icon name="clock" size={11} />,   color: 'text-amber-400',   bg: 'bg-amber-950/20',   border: 'border-amber-900/40'  },
   // ── Legacy types (still rendered for old sequences, but not offered in the add menu) ──
   wait_bambu_idle:{ label: 'Bambu IDLE (alt)', icon: '◎',    color: 'text-cyan-400',    bg: 'bg-cyan-950/20',    border: 'border-cyan-900/40'   },
   send_file_fixed:{ label: 'Feste Datei',      icon: '⇪',    color: 'text-indigo-400',  bg: 'bg-indigo-950/20',  border: 'border-indigo-900/40'  },
@@ -82,11 +84,9 @@ const isGrabStep = (s) => !s.disabled && (
 /* ─── Individual step block ──────────────────────────────────── */
 function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, onToggleDisabled,
                      onDragStart, onDragEnd, onDragOver, onDrop, isDragOver, onRun,
-                     allowPrep = false, handover = false }) {
+                     allowPrep = false, handover = false, open, onToggleOpen }) {
   const { tr } = useLanguage()
   const appOps = useAppOps()
-  const [open, setOpen] = useState(false)
-  const [running, setRunning] = useState(false)
   const isDisabled = !!step.disabled
   const canRun = (step.type === 'macro' || step.type === 'klipper_gcode' || step.type === 'app_op') && step.value
   const meta  = TYPE_META[step.type] ?? TYPE_META.macro
@@ -141,12 +141,12 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
             <span className="text-[10px] text-surface-500 font-mono shrink-0">max {step.seconds || 120}s</span>
           )}
           {!open && (step.type === 'macro' || step.type === 'gcode') && step.value && (
-            <span className="text-[10px] text-surface-700 font-mono truncate max-w-[110px] shrink-0">
+            <span className="hidden sm:inline text-[10px] text-surface-700 font-mono truncate max-w-[110px] shrink-0">
               {step.value.replace(/\n/g, ' · ')}
             </span>
           )}
           {!open && step.type === 'app_op' && step.value && (
-            <span className="text-[10px] text-fuchsia-400 font-mono truncate max-w-[130px] shrink-0">
+            <span className="hidden sm:inline text-[10px] text-fuchsia-400 font-mono truncate max-w-[130px] shrink-0">
               {appOpLabel(appOps, step.value)}
             </span>
           )}
@@ -162,72 +162,31 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
           {/* ⏱-Abzeichen nur, wo Vorziehen erlaubt ist (services/sequenceRules) */}
           {step.prep && prepAllowed(step) && (
             <span className="text-[10px] font-mono text-blue-400 border border-blue-800/60 px-1 rounded shrink-0 select-none"
-              title={tr('Wird ~1 Min vor Druckende vorgezogen')}>⏱</span>
+              title={tr('Wird ~1 Min vor Druckende vorgezogen')}><Icon name="clock" size={11} /></span>
           )}
 
           {/* Homing runs in the background (nowait) badge */}
           {step.type === 'send_homing_file' && !!step.nowait && (
             <span className="text-[10px] font-mono text-indigo-400 border border-indigo-800/60 px-1 rounded shrink-0 select-none"
-              title={tr('Wartet nicht — Drucker homet im Hintergrund („Auf Z200 warten" holt das Ergebnis ab)')}>⏩</span>
+              title={tr('Wartet nicht — Drucker homet im Hintergrund („Auf Z200 warten" holt das Ergebnis ab)')}><Icon name="forward" size={11} /></span>
           )}
 
           {!fixed && (
             <div className="flex items-center gap-0 shrink-0 ml-1">
               {/* Single-step run button */}
               {canRun && (
-                <button
-                  onClick={async e => {
-                    e.stopPropagation()
-                    if (running) return
-                    setRunning(true)
-                    try { await onRun?.(step) } finally { setRunning(false) }
-                  }}
-                  title={tr('Einzeln ausführen: {0}', step.value)}
-                  disabled={running}
-                  className={`w-6 h-5 flex items-center justify-center text-xs rounded transition-colors select-none border ${
-                    running
-                      ? 'text-blue-400 border-blue-700/60 bg-blue-900/20 animate-pulse'
-                      : 'text-emerald-500 border-emerald-800/60 hover:bg-emerald-900/20'
-                  }`}
-                >▶</button>
+                <HoldButton compact onConfirm={() => onRun?.(step)} targetKey={`${step.id}:${step.value}`}
+                  aria-label={tr('Einzeln ausführen: {0}', step.value)}
+                  hint={tr('Der OTTOeject-Arm fährt sofort los. Arbeitsbereich vorher prüfen.')}
+                  className="btn btn-hold btn-sm">▶</HoldButton>
               )}
-              {/* Disable/enable toggle */}
               <button
-                onClick={e => { e.stopPropagation(); onToggleDisabled?.(step.id) }}
-                title={isDisabled ? tr('Schritt aktivieren') : tr('Schritt deaktivieren')}
-                className={`w-6 h-5 flex items-center justify-center text-xs font-mono rounded transition-colors select-none border ${
-                  isDisabled
-                    ? 'text-surface-600 border-surface-700/40 hover:text-emerald-400 hover:border-emerald-800/60'
-                    : 'text-surface-400 border-surface-700/30 hover:text-red-400 hover:border-red-800/60'
-                }`}
-              >{isDisabled ? 'off' : 'on'}</button>
-              <button
-                onClick={() => onTogglePar(step.id)}
-                title={tr('Parallel mit vorherigem Schritt ausführen')}
-                className={`w-5 h-5 flex items-center justify-center text-xs rounded transition-colors select-none ${
-                  step.parallel ? 'text-blue-400 bg-blue-900/40' : 'text-surface-700 hover:text-surface-400'
-                }`}
-              >∥</button>
-              <button
-                onClick={() => setOpen(v => !v)}
-                className="w-5 h-5 flex items-center justify-center text-xs text-surface-700 hover:text-surface-400 select-none"
-                title={tr('Bearbeiten')}
+                type="button"
+                onClick={onToggleOpen}
+                aria-expanded={open}
+                className="hit text-xs text-surface-400 hover:text-surface-200 select-none"
+                title={tr('Bearbeiten')} aria-label={tr('Bearbeiten')}
               >{open ? '△' : '▽'}</button>
-              <button
-                onClick={() => onMove(step.id, -1)} disabled={idx === 0}
-                className="w-5 h-5 flex items-center justify-center text-xs text-surface-700 hover:text-surface-300 disabled:opacity-20 select-none"
-                title={tr('Nach oben')}
-              >▲</button>
-              <button
-                onClick={() => onMove(step.id, 1)} disabled={idx === total - 1}
-                className="w-5 h-5 flex items-center justify-center text-xs text-surface-700 hover:text-surface-300 disabled:opacity-20 select-none"
-                title={tr('Nach unten')}
-              >▼</button>
-              <button
-                onClick={() => onDelete(step.id)}
-                className="w-5 h-5 flex items-center justify-center text-xs text-surface-700 hover:text-red-400 select-none"
-                title={tr('Löschen')}
-              >×</button>
             </div>
           )}
 
@@ -238,7 +197,8 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
               onDragStart={e => { e.stopPropagation(); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text', String(step.id)); onDragStart?.(step.id) }}
               onDragEnd={e => { e.stopPropagation(); onDragEnd?.() }}
               title={tr('Schritt verschieben')}
-              className="flex items-center justify-center w-5 h-7 cursor-grab active:cursor-grabbing select-none border-l border-surface-700/30 ml-1 pl-1 text-surface-700 hover:text-surface-400 shrink-0"
+              style={{ minHeight: 'var(--hit-sm)' }}
+              className="flex items-center justify-center w-8 cursor-grab active:cursor-grabbing select-none border-l border-surface-700/30 ml-1 pl-1 text-surface-700 hover:text-surface-400 shrink-0"
             >
               <svg width="8" height="14" viewBox="0 0 8 14" fill="currentColor">
                 <circle cx="2" cy="2"  r="1.2"/><circle cx="6" cy="2"  r="1.2"/>
@@ -252,6 +212,20 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
         {/* Expanded edit area */}
         {open && (
           <div className="px-2.5 pb-2.5 pt-2 space-y-2 border-t border-surface-700">
+            <div className="flex flex-wrap gap-1.5">
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => onToggleDisabled?.(step.id)}>
+                {isDisabled ? tr('Schritt aktivieren') : tr('Schritt deaktivieren')}
+              </button>
+              <button type="button" className={`btn btn-sm ${step.parallel ? 'btn-primary' : 'btn-ghost'}`}
+                aria-pressed={!!step.parallel} title={tr('Parallel mit vorherigem Schritt ausführen')}
+                onClick={() => onTogglePar(step.id)}>∥ {tr('Parallel')}</button>
+              <button type="button" className="btn btn-ghost btn-sm" disabled={idx === 0}
+                onClick={() => onMove(step.id, -1)}>▲ {tr('Nach oben')}</button>
+              <button type="button" className="btn btn-ghost btn-sm" disabled={idx === total - 1}
+                onClick={() => onMove(step.id, 1)}>▼ {tr('Nach unten')}</button>
+              <HoldButton onConfirm={() => onDelete(step.id)} targetKey={step.id}
+                hint={tr('„{0}“ wird gelöscht.', step.label)}>× {tr('Löschen')}</HoldButton>
+            </div>
             <div>
               <label className="text-[10px] text-surface-600 block mb-0.5">{tr('Bezeichnung')}</label>
               <input
@@ -273,7 +247,7 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
                     checked={!!step.nowait}
                     onChange={e => onChange(step.id, { nowait: e.target.checked })}
                   />
-                  {tr('⏩ Nicht warten — Drucker homet im Hintergrund, OTTOeject arbeitet parallel weiter (danach Schritt „Auf Z200 warten" einplanen!)')}
+                  {tr('Nicht warten — Drucker homet im Hintergrund, OTTOeject arbeitet parallel weiter (danach Schritt „Auf Z200 warten“ einplanen!)')}
                 </label>
               </div>
             )}
@@ -471,7 +445,7 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
                   className="accent-blue-500"
                 />
                 <span className="text-[10px] text-surface-500">
-                  {tr('⏱ Vor Druckende vorziehen — startet ~1 Min vor Druckende (OTTOeject schon mal in Position)')}
+                  {tr('Vor Druckende vorziehen — startet ~1 Min vor Druckende (OTTOeject schon mal in Position)')}
                 </span>
               </label>
             )}
@@ -509,6 +483,14 @@ function SequenceCard({ title, desc, steps, setSteps, defaults, showSlot = true,
   const { tr } = useLanguage()
   const [draggingId, setDraggingId] = useState(null)
   const [dragOverId, setDragOverId] = useState(null)
+  // Aufgeklappte Schritte liegen hier: Parallel/Verschieben gruppiert die Blöcke neu
+  // und würde sie sonst zuklappen.
+  const [openIds, setOpenIds] = useState(() => new Set())
+  const toggleOpen = (id) => setOpenIds(prev => {
+    const next = new Set(prev)
+    if (!next.delete(id)) next.add(id)
+    return next
+  })
 
   const move = (id, dir) => setSteps(prev => {
     const i = prev.findIndex(s => s.id === id)
@@ -590,17 +572,9 @@ function SequenceCard({ title, desc, steps, setSteps, defaults, showSlot = true,
           <p className="section-label">{title}</p>
           {desc && <p className="text-[11px] text-surface-600 mt-0.5">{desc}</p>}
         </div>
-        <button
-          onClick={async () => {
-            // Bis v1.1.58 ersetzte ein Klick die eigenen Schritte ohne Rückfrage.
-            if (await confirmDialog({
-              title: tr('Standard laden?'),
-              message: tr('Die Schritte von „{0}“ werden durch den Standard ersetzt.', title),
-              confirmLabel: tr('Ersetzen'),
-            })) setSteps(defaults)
-          }}
-          className="text-xs text-surface-700 hover:text-surface-400 shrink-0 ml-2 mt-0.5"
-        >{tr('↺ Standard')}</button>
+        <HoldButton onConfirm={() => setSteps(defaults)} targetKey={title}
+          hint={tr('Die Schritte von „{0}“ werden durch den Standard ersetzt.', title)}
+          className="btn btn-hold btn-sm shrink-0 ml-2">{tr('↺ Standard')}</HoldButton>
       </div>
       {runFeedback && (
         <div className={`text-[11px] font-mono px-2 py-1 rounded border ${runFeedback.ok ? 'text-emerald-400 border-emerald-900/50 bg-emerald-950/20' : 'text-red-400 border-red-900/50 bg-red-950/20'}`}>
@@ -638,6 +612,7 @@ function SequenceCard({ title, desc, steps, setSteps, defaults, showSlot = true,
                       onChange={change} onMove={move} onDelete={remove}
                       onTogglePar={togglePar} onToggleDisabled={toggleDisabled}
                       onDragStart={dragStart} onDragEnd={dragEnd} onDragOver={dragOver} onDrop={drop}
+                      open={openIds.has(step.id)} onToggleOpen={() => toggleOpen(step.id)}
                       isDragOver={dragOverId === step.id} onRun={runStep}
                       allowPrep={allowPrep} handover={step.id === handoverId} />
                   ))}
@@ -649,6 +624,7 @@ function SequenceCard({ title, desc, steps, setSteps, defaults, showSlot = true,
                 onChange={change} onMove={move} onDelete={remove}
                 onTogglePar={togglePar} onToggleDisabled={toggleDisabled}
                 onDragStart={dragStart} onDragEnd={dragEnd} onDragOver={dragOver} onDrop={drop}
+                open={openIds.has(group[0].step.id)} onToggleOpen={() => toggleOpen(group[0].step.id)}
                 isDragOver={dragOverId === group[0].step.id} onRun={runStep}
                 allowPrep={allowPrep} handover={group[0].step.id === handoverId} />
             )}
@@ -668,7 +644,7 @@ function SequenceCard({ title, desc, steps, setSteps, defaults, showSlot = true,
             <button
               key={type}
               onClick={() => add(type)}
-              className={`flex items-center gap-1 text-xs font-mono px-1.5 py-0.5 rounded border transition-opacity hover:opacity-70 select-none ${meta.color} ${meta.border} bg-transparent`}
+              className={`hit gap-1 text-xs font-mono px-2 rounded border transition-opacity hover:opacity-70 select-none ${meta.color} ${meta.border} bg-transparent`}
             >
               <span>{meta.icon}</span>
               <span>{tr(meta.label)}</span>
@@ -710,7 +686,9 @@ function SequenceEditor() {
   }, [])
 
   // Stand des Servers: Revision zum Speichern und der zuletzt gespeicherte Inhalt.
-  const [revision, setRevision] = useState(null)
+  const revisionRef = React.useRef(null)
+  const saveQueue = React.useRef(createSerialQueue())
+  const latestRef = React.useRef('')   // Inhalt, der gerade im Editor steht
   const [baseline, setBaseline] = useState('')
   const [mode,     setMode]     = useState('ok')    // 'ok' | 'outdated' | 'fresh'
   const [draft,    setDraft]    = useState(false)   // Entwurf: gilt erst nach „Übernehmen"
@@ -724,12 +702,13 @@ function SequenceEditor() {
   const snapshot = (n, x) => JSON.stringify({ n, x })
 
   useEffect(() => {
+    saveQueue.current.clear()   // Wartende Stände sind nach dem Neuladen überholt
     autofarmService.getSequences()
       .then(r => {
         const d = decideSequenceLoad(r.data, { seqNew: DEFAULT_SEQ_NEW, seqNext: DEFAULT_SEQ_NEXT })
         setNewSteps(d.newSteps)
         setNextSteps(d.nextSteps)
-        setRevision(d.revision)
+        revisionRef.current = d.revision
         setMode(d.mode)
         // Was nicht dem Gespeicherten entspricht (Standard einer neuen Anlage, altes
         // Schema, bereinigte Schritte), gilt als ungespeichert.
@@ -745,18 +724,24 @@ function SequenceEditor() {
 
   const dirty = loaded && snapshot(newSteps, nextSteps) !== baseline
 
-  const saveNow = async (seqNew, seqNext) => {
+  latestRef.current = snapshot(newSteps, nextSteps)
+
+  // Nacheinander, und die Revision erst beim Start lesen: Sonst bekäme eine Änderung
+  // während eines laufenden Speicherns 409, und das Neuladen verwürfe sie.
+  const saveNow = (seqNew, seqNext) => saveQueue.current.run(async () => {
     try {
-      const r = await autofarmService.saveSequences({ seq_new: seqNew, seq_next: seqNext }, revision)
-      setRevision(r.data?.revision ?? null)
+      const r = await autofarmService.saveSequences({ seq_new: seqNew, seq_next: seqNext }, revisionRef.current)
+      revisionRef.current = r.data?.revision ?? null
       setBaseline(snapshot(seqNew, seqNext))
-      setDraft(false)
+      // Kam inzwischen ein Import dazu, bleibt er Entwurf.
+      if (latestRef.current === snapshot(seqNew, seqNext)) setDraft(false)
       setMode('ok')
       setSaveMsg(null)
     } catch (e) {
       const st = e.response?.status
       const d = apiDetail(e)
       if (st === 409 || st === 428) {
+        saveQueue.current.clear()
         // Ein anderer Tab (oder das Setup) hat gespeichert: nicht darüber schreiben.
         setSaveMsg({ ok: false, text: tr('Sequenzen wurden inzwischen woanders geändert — neu geladen, deine letzte Änderung ist nicht gespeichert.') })
         setReloadTick(n => n + 1)
@@ -766,7 +751,7 @@ function SequenceEditor() {
         setSaveMsg({ ok: false, text: tr('Nicht gespeichert: {0}', typeof d === 'string' ? d : (e.message || '?')) })
       }
     }
-  }
+  })
 
   // Automatisch gespeichert wird nur, was kein Entwurf ist, und nie bei laufender
   // Farm: Bis v1.1.58 wurde jeder halbe Zwischenstand sofort zur Bewegungsfolge.
@@ -849,14 +834,9 @@ function SequenceEditor() {
             className="btn btn-secondary btn-sm text-xs">{tr('Erneut laden')}</button>
         </div>
       )}
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <PageTitle className="mb-1">{tr('Sequenz-Editor')}</PageTitle>
-          <p className="text-sm text-surface-500">
-            {tr('Ablauf des Auto Farms anpassen — Reihenfolge, Zeiten und Parallelausführung. Änderungen werden sofort gespeichert und beim nächsten Lauf verwendet.')}
-          </p>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
+      <PageHeader title={tr('Sequenz-Editor')}
+        subtitle={tr('Ablauf des Auto Farms anpassen — Reihenfolge, Zeiten und Parallelausführung. Änderungen werden sofort gespeichert und beim nächsten Lauf verwendet.')}
+        actions={<>
           <input ref={importRef} type="file" accept=".json" className="hidden" onChange={importConfig} />
           <button
             onClick={() => importRef.current?.click()}
@@ -868,8 +848,7 @@ function SequenceEditor() {
             className="btn btn-ghost btn-sm"
             title={tr('Alle Sequenzen als JSON-Datei speichern')}
           >{tr('↓ Export')}</button>
-        </div>
-      </div>
+        </>} />
 
       {loaded && mode === 'outdated' && (
         <div className="rounded-lg border border-amber-700 bg-amber-950 px-4 py-2 text-[12px] text-amber-200" role="status">
@@ -919,7 +898,7 @@ function SequenceEditor() {
         />
         <SequenceCard
           title={tr('↻ Zyklus — jeder Job')}
-          desc={tr('Wiederkehrender Ablauf für JEDEN Job. ⏱-markierte Schritte starten ~1 Min vor Druckende.')}
+          desc={tr('Wiederkehrender Ablauf für JEDEN Job. Mit der Uhr markierte Schritte starten ~1 Min vor Druckende.')}
           steps={nextSteps}
           setSteps={setNextSteps}
           defaults={DEFAULT_SEQ_NEXT}
@@ -947,12 +926,12 @@ function SequenceEditor() {
             ['⌘',    'Klipper GCode', 'teal-400',    'Raw GCode an OTTOeject (Klipper) — blockiert bis Position erreicht, kein Delay nötig'],
             ['▶',    'Makro',         'violet-400',  'OTTOeject-Makro — {rack} = Rack-Nr, {slot} = Fach-Nr (z.B. GRAB_FROM_RACK RACK={rack} SLOT={slot})'],
             ['◆',    'Printloom-Op',  'fuchsia-400', 'Printloom-eigene Operation (Tür, Auswurf, Einlegen, Greifen …) aus dem Drucker-Tab — immer als App-G-code, Position & Geschwindigkeit dort einstellbar'],
-            ['⌂',    'Bambu Homing',  'indigo-400',  'Sendet G28 + schnelles Z200 als Mini-Druck (Datei wird automatisch erzeugt) — mit ⏩ homet der Drucker im Hintergrund weiter'],
-            ['⌂⏳',  'Auf Z200 warten','indigo-400', 'Holt das Ergebnis des im Hintergrund gestarteten Homings ab — Bett sicher auf Z200, dann geht es weiter'],
+            ['⌂',    'Bambu Homing',  'indigo-400',  'Sendet G28 + schnelles Z200 als Mini-Druck (Datei wird automatisch erzeugt) — mit „Nicht warten“ homet der Drucker im Hintergrund weiter'],
+            [<span key="z"><Icon name="home" size={11} /><Icon name="hourglass" size={11} /></span>,  'Auf Z200 warten','indigo-400', 'Holt das Ergebnis des im Hintergrund gestarteten Homings ab — Bett sicher auf Z200, dann geht es weiter'],
             ['↕',    'Bambu Position Z','cyan-400',  'Bett per Roh-G-Code auf Z fahren (schnell, ohne Druck-Vorbereitung)'],
             ['↑',    'Senden',        'emerald-400', 'Aktuelle Job-Druckdatei an den Bambu Lab senden'],
-            ['⏳',   'Warten',        'sky-400',     'Per MQTT-Polling auf Druckende warten (FINISH) — hier läuft der 1-min Vorstart'],
-            ['⏱',   'Vorziehen',     'blue-400',    'Badge am Schritt: startet ~1 Min vor Druckende (nur im Zyklus wählbar) — z.B. Homen + vor Drucker fahren'],
+            [<Icon key="w" name="hourglass" size={11} />,   'Warten',        'sky-400',     'Per MQTT-Polling auf Druckende warten (FINISH) — hier läuft der 1-min Vorstart'],
+            [<Icon key="v" name="clock" size={11} />,   'Vorziehen',     'blue-400',    'Badge am Schritt: startet ~1 Min vor Druckende (nur im Zyklus wählbar) — z.B. Homen + vor Drucker fahren'],
             ['⇢',    'Übergabe',      'emerald-500', 'Grüne Marke im Zyklus: hier übergibt der First Start — der Griff des 1. Jobs wird übersprungen (Platte schon im Greifer)'],
             ['∥',    'Parallel',      'blue-400',    'Schritt gleichzeitig mit dem vorigen Schritt ausführen'],
             ['on/off','Aktiv/Inaktiv', 'surface-400', 'on = Schritt aktiv · off = deaktiviert (wird beim Ausführen übersprungen, bleibt in der Liste)'],

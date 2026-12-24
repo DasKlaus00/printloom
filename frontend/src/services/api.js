@@ -23,6 +23,8 @@ api.interceptors.response.use(r => r, (error) => {
     d.detail = tr('Datei {0} ist unlesbar — Printloom hat nichts überschrieben (System → Datenspeicher)', d.file || '?')
     window.dispatchEvent(new CustomEvent('printloom:brokenFile', { detail: { file: d.file } }))
   }
+  // Server gar nicht erreicht: Die App prüft sofort nach statt erst beim nächsten Takt.
+  if (error?.code === 'ERR_NETWORK') window.dispatchEvent(new Event('printloom:netError'))
   return Promise.reject(error)
 })
 
@@ -190,6 +192,8 @@ export const rackManagerService = {
   updateConfig:  (data)                => api.put('/rack-manager/config', data),
   refillMagazine:(value)               => api.post('/rack-manager/magazine/refill', value != null ? { value } : {}),
   takeFromMagazine:(rack)              => api.post('/rack-manager/magazine/take', { rack }),
+  // Bestand EINES Regals setzen (1-basiert), ohne die anderen mitzuschreiben
+  setMagazine:   (rack, count)         => api.put(`/rack-manager/magazine/${rack}`, { count }),
   // Kompakt-Regal: „N leere Platten eingelegt" → Fächer in fester Reihenfolge markieren
   compactEmptyPlates:(count)           => api.post('/rack-manager/compact/empty-plates', { count }),
   updateSlot:    (slotId, data)        => api.put(`/rack-manager/slots/${slotId}`, data),
@@ -238,6 +242,13 @@ export const systemService = {
 
 /* Online-Dienste — ALLE opt-in. Ohne Zustimmung + Schalter macht das Backend
    keinen einzigen externen Request (siehe backend/app/services/online.py). */
+// KI-Zugriff (MCP), seit v1.1.94
+export const mcpService = {
+  getAccess: ()     => api.get('/system/ai-access'),
+  setMode:   (mode) => api.put('/system/ai-access', { mode }),
+  newKey:    ()     => api.post('/system/ai-access/key'),
+}
+
 export const onlineService = {
   getSettings:  ()          => api.get('/online/settings'),
   saveSettings: (data)      => api.post('/online/settings', data),
@@ -260,7 +271,7 @@ export const autofarmService = {
   getStatus:     (light) => api.get('/autofarm/status', light ? { params: { light: 1 } } : undefined),
   stop:          ()      => api.post('/autofarm/stop'),
   forceReset:    ()      => api.post('/autofarm/force-reset'),
-  pause:         ()      => api.post('/autofarm/pause'),
+  pause:         (paused) => api.post('/autofarm/pause', { paused }),   // Zielzustand
   // Warteschlange: nur einzelne Änderungen, die ganze Liste schreibt der Server (seit
   // v1.1.58). Jede Antwort enthält die neue Liste ({ jobs }).
   addJobs:       (body)  => api.post('/autofarm/queue/jobs', body),   // {fileId, plate?, count?, amsMap?, tag?}
@@ -275,6 +286,13 @@ export const autofarmService = {
   // Trockenlauf: Sequenz durchspielen, ohne etwas zu senden
   dryRun:        (body)  => api.post('/autofarm/dry-run', body || {}),
   // Unterbrochener Lauf (Neustart/Update mitten im Zyklus) + Drucker-Fehler-Historie
+  recoveryAction:   (action, error_class) => api.post('/autofarm/recovery-action', { action, error_class }),
+  // Trockenlauf Kompakt-Regal; „next“ antwortet erst nach der Fahrt
+  dryRunStatus:     ()     => api.get('/autofarm/dry-run/status'),
+  dryRunStart:      ()     => api.post('/autofarm/dry-run/start', {}),
+  // Schritt 1 im schlimmsten Fall: Referenzfahrt und Griff, je doppeltes Zeitlimit (max. 2 × 900 s)
+  dryRunNext:       (step) => api.post('/autofarm/dry-run/next', { step }, { timeout: 3660000 }),
+  dryRunStop:       ()     => api.post('/autofarm/dry-run/stop'),
   getRecovery:      ()     => api.get('/autofarm/recovery'),
   dismissRecovery:  (body) => api.post('/autofarm/recovery/dismiss', body || {}),
   getHmsHistory:    (limit) => api.get('/autofarm/hms-history', { params: { limit: limit || 100 } }),
@@ -327,7 +345,8 @@ export const klipperConfigService = {
 }
 
 export const healthService = {
-  check:   () => api.get('/health'),
+  // Kurz: Hängt der Server, soll das Band nicht erst nach zweimal 45 s kommen.
+  check:   () => api.get('/health', { timeout: 8000 }),
   targets: () => api.get('/system/health/targets'),
 }
 

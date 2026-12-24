@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
-import { PageTitle } from '../components/PageHeader'
+import { pushToast } from '../services/toast'
+import PageHeader from '../components/PageHeader'
+import HoldButton from '../components/HoldButton'
 import { apiError } from '../services/apiError'
 import { fileService, projectService, autofarmService, deviceService } from '../services/api'
 import { useLanguage } from '../services/i18n'
@@ -19,15 +21,12 @@ function Projekt() {
   const [farmJobs,  setFarmJobs]  = useState([])
   const [pushing,   setPushing]   = useState(false)   // Doppelklick reiht nicht doppelt ein
   const [search,    setSearch]    = useState('')
-  const [feedback,  setFeedback]  = useState(null)
   const [uploading, setUploading] = useState(false)
   const [loaded,    setLoaded]    = useState(false)
   const uploadRef = useRef()
   const saveRef   = useRef(null)
 
-  const showFeedback = (msg, ok = true) => {
-    setFeedback({ msg, ok }); setTimeout(() => setFeedback(null), 4500)
-  }
+  const showFeedback = (msg, ok = true) => pushToast(msg, ok ? 'success' : 'error')
 
   /* ── Load files + projects ────────────────────────────────── */
   const reloadProjects = () =>
@@ -106,7 +105,6 @@ function Projekt() {
   }
   const deleteProject = async () => {
     if (!active) return
-    if (!window.confirm(tr('Projekt „{0}" löschen?', active.name))) return
     try { await projectService.remove(active.id); localStorage.removeItem(ACTIVE_KEY); setActivePid(''); await reloadProjects() }
     catch (e) { showFeedback(apiError(e), false) }
   }
@@ -182,20 +180,8 @@ function Projekt() {
   /* ─────────────────────────────────────────────────────────── */
   return (
     <div className="space-y-4">
-      <div>
-        <PageTitle className="mb-1">{tr('Projekte')}</PageTitle>
-        <p className="text-sm text-surface-500">
-          {tr('Dateien mit Stückzahl sammeln, drucken lassen und fertige Objekte automatisch abhaken.')}
-        </p>
-      </div>
-
-      {feedback && (
-        <div className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm border ${
-          feedback.ok ? 'bg-emerald-950/40 border-emerald-800 text-emerald-300'
-                      : 'bg-red-950/40 border-red-800 text-red-300'}`}>
-          <span className={`dot ${feedback.ok ? 'dot-green' : 'dot-red'}`} /> {feedback.msg}
-        </div>
-      )}
+      <PageHeader title={tr('Projekte')}
+        subtitle={tr('Dateien mit Stückzahl sammeln, drucken lassen und fertige Objekte automatisch abhaken.')} />
 
       {/* Projekt-Auswahl */}
       <div className="card flex items-center gap-2 flex-wrap">
@@ -209,7 +195,10 @@ function Projekt() {
             className="text-sm flex-1 min-w-[140px]" placeholder={tr('Projektname')} />
         )}
         <button onClick={createProject} className="btn btn-ghost btn-sm shrink-0">{tr('+ Neues Projekt')}</button>
-        {active && <button onClick={deleteProject} className="btn btn-ghost btn-sm shrink-0 text-surface-600 hover:text-red-400">{tr('Löschen')}</button>}
+        {active && (
+          <HoldButton onConfirm={deleteProject} targetKey={active.id} className="btn btn-hold btn-sm shrink-0"
+            hint={tr('Das Projekt „{0}“ wird gelöscht.', active.name)}>{tr('Löschen')}</HoldButton>
+        )}
       </div>
 
       {!active ? (
@@ -290,11 +279,12 @@ function Projekt() {
                           {flight > 0 && <span className="text-blue-400 ml-1">· {tr('läuft {0}', flight)}</span>}
                         </span>
                         <div className="flex items-center gap-0.5 shrink-0">
-                          <button onClick={() => setQty(item.id, item.quantity - 1)} className="w-5 h-5 flex items-center justify-center text-surface-500 hover:text-surface-200 select-none">−</button>
+                          <button onClick={() => setQty(item.id, item.quantity - 1)} className="btn-icon select-none">−</button>
                           <span className="w-6 text-center text-xs font-mono text-surface-300 select-none">{item.quantity}</span>
-                          <button onClick={() => setQty(item.id, item.quantity + 1)} className="w-5 h-5 flex items-center justify-center text-surface-500 hover:text-surface-200 select-none">+</button>
+                          <button onClick={() => setQty(item.id, item.quantity + 1)} className="btn-icon select-none">+</button>
                         </div>
-                        <button onClick={() => removeItem(item.id)} className="w-4 h-4 flex items-center justify-center text-surface-700 hover:text-red-400 shrink-0">×</button>
+                        <HoldButton compact className="btn-icon shrink-0" targetKey={item.id} onConfirm={() => removeItem(item.id)}
+                          aria-label={tr('Aus dem Projekt entfernen')}>×</HoldButton>
                       </div>
                     )
                   })}
@@ -312,7 +302,8 @@ function Projekt() {
                 {tr('▶ Drucken ({0} offen)', totalOpen)}
               </button>
               {totalD > 0 && (
-                <button onClick={resetProgress} className="btn btn-ghost btn-sm w-full text-surface-500">{tr('↺ Fortschritt zurücksetzen')}</button>
+                <HoldButton onConfirm={resetProgress} targetKey={active.id} className="btn btn-hold btn-sm w-full"
+                  hint={tr('Alle fertigen Teile dieses Projekts gelten wieder als offen.')}>{tr('↺ Fortschritt zurücksetzen')}</HoldButton>
               )}
               <p className="text-[10px] text-surface-700 text-center">
                 {tr('Startet die Farm automatisch bzw. reiht in die laufende ein. Fertige Objekte werden abgehakt.')}

@@ -77,7 +77,7 @@ def arm(monkeypatch, tmp_path):
             script = json["script"]
             if any(h in script for h in lage["haengt"]):
                 raise httpx.ReadTimeout("hängt")
-            lage["sent"].append(script.replace("G90\n", ""))
+            lage["sent"].append(script.replace("G90\n", "").replace("M220 S100\n", ""))
 
             class R:
                 status_code, text = 200, ""
@@ -117,6 +117,7 @@ CLOSE = {"type": "app_op", "value": "close_door", "label": "Tür schließen", "p
 
 
 def test_parallel_gruppe_bricht_nach_fehler_ab(arm):
+    af._farm["arm"] = {"holding": "empty", "from": "1-7", "job_id": 7}     # Platte geholt
     arm["haengt"].add("OP_PLACE")
     with pytest.raises(af._MoveTimeout):
         _seq([PLACE, CLOSE])
@@ -125,9 +126,9 @@ def test_parallel_gruppe_bricht_nach_fehler_ab(arm):
 
 
 def test_parallel_gruppe_haelt_die_reihenfolge_bei_referenzfahrt(arm):
-    af._farm["needs_home"] = True
-    _seq([PLACE, CLOSE])
-    assert arm["sent"] == ["OTTOEJECT_HOME", "OP_PLACE", "OP_CLOSE_DOOR"]
+    af._farm["needs_home"] = True                                         # Greifer leer
+    _seq([{"type": "app_op", "value": "open_door", "label": "Tür öffnen"}, CLOSE])
+    assert arm["sent"] == ["OTTOEJECT_HOME", "OP_OPEN_DOOR", "OP_CLOSE_DOOR"]
 
 
 def test_optionaler_schritt_mit_haengender_bewegung_bricht_ab(arm):

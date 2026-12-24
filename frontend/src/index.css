@@ -2,77 +2,133 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ── Darstellung ──────────────────────────────────────────────────────────
-   Gestaltet wie die Prüfplanung: graue Seite, weiße Blöcke mit 1-px-Linie,
-   ein Akzent (Marineblau), gedeckte Status-Farben, kleine Radien, kaum Schatten.
+/* ── Schriften (lokal, SIL Open Font License, Lizenztexte in assets/fonts/) ── */
+@font-face { font-family: 'IBM Plex Sans'; font-style: normal; font-weight: 400; font-display: swap;
+  src: url('./assets/fonts/ibm-plex-sans-latin-ext-400.woff2') format('woff2');
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: 'IBM Plex Sans'; font-style: normal; font-weight: 400; font-display: swap;
+  src: url('./assets/fonts/ibm-plex-sans-latin-400.woff2') format('woff2');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: 'IBM Plex Sans'; font-style: normal; font-weight: 500; font-display: swap;
+  src: url('./assets/fonts/ibm-plex-sans-latin-ext-500.woff2') format('woff2');
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: 'IBM Plex Sans'; font-style: normal; font-weight: 500; font-display: swap;
+  src: url('./assets/fonts/ibm-plex-sans-latin-500.woff2') format('woff2');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: 'IBM Plex Sans'; font-style: normal; font-weight: 600; font-display: swap;
+  src: url('./assets/fonts/ibm-plex-sans-latin-ext-600.woff2') format('woff2');
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: 'IBM Plex Sans'; font-style: normal; font-weight: 600; font-display: swap;
+  src: url('./assets/fonts/ibm-plex-sans-latin-600.woff2') format('woff2');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: 'Barlow Condensed'; font-style: normal; font-weight: 600; font-display: swap;
+  src: url('./assets/fonts/barlow-condensed-latin-ext-600.woff2') format('woff2');
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: 'Barlow Condensed'; font-style: normal; font-weight: 600; font-display: swap;
+  src: url('./assets/fonts/barlow-condensed-latin-600.woff2') format('woff2');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: 'Geist Mono'; font-style: normal; font-weight: 400; font-display: swap;
+  src: url('./assets/fonts/geist-mono-latin-ext-400.woff2') format('woff2');
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: 'Geist Mono'; font-style: normal; font-weight: 400; font-display: swap;
+  src: url('./assets/fonts/geist-mono-latin-400.woff2') format('woff2');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: 'Geist Mono'; font-style: normal; font-weight: 600; font-display: swap;
+  src: url('./assets/fonts/geist-mono-latin-ext-600.woff2') format('woff2');
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: 'Geist Mono'; font-style: normal; font-weight: 600; font-display: swap;
+  src: url('./assets/fonts/geist-mono-latin-600.woff2') format('woff2');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
 
-   Die Seiten benutzen die Tailwind-Paletten surface/blue/red/emerald/amber …
-   tailwind.config.js lenkt sie auf die Skalen unten um. Hell und Dunkel tauschen
-   NUR diese Variablen — keine Komponente muss etwas über das Thema wissen.
+/* ── Darstellung: Design 06 „Anlagenpass“ ─────────────────────────────────
+   Ein technisches Arbeitsblatt: warmer grauer Rahmen (Kopf und Leiste), darauf
+   helles Papier (die Seite), feine Trennlinien, Graphitgrün für die Hauptaktion.
+   Regeln und Nachweise: docs/DESIGN.md.
 
-   surface: 950 Seite · 900 Mulde/Kopfzeile · 800 Block · 700 Linie · 600 kräftige
-            Linie · 500 Beschriftung · 400 „still" · 300–100 Text
-   Status (akzent/rot/gruen/gelb/lila): 950–700 Tönung für Hintergründe und
-            Rahmen, 600 Vollton (Knopf mit weißer Schrift), 500 Hover, 400–100 Schrift.
-   Werte sind RGB-Kanäle, damit Tailwinds /alpha-Modifier weiter funktionieren.
-   Generiert — nicht von Hand ändern, sondern in scripts/theme_vars.py
-   (Hex-Listen) und dann `python scripts/theme_vars.py`. */
+   Benannte Rollen (--frame, --paper, --cta …) sind die Grundwerte. Die Skalen
+   50 … 950 sind daraus gemischt; tailwind.config.js lenkt die Paletten der Seiten
+   (surface/blue/red/…) darauf um. Hell und Dunkel tauschen NUR diese Variablen.
+
+   surface: 950/800 Papier · 900 Mulde · 700 Linie · 600 kräftige Linie · 500/400
+            Zusatztext · 300–50 Text
+   Status:  950–700 Tönung, 600 Vollton (weiße Schrift), 500 Hover, 400–50 Schrift.
+   Generiert — Werte nur in scripts/theme_vars.py ändern, dann das Skript starten. */
 /* @@VARS-BEGIN@@ */
 :root,
 [data-theme="light"] {
-  --s-50:  17  20  23;  --s-100:  29  33  37;  --s-200:  43  50  56;  --s-300:  59  67  75;  --s-400:  94 104 114;  --s-500: 111 120 130;
-  --s-600: 185 191 197;  --s-700: 213 217 221;  --s-800: 255 255 255;  --s-900: 246 247 248;  --s-950: 242 243 244;
-  --akzent-50:  16  40  61;  --akzent-100:  22  54  82;  --akzent-200:  27  64 100;  --akzent-300:  35  80 122;  --akzent-400:  42  91 136;  --akzent-500:  27  64 100;
-  --akzent-600:  35  80 122;  --akzent-700: 169 194 218;  --akzent-800: 201 216 230;  --akzent-900: 230 238 245;  --akzent-950: 240 245 249;
-  --rot-50:  79  18  13;  --rot-100: 110  25  18;  --rot-200: 138  31  22;  --rot-300: 166  38  27;  --rot-400: 180  54  43;  --rot-500: 142  32  23;
-  --rot-600: 166  38  27;  --rot-700: 230 166 159;  --rot-800: 242 201 196;  --rot-900: 251 233 231;  --rot-950: 253 243 242;
-  --gruen-50:  21  51  27;  --gruen-100:  30  70  38;  --gruen-200:  38  88  48;  --gruen-300:  47 107  58;  --gruen-400:  54 122  67;  --gruen-500:  40  92  50;
-  --gruen-600:  47 107  58;  --gruen-700: 163 204 169;  --gruen-800: 198 224 202;  --gruen-900: 231 242 232;  --gruen-950: 241 248 242;
-  --gelb-50:  61  42   0;  --gelb-100:  82  56   0;  --gelb-200: 102  69   0;  --gelb-300: 122  83   0;  --gelb-400: 138  95   0;  --gelb-500: 105  71   0;
-  --gelb-600: 122  83   0;  --gelb-700: 232 201 122;  --gelb-800: 243 222 166;  --gelb-900: 252 241 212;  --gelb-950: 253 248 234;
-  --lila-50:  42  24  70;  --lila-100:  58  34  96;  --lila-200:  74  44 122;  --lila-300:  90  54 144;  --lila-400: 106  68 163;  --lila-500:  79  48 134;
-  --lila-600:  90  54 144;  --lila-700: 196 178 226;  --lila-800: 221 209 240;  --lila-900: 239 233 248;  --lila-950: 246 243 251;
-  --t-50:  17  20  23;  --t-100:  29  33  37;  --t-200:  43  50  56;  --t-300:  59  67  75;  --t-400:  94 104 114;  --t-500:  96 106 116;
-  --t-600:  98 108 118;  --t-700: 100 110 120;  --t-800: 255 255 255;  --t-900: 246 247 248;  --t-950: 242 243 244;
+  --frame: 223 223 216;  --tab: 205 206 198;  --paper: 252 252 247;  --ink:  35  41  34;  --sub:  85  96  87;  --line: 213 215 205;
+  --rule: 191 196 184;  --cta:  48  62  52;  --on: 255 255 255;  --green:  35  97  73;  --pale: 238 240 233;  --select: 223 234 226;
+  --draw: 228 234 228;  --blue:  43  88 125;  --steel:  83  98  87;  --gold: 133  87  22;  --orange: 145  66  32;  --red: 151  53  40;
+  --edge: 128 137 129;  --scrim:  25  30  26;
+  --s-50:  24  29  24;  --s-100:  35  41  34;  --s-200:  48  55  47;  --s-300:  63  71  63;  --s-400:  85  96  87;  --s-500: 110 119 111;
+  --s-600: 191 196 184;  --s-700: 213 215 205;  --s-800: 252 252 247;  --s-900: 238 240 233;  --s-950: 252 252 247;
+  --akzent-50:  19  40  56;  --akzent-100:  26  53  75;  --akzent-200:  32  66  94;  --akzent-300:  39  79 112;  --akzent-400:  43  88 125;  --akzent-500:  34  70 100;
+  --akzent-600:  43  88 125;  --akzent-700: 164 183 196;  --akzent-800: 202 213 218;  --akzent-900: 227 232 232;  --akzent-950: 239 242 240;
+  --rot-50:  68  24  18;  --rot-100:  91  32  24;  --rot-200: 113  40  30;  --rot-300: 136  48  36;  --rot-400: 151  53  40;  --rot-500: 121  42  32;
+  --rot-600: 151  53  40;  --rot-700: 210 168 160;  --rot-800: 228 204 197;  --rot-900: 240 228 222;  --rot-950: 246 240 235;
+  --gruen-50:  16  44  33;  --gruen-100:  21  58  44;  --gruen-200:  26  73  55;  --gruen-300:  32  87  66;  --gruen-400:  35  97  73;  --gruen-500:  28  78  58;
+  --gruen-600:  35  97  73;  --gruen-700: 161 187 174;  --gruen-800: 200 215 205;  --gruen-900: 226 233 226;  --gruen-950: 239 243 237;
+  --gelb-50:  60  39  10;  --gelb-100:  80  52  13;  --gelb-200: 100  65  16;  --gelb-300: 120  78  20;  --gelb-400: 133  87  22;  --gelb-500: 106  70  18;
+  --gelb-600: 133  87  22;  --gelb-700: 202 183 153;  --gelb-800: 223 212 193;  --gelb-900: 238 232 220;  --gelb-950: 245 242 233;
+  --rost-50:  65  30  14;  --rost-100:  87  40  19;  --rost-200: 109  50  24;  --rost-300: 130  59  29;  --rost-400: 145  66  32;  --rost-500: 116  53  26;
+  --rost-600: 145  66  32;  --rost-700: 207 174 157;  --rost-800: 226 207 195;  --rost-900: 239 230 221;  --rost-950: 246 241 234;
+  --lila-50:  37  44  39;  --lila-100:  50  59  52;  --lila-200:  62  74  65;  --lila-300:  75  88  78;  --lila-400:  83  98  87;  --lila-500:  66  78  70;
+  --lila-600:  83  98  87;  --lila-700: 181 187 180;  --lila-800: 211 215 209;  --lila-900: 232 234 228;  --lila-950: 242 243 237;
+  --t-50:  24  29  24;  --t-100:  35  41  34;  --t-200:  48  55  47;  --t-300:  63  71  63;  --t-400:  85  96  87;  --t-500:  92 102  93;
+  --t-600:  97 107  98;  --t-700:  99 109 101;  --t-800: 252 252 247;  --t-900: 238 240 233;  --t-950: 252 252 247;
   color-scheme: light;
 }
 
 [data-theme="dark"] {
-  --s-50: 243 245 247;  --s-100: 226 230 234;  --s-200: 210 216 222;  --s-300: 201 208 214;  --s-400: 154 165 176;  --s-500: 135 146 157;
-  --s-600:  74  84  94;  --s-700:  58  67  76;  --s-800:  29  34  40;  --s-900:  24  29  34;  --s-950:  20  24  28;
-  --akzent-50: 238 245 252;  --akzent-100: 219 233 247;  --akzent-200: 185 212 238;  --akzent-300: 156 195 234;  --akzent-400: 130 180 230;  --akzent-500:  79 143 207;
-  --akzent-600:  47 106 163;  --akzent-700:  39  90 138;  --akzent-800:  34  68 106;  --akzent-900:  29  53  80;  --akzent-950:  23  38  54;
-  --rot-50: 255 241 240;  --rot-100: 255 224 221;  --rot-200: 255 193 187;  --rot-300: 255 165 157;  --rot-400: 255 143 133;  --rot-500: 229 103  93;
-  --rot-600: 184  67  58;  --rot-700: 154  54  47;  --rot-800: 110  42  37;  --rot-900:  74  36  32;  --rot-950:  47  26  24;
-  --gruen-50: 238 250 240;  --gruen-100: 216 241 220;  --gruen-200: 182 227 191;  --gruen-300: 162 219 175;  --gruen-400: 143 209 158;  --gruen-500:  95 174 114;
-  --gruen-600:  56 128  74;  --gruen-700:  51 113  68;  --gruen-800:  42  85  54;  --gruen-900:  31  58  39;  --gruen-950:  22  40  28;
-  --gelb-50: 253 247 232;  --gelb-100: 250 236 200;  --gelb-200: 246 220 154;  --gelb-300: 243 208 131;  --gelb-400: 240 196 107;  --gelb-500: 217 164  65;
-  --gelb-600: 148 105  26;  --gelb-700: 127  92  22;  --gelb-800:  97  71  22;  --gelb-900:  63  49  24;  --gelb-950:  42  33  18;
-  --lila-50: 244 239 252;  --lila-100: 230 220 248;  --lila-200: 208 191 240;  --lila-300: 187 163 232;  --lila-400: 167 139 223;  --lila-500: 138 107 200;
-  --lila-600: 107  79 166;  --lila-700:  88  65 138;  --lila-800:  63  49 100;  --lila-900:  44  36  70;  --lila-950:  31  26  49;
-  --t-50: 243 245 247;  --t-100: 226 230 234;  --t-200: 210 216 222;  --t-300: 201 208 214;  --t-400: 154 165 176;  --t-500: 135 146 157;
-  --t-600: 132 143 154;  --t-700: 128 139 150;  --t-800:  29  34  40;  --t-900:  24  29  34;  --t-950:  20  24  28;
+  --frame:  25  30  26;  --tab:  44  51  46;  --paper:  34  41  34;  --ink: 237 241 233;  --sub: 188 198 189;  --line:  64  73  64;
+  --rule:  89 101  91;  --cta: 205 226 210;  --on:  23  39  28;  --green: 136 215 173;  --pale:  47  57  50;  --select:  48  76  61;
+  --draw: 183 200 189;  --blue: 156 207 255;  --steel: 195 211 200;  --gold: 242 200 135;  --orange: 255 174 131;  --red: 255 153 141;
+  --edge: 123 132 124;  --scrim:  25  30  26;
+  --s-50: 242 245 240;  --s-100: 237 241 233;  --s-200: 225 230 222;  --s-300: 210 217 209;  --s-400: 188 198 189;  --s-500: 165 174 166;
+  --s-600:  89 101  91;  --s-700:  64  73  64;  --s-800:  34  41  34;  --s-900:  47  57  50;  --s-950:  34  41  34;
+  --akzent-50: 235 245 255;  --akzent-100: 215 236 255;  --akzent-200: 196 226 255;  --akzent-300: 171 214 255;  --akzent-400: 156 207 255;  --akzent-500: 122 161 193;
+  --akzent-600:  86 114 140;  --akzent-700:  72  95 117;  --akzent-800:  71  91 100;  --akzent-900:  55  69  72;  --akzent-950:  45  56  54;
+  --rot-50: 255 235 232;  --rot-100: 255 214 209;  --rot-200: 255 194 187;  --rot-300: 255 168 158;  --rot-400: 255 153 141;  --rot-500: 193 122 111;
+  --rot-600: 156  93  86;  --rot-700: 130  78  72;  --rot-800: 100  75  66;  --rot-900:  72  60  52;  --rot-950:  54  51  44;
+  --gruen-50: 231 247 239;  --gruen-100: 207 239 222;  --gruen-200: 184 231 206;  --gruen-300: 154 221 185;  --gruen-400: 136 215 173;  --gruen-500: 107 166 134;
+  --gruen-600:  76 120  97;  --gruen-700:  63  99  80;  --gruen-800:  65  93  76;  --gruen-900:  51  71  58;  --gruen-950:  43  57  47;
+  --gelb-50: 252 244 231;  --gelb-100: 250 233 207;  --gelb-200: 247 222 183;  --gelb-300: 244 208 153;  --gelb-400: 242 200 135;  --gelb-500: 184 155 107;
+  --gelb-600: 128 106  72;  --gelb-700: 109  90  61;  --gelb-800:  96  89  64;  --gelb-900:  69  68  51;  --gelb-950:  53  55  43;
+  --rost-50: 255 239 230;  --rost-100: 255 223 205;  --rost-200: 255 206 181;  --rost-300: 255 186 150;  --rost-400: 255 174 131;  --rost-500: 193 137 104;
+  --rost-600: 145  99  75;  --rost-700: 122  84  63;  --rost-800: 100  81  63;  --rost-900:  72  64  50;  --rost-950:  54  53  43;
+  --lila-50: 243 246 244;  --lila-100: 231 237 233;  --lila-200: 219 229 222;  --lila-300: 204 218 208;  --lila-400: 195 211 200;  --lila-500: 150 163 154;
+  --lila-600: 103 112 106;  --lila-700:  86  93  88;  --lila-800:  82  92  84;  --lila-900:  61  70  62;  --lila-950:  48  56  49;
+  --t-50: 242 245 240;  --t-100: 237 241 233;  --t-200: 225 230 222;  --t-300: 210 217 209;  --t-400: 188 198 189;  --t-500: 182 192 183;
+  --t-600: 177 187 178;  --t-700: 175 185 176;  --t-800:  34  41  34;  --t-900:  47  57  50;  --t-950:  34  41  34;
   color-scheme: dark;
 }
 /* @@VARS-END@@ */
 
 @layer base {
+  :root {
+    --hit: 44px; --hit-sm: 36px;
+    --fade: 160ms; --stage: 190ms; --pulse: 235ms; --switch: 260ms; --glide: 270ms; --roll: 270ms;
+    --ease-out: cubic-bezier(.18, .72, .25, 1);
+  }
+  /* Finger und Stift bekommen überall volle 44 px, auch kleine Knöpfe. */
+  @media (any-pointer: coarse), (max-width: 1279px) { :root { --hit-sm: 44px; } }
+
   * { @apply box-border; }
 
-  html { font-size: 14px; }
+  html { font-size: 15px; -webkit-text-size-adjust: 100%; }
 
   body {
-    @apply bg-surface-950 text-surface-100 font-sans;
-    font-size: 14px;
-    line-height: 1.45;
+    @apply bg-frame text-ink font-sans;
+    font-size: 15px;
+    line-height: 1.4;
   }
 
   /* Zahlen stehen untereinander (Zeiten, Temperaturen, Fächer). */
   .tabular-nums, .font-mono { font-variant-numeric: tabular-nums; }
 
-  :focus-visible { outline: 2px solid rgb(var(--akzent-600)); outline-offset: 1px; }
+  :focus-visible { outline: 2px solid rgb(var(--green)); outline-offset: 2px; }
 
-  ::selection { background: rgb(var(--akzent-800)); }
+  ::selection { background: rgb(var(--select)); }
 
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-track { background: transparent; }
@@ -82,46 +138,38 @@
 
 @layer components {
 
-  /* ── Blöcke ───────────────────────────────
-     Prüfplanung: .block — weiße Fläche, 1-px-Linie, 4 px Radius, kein Schatten. */
+  /* ── Abschnitte auf dem Blatt: Papier mit feiner Linie, nie Schatten ── */
   .card {
-    @apply bg-surface-800 border border-surface-700 rounded-lg p-4;
+    @apply bg-paper border border-line rounded-lg p-4;
   }
   .card-sm {
-    @apply bg-surface-800 border border-surface-700 rounded p-3;
+    @apply bg-paper border border-line rounded p-3;
   }
 
-  /* ── Block-Überschrift ──────────────────────
-     Prüfplanung: h2 im Block — normal geschrieben, halbfett, Textfarbe. */
   .section-label {
-    @apply text-[15px] font-semibold text-surface-100 mb-3 leading-snug;
+    @apply text-base font-semibold text-ink mb-3 leading-snug;
   }
 
   /* ── Knöpfe ──────────────────────────────── */
   /* Grundform steckt in JEDER Variante: Etliche Stellen schreiben nur
-     „btn-primary" ohne „btn" — die bekamen früher Farbe, aber keine Polsterung. */
+     „btn-primary“ ohne „btn“ — die bekamen früher Farbe, aber keine Polsterung. */
   .btn, .btn-primary, .btn-ghost, .btn-secondary, .btn-danger, .btn-success, .btn-warning, .btn-cyan {
-    @apply inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded
-           border border-transparent text-[13px] leading-tight font-normal
+    @apply inline-flex items-center justify-center gap-2 px-4 py-1.5 rounded
+           border border-transparent text-sm leading-tight font-medium
            transition-colors duration-100 select-none cursor-pointer
            disabled:opacity-50 disabled:cursor-default;
+    min-height: var(--hit);
   }
-  .btn-primary {
-    @apply bg-blue-600 border-blue-600 text-white hover:bg-blue-500 hover:border-blue-500;
-  }
-  /* Standard-Knopf der Prüfplanung: Fläche, Linie, Text — beim Überfahren Kopfzeilen-Grau. */
+  /* Hauptaktion: Graphitgrün. Eine je Arbeitsbereich. */
+  .btn-primary, .btn-cyan { @apply bg-cta border-cta text-on hover:bg-cta/90; }
   .btn-ghost, .btn-secondary {
-    @apply bg-surface-800 border-surface-700 text-surface-100
-           hover:bg-surface-900 hover:border-surface-600;
+    @apply bg-paper border-edge text-ink hover:bg-pale;
   }
   .btn-danger  { @apply bg-red-600 border-red-600 text-white hover:bg-red-500 hover:border-red-500; }
   .btn-success { @apply bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-500 hover:border-emerald-500; }
   .btn-warning { @apply bg-amber-600 border-amber-600 text-white hover:bg-amber-500 hover:border-amber-500; }
-  .btn-cyan    { @apply bg-blue-600 border-blue-600 text-white hover:bg-blue-500 hover:border-blue-500; }
-  /* Im Dunkeln ist Stufe 500 HELLER als der Vollton: Weiß darauf läge bei grün
-     ≈2,6:1. Darum geht der Hover dort auf 700 (dunkler). Stufe 500 bleibt, weil
-     die Status-Punkte (.dot-*) sie nutzen. */
-  [data-theme="dark"] .btn-primary, [data-theme="dark"] .btn-cyan { @apply hover:bg-blue-700 hover:border-blue-700; }
+  /* Im Dunkeln ist Stufe 500 HELLER als der Vollton, Weiß darauf wäre unlesbar.
+     Darum geht der Hover dort auf 700 (dunkler). */
   [data-theme="dark"] .btn-danger  { @apply hover:bg-red-700 hover:border-red-700; }
   [data-theme="dark"] .btn-success { @apply hover:bg-emerald-700 hover:border-emerald-700; }
   [data-theme="dark"] .btn-warning { @apply hover:bg-amber-700 hover:border-amber-700; }
@@ -133,11 +181,14 @@
   .cam-surface .cam-muted { color: rgb(255 255 255 / 0.55); }
   .cam-surface .cam-error { color: #ff9b91; }
   .btn-icon {
-    @apply p-1.5 rounded border border-transparent bg-transparent
-           text-surface-400 hover:text-surface-100 hover:bg-surface-900 hover:border-surface-700 transition-colors;
+    @apply inline-flex items-center justify-center p-1.5 rounded border border-transparent bg-transparent
+           text-sub hover:text-ink hover:bg-pale hover:border-line transition-colors;
+    min-height: var(--hit-sm); min-width: var(--hit-sm);
   }
-  .btn-lg { @apply px-4 py-2 text-sm; }
-  .btn-sm { @apply px-2 py-1 text-xs; }
+  /* Trefferfläche für Tasten, die keine .btn sind (Chips, Textlinks, Symbole). */
+  .hit { @apply inline-flex items-center justify-center; min-height: var(--hit-sm); min-width: var(--hit-sm); }
+  .btn-lg { @apply px-5 py-2 text-base; min-height: 48px; }
+  .btn-sm { @apply px-3 py-1 text-[13px]; min-height: var(--hit-sm); min-width: var(--hit-sm); }
 
   /* ── Eingaben ────────────────────────────── */
   /* Haken und Radioknoepfe sind KEINE Textfelder. Ohne die Ausnahme erbten sie
@@ -146,15 +197,22 @@
      gequetscht. Einzelne Stellen hatten sich das mit w-auto/w-4 selbst
      zurechtgebogen — hier ist es an der Quelle geregelt. */
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), textarea, select {
-    @apply w-full bg-surface-800 text-surface-100 border border-surface-700 rounded
-           px-2 py-1.5 text-[13px]
-           focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600/30
+    @apply w-full bg-paper text-ink border border-edge rounded
+           px-2.5 py-1.5 text-[15px]
+           focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/35
            placeholder:text-surface-500;
+    min-height: var(--hit-sm);
+  }
+  /* iOS vergrößert die Seite, wenn die Eingabeschrift unter 16 px liegt. */
+  @media (any-pointer: coarse) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), textarea, select { font-size: 16px; }
   }
   input[type="checkbox"], input[type="radio"] {
-    @apply w-4 h-4 shrink-0 cursor-pointer accent-blue-600;
+    @apply w-4 h-4 shrink-0 cursor-pointer;
+    accent-color: rgb(var(--green));
   }
-  input[type="range"] { @apply accent-blue-600; }
+  @media (any-pointer: coarse) { input[type="checkbox"], input[type="radio"] { width: 22px; height: 22px; } }
+  input[type="range"] { accent-color: rgb(var(--green)); min-height: var(--hit-sm); }
 
   /* ── Status-Punkt ─────────────────────────── */
   .dot {
@@ -166,31 +224,93 @@
   .dot-blue   { @apply bg-blue-500; }
   .dot-gray   { @apply bg-surface-500; }
 
-  /* ── Marke (Prüfplanung: .tag) ───────────── */
+  /* ── Marke: Wort auf Tönung, nie nur Farbe ── */
   .badge {
-    @apply inline-flex items-center gap-1 px-1.5 rounded-sm text-xs font-normal whitespace-nowrap;
+    @apply inline-flex items-center gap-1 px-1.5 py-px rounded-sm text-xs font-medium whitespace-nowrap;
   }
   .badge-green  { @apply bg-emerald-900 text-emerald-300; }
   .badge-red    { @apply bg-red-900     text-red-300; }
   .badge-amber  { @apply bg-amber-900   text-amber-300; }
   .badge-blue   { @apply bg-blue-900    text-blue-300; }
-  .badge-gray   { @apply bg-surface-900 text-surface-400; }
+  .badge-gray   { @apply bg-pale text-sub; }
 
-  /* ── Pille in der Kopfzeile (Prüfplanung: „nur lokal") ── */
+  /* ── Zustand in der Kopfzeile ── */
   .pill {
-    @apply inline-flex items-center gap-1.5 h-[24px] px-2.5 rounded-full border border-surface-700
-           bg-surface-800 text-surface-400 text-xs whitespace-nowrap;
+    @apply inline-flex items-center gap-1.5 h-[32px] px-2.5 rounded border border-rule
+           bg-paper text-sub text-[13px] whitespace-nowrap;
   }
 
-  /* ── Umschalter (Prüfplanung: .umschalter / .themen) ── */
+  /* ── Auswahl aus wenigen Möglichkeiten (GlideTabs.jsx, M08) ── */
   .segmented {
-    @apply inline-flex items-stretch border border-surface-700 rounded-full overflow-hidden bg-surface-800;
+    @apply relative inline-flex items-stretch border border-edge rounded overflow-hidden bg-paper;
+    touch-action: pan-y;
   }
   .segmented > button {
-    @apply px-2 text-xs leading-[22px] text-surface-400 border-0 border-l border-surface-700 hover:text-surface-100;
+    @apply relative inline-flex items-center justify-center gap-1.5 px-3 text-[13px] text-sub border-0 hover:text-ink;
+    min-height: var(--hit-sm); min-width: var(--hit-sm);
   }
-  .segmented > button:first-child { border-left: 0; }
-  .segmented > button.active { @apply bg-blue-900 text-blue-300 font-semibold; }
+  .segmented > button.active { @apply text-ink font-semibold; }
+  .segmented:not(.glide) > button.active { @apply bg-select; }
+  .segmented > .glide-body {
+    @apply absolute top-0 bottom-0 left-0 bg-select border-b-2 border-emerald-600;
+    transition: transform var(--glide) var(--ease-out), width var(--glide) var(--ease-out);
+  }
+  .segmented.dragging > .glide-body { transition: none; }
+
+  /* ── Schalter (Switch.jsx, M06): Bahn 52 × 30, Knopf 22, Innenabstand 4 ── */
+  .switch {
+    @apply relative inline-block shrink-0 rounded-full border border-edge bg-pale cursor-pointer
+           disabled:opacity-50 disabled:cursor-default;
+    width: 52px; height: 30px; transition: background-color var(--switch) var(--ease-out);
+  }
+  .switch::before { content: ''; position: absolute; inset: -8px 0; }  /* Trefferfläche 44 px */
+  .switch[aria-checked="true"] { background: rgb(var(--gruen-600)); border-color: rgb(var(--gruen-600)); }
+  .switch > span {
+    @apply absolute rounded-full;
+    top: 3px; left: 3px; width: 22px; height: 22px; background: rgb(var(--sub));
+    transition: transform var(--switch) var(--ease-out);
+  }
+  .switch[aria-checked="true"] > span { background: #fff; transform: translateX(22px); }
+  .switch.squash-on  > span { animation: squash-on  var(--switch) var(--ease-out); }
+  .switch.squash-off > span { animation: squash-off var(--switch) var(--ease-out); }
+
+  /* ── Halten zum Ausführen (HoldButton.jsx, M07) ──
+     Die Fläche bewegt sich nicht; der Fortschritt läuft unter der Beschriftung. */
+  .hold { @apply relative overflow-hidden; touch-action: none; -webkit-touch-callout: none; }
+  .hold > .hold-fill {
+    @apply absolute inset-0 pointer-events-none;
+    transform: scaleX(var(--p, 0)); transform-origin: left; background: currentColor; opacity: .2;
+  }
+  .hold > .hold-label { @apply relative inline-flex items-center justify-center gap-2; }
+  .hold[data-phase="ready"], .hold[data-phase="armed"] { outline: 3px solid rgb(var(--rot-400)); outline-offset: 2px; }
+  .hold[data-phase="ready"] > .hold-label { animation: pulse-once var(--pulse) var(--ease-out); }
+  .btn-hold { @apply bg-paper border-red-600 text-red-300 hover:bg-red-950; }
+  .btn-hold[data-phase="ready"], .btn-hold[data-phase="armed"] { @apply bg-red-600 text-white; }
+
+  /* ── Dialog über dem Blatt (Sheet.jsx, M04) ── */
+  .stage-back  { background: rgb(var(--scrim) / .55); animation: fade-only var(--stage) ease-out; }
+  .stage-sheet { animation: stage-in var(--stage) var(--ease-out); }
+
+  /* ── Platzhalter in der künftigen Form (M09): erst nach 190 ms sichtbar ── */
+  .skeleton { @apply rounded bg-pale; animation: skeleton-in 1ms linear 190ms both; }
+  .handoff  { animation: fade-only 170ms ease-out; }
+
+  /* ── Laufender Vorgang in der Taste (BusyButton.jsx, M10) ── */
+  .busy-bar { @apply absolute inset-x-0 bottom-0 h-[3px] overflow-hidden; }
+  .busy-bar > span { @apply absolute inset-0 bg-current; transform-origin: left; transition: transform 200ms linear; }
+  .busy-bar.unknown > span { right: 65%; animation: busy-slide 1.1s linear infinite; }
+
+  /* ── Häkchen nach dem Speichern (M01), Symbolwechsel (M02), Zähler (M05) ── */
+  .pulse-once { display: inline-block; animation: pulse-once var(--pulse) var(--ease-out); }
+  .icon-swap { @apply relative inline-grid place-items-center; }
+  .icon-swap > * { grid-area: 1 / 1; }
+  .icon-swap > .out { animation: icon-out var(--fade) linear both; }
+  .icon-swap > .in  { animation: icon-in  var(--fade) linear both; }
+  .odo { display: inline-flex; font-variant-numeric: tabular-nums; vertical-align: bottom; }
+  .odo > span { display: inline-block; overflow: hidden; }
+  .odo > span > span { display: block; }
+  .odo .roll-up   { animation: roll-up   var(--roll) var(--ease-out); }
+  .odo .roll-down { animation: roll-down var(--roll) var(--ease-out); }
 
   /* ── Regal-Fach ───────────────────────────── */
   .rack-slot {
@@ -198,20 +318,19 @@
   }
   .rack-slot-free     { @apply bg-emerald-950 border-emerald-800 text-emerald-300; }
   .rack-slot-occupied { @apply bg-amber-950   border-amber-800   text-amber-300; }
-  .rack-slot-printing { @apply bg-blue-950    border-blue-700    text-blue-300;
-                        animation: pulse-border 2s infinite; }
+  .rack-slot-printing { @apply bg-blue-950    border-blue-700    text-blue-300; }
   .rack-slot-empty    { @apply bg-surface-900 border-surface-700 text-surface-500; }
 
   /* ── Trennlinie ───────────────────────────── */
-  .divider { @apply border-t border-surface-700 my-4; }
+  .divider { @apply border-t border-line my-4; }
 
   /* ── Steuer-Taste ─────────────────────────── */
   .control-key        { @apply flex flex-col items-center gap-1; }
   .control-key span   { @apply text-xs text-surface-500; }
 
-  /* ── Kennzahl (Prüfplanung: .kennzahlen) ──── */
+  /* ── Kennzahl ─────────────────────────────── */
   .stat-card {
-    @apply rounded-lg border p-4 space-y-1 bg-surface-800 border-surface-700;
+    @apply rounded border p-4 space-y-1 bg-paper border-line;
   }
   .stat-card-blue   { @apply border-l-[3px] border-l-blue-600; }
   .stat-card-green  { @apply border-l-[3px] border-l-emerald-600; }
@@ -219,25 +338,31 @@
   .stat-card-purple { @apply border-l-[3px] border-l-violet-600; }
 }
 
-/* Toasts blenden kurz ein (Toaster.jsx: animate-[fadeIn_.15s_ease-out]); bis v1.1.70
-   fehlte die Animation, die Klasse lief ins Leere. */
+/* Toasts blenden kurz ein (Toaster.jsx). */
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(4px); }
   to   { opacity: 1; transform: none; }
 }
 
-@keyframes pulse-border {
-  0%, 100% { border-color: rgb(var(--akzent-700)); }
-  50%       { border-color: rgb(var(--akzent-600)); }
-}
+@keyframes fade-only   { from { opacity: 0; } }
+@keyframes stage-in    { from { opacity: 0; transform: translateY(6px); } }
+@keyframes pulse-once  { 45% { transform: scale(1.22); } }
+@keyframes icon-out    { from { opacity: 1; filter: blur(0); } to { opacity: 0; filter: blur(2px); } }
+@keyframes icon-in     { from { opacity: 0; filter: blur(2px); } to { opacity: 1; filter: blur(0); } }
+@keyframes roll-up     { from { transform: translateY(100%); } }
+@keyframes roll-down   { from { transform: translateY(-100%); } }
+@keyframes skeleton-in { from { visibility: hidden; } to { visibility: visible; } }
+@keyframes busy-slide  { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@keyframes squash-on   { 0% { transform: translateX(0); } 45% { transform: translateX(8px) scale(1.44, .9); } 100% { transform: translateX(22px); } }
+@keyframes squash-off  { 0% { transform: translateX(22px); } 45% { transform: translateX(14px) scale(1.44, .9); } 100% { transform: translateX(0); } }
 
-@keyframes glow-blue {
-  0%, 100% { box-shadow: 0 0 0 0 rgb(var(--akzent-600) / 0); }
-  50%       { box-shadow: 0 0 0 3px rgb(var(--akzent-600) / 0.18); }
-}
-
-.progress-active {
-  animation: glow-blue 2s ease-in-out infinite;
+/* Reduzierte Bewegung: Endzustand sofort. Die Haltezeit ist Schutz, keine
+   Bewegung, und bleibt; ihr Fortschritt springt dann in Stufen (HoldButton.jsx). */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important; scroll-behavior: auto !important;
+  }
 }
 
 /* ── Auto-Farm-Dashboard (react-grid-layout) ───────────────── */

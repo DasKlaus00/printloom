@@ -3,6 +3,7 @@ import re
 import sys
 import json
 import asyncio
+import contextlib
 import logging
 import time
 import httpx
@@ -16,7 +17,7 @@ from typing import Optional
 from app.services import storage
 from app.db.database import SessionLocal
 from app.models.models import Device, PrinterType, SystemConfig
-from app.services import bambu_manager, credentials, device_settings
+from app.services import bambu_manager, credentials, device_settings, support_log
 from app import paths
 
 router = APIRouter(tags=["System"])
@@ -265,16 +266,33 @@ def _remember_channel(channel) -> None:
         logger.warning(f"Update channel not saved: {e}")
 
 
-def _running_channel() -> str:
-    """Kanal der laufenden Installation: Docker → Tag des laufenden Images (beta oder
-    latest), sonst der beim letzten Update gespeicherte."""
-    from app.services import appsettings
+def _image_channel() -> Optional[str]:
+    """Kanal laut Tag des laufenden Images; None, wenn er dort nicht abzulesen ist."""
     if paths.RUNTIME not in ("native", "native-linux") and _docker_available():
         from app.services import updater
         image = updater.current_image(CONTAINER_NAME) or ""
-        if ":" in image.rsplit("/", 1)[-1]:
+        # Nach einem Rollback läuft der Container per ID („sha256:<hex>"), teils auch per
+        # Digest festgenagelt. Der Doppelpunkt darin ist kein Kanal-Tag: Als „latest"
+        # gelesen, stufte das nächste Update eine Beta ohne Nachfrage zurück.
+        by_digest = image.startswith("sha256:") or "@sha256:" in image
+        if not by_digest and ":" in image.rsplit("/", 1)[-1]:
             return "beta" if image.rsplit(":", 1)[-1] == "beta" else "latest"
-    return appsettings.read_update_channel()
+    return None
+
+
+def _running_channel() -> str:
+    """Kanal der laufenden Installation: Docker → Tag des laufenden Images (beta oder
+    latest), sonst der gespeicherte."""
+    from app.services import appsettings
+    return _image_channel() or appsettings.read_update_channel()
+
+
+def sync_update_channel() -> None:
+    """Beim Start: den Kanal aus dem Image-Tag merken. So steht nach einem gelungenen
+    Wechsel der neue da; nach einem Rollback (Image ohne Tag) bleibt der vorherige."""
+    channel = _image_channel()
+    if channel:
+        _remember_channel(channel)
 
 
 def _version_tuple(v) -> Optional[tuple]:
@@ -339,16 +357,36 @@ def _clear_update_marker() -> None:
         logger.warning(f"Update marker not deleted: {e}")
 
 
+def _container_state() -> Optional[tuple]:
+    try:
+        from app.services import updater
+        return updater.container_state(CONTAINER_NAME)
+    except Exception as e:
+        logger.info(f"Container state not readable: {e}")
+        return None
+
+
+def _container_rebuilt(marker: dict) -> bool:
+    """Läuft jetzt ein NEUER Container mit dem Ziel-Image? Nach einem Rollback trägt er
+    die alte Image-ID statt des Ziels, ohne Neuaufbau ist es noch derselbe."""
+    before, target = marker.get("from_container"), marker.get("target_image")
+    if not before or not target:
+        return False
+    now = _container_state()
+    return bool(now) and now[0] != before and now[1] == target
+
+
 def update_result(current: str) -> Optional[dict]:
-    """Was wurde aus dem letzten Update? None = keins offen. „ok" (Version gewechselt,
-    Marker weg), „pending" (läuft noch), „failed" (nach 10 min dieselbe Version)."""
+    """Was wurde aus dem letzten Update? None = keins offen. „ok" (Version gewechselt
+    oder Container neu aufgebaut — Neubauten derselben Version sind auch Updates),
+    „pending" (läuft noch), „failed" (nach 10 min unverändert)."""
     try:
         m = storage.read_json(_update_marker_path(), None)
     except (OSError, ValueError):
         m = None
     if not isinstance(m, dict):
         return None
-    if str(m.get("from_version")) != str(current):
+    if str(m.get("from_version")) != str(current) or _container_rebuilt(m):
         _clear_update_marker()
         return {"state": "ok", "from": m.get("from_version"), "to": current}
     age = time.time() - float(m.get("at") or 0)
@@ -533,9 +571,12 @@ async def _trigger_update(body: "UpdateIn"):
             501,
             "Native Installation ohne Docker — Update per SSH ausführen: "
             "bash ~/printloom/scripts/update-native.sh")
+    # Den Kanal EINMAL bestimmen. Ohne Angabe prüfte die Rückstufungs-Sperre den
+    # laufenden Kanal, gezogen wurde aber :latest — eine Beta fiel still zurück.
+    body = body.model_copy(update={"channel": (body.channel or _running_channel()).lower()})
     if paths.RUNTIME == "native":
         from app.services import native_update
-        info = await native_update.check(_get_current_version(), (body.channel or _running_channel()))
+        info = await native_update.check(_get_current_version(), body.channel)
         if info.get("error"):
             raise HTTPException(502, info["error"])
         if not info.get("update_available"):
@@ -573,7 +614,7 @@ async def _trigger_update_docker(body: "UpdateIn"):
     dem Wechsel auf das Socket-Update niemand mehr ein; er brauchte aber einen
     eigenen Token mit öffentlich bekanntem Standardwert und konnte keinen
     Kanalwechsel. Ohne Socket bleibt der Weg über die Kommandozeile."""
-    channel = (body.channel or "latest").lower()
+    channel = body.channel
     tag = "beta" if channel == "beta" else "latest"
     target_image = f"{IMAGE_BASE}:{tag}"
 
@@ -581,23 +622,29 @@ async def _trigger_update_docker(body: "UpdateIn"):
     if not updater.docker_available():
         raise HTTPException(501, NO_DOCKER_SOCKET)
     await _assert_no_silent_downgrade(body)
+    previous_channel = _running_channel()
     # Erst HIER ziehen: ein Fehler (privates Package, falscher Tag, kein Netz) kommt
     # so als echte Meldung zurück, statt dass ein abgekoppelter Helfer still stirbt
     # („Update läuft ewig, passiert nichts").
+    before = _container_state()
     ok, detail = await asyncio.to_thread(updater.pull_image, target_image)
     if not ok:
         raise HTTPException(502, detail)
     # Merken, was gerade passieren soll: Nach dem Neustart sagt GET /version, ob die
     # Version wirklich gewechselt hat (bis v1.1.60 hieß es immer „Fertig").
     _write_update_marker({"from_version": _get_current_version(), "target_image": target_image,
-                          "channel": channel, "at": time.time()})
+                          "channel": channel, "at": time.time(),
+                          "from_container": before[0] if before else None})
     try:
         updater.spawn_helper(target_image, CONTAINER_NAME)
     except Exception as e:
         _clear_update_marker()
         logger.exception("Update helper not started")
         raise HTTPException(502, f"Update-Helfer nicht gestartet: {e}")
-    _remember_channel(channel)
+    # Gemerkt wird der BISHERIGE Kanal: Rollt der Helfer zurück, läuft der Container ohne
+    # Tag, und mit dem gescheiterten Ziel stufte das nächste Update still zurück. Gelingt
+    # der Wechsel, steht der neue Kanal im Image-Tag (sync_update_channel beim Start).
+    _remember_channel(previous_channel)
     return {"success": True, "method": "docker", "switching": True, "image": target_image}
 
 
@@ -682,9 +729,14 @@ def _backup_files() -> list:
 # sie auf ausdrücklichen Wunsch zurück; die kaputte Fassung bleibt als Kopie liegen.
 
 def _data_files() -> list:
-    """(Pfad, Schlüssel) — dieselbe Liste wie das Backup, dazu die Warteschlange."""
+    """(Pfad, Schlüssel) — dieselbe Liste wie das Backup, dazu Warteschlange,
+    Online-Einstellungen, Push-Abos und KI-Zugang (gehört nicht ins Backup)."""
     from app.routers import autofarm
-    return _backup_files() + [(autofarm.QUEUE_PATH, "queue")]
+    from app.services import mcp_access, online, push
+    return _backup_files() + [(autofarm.QUEUE_PATH, "queue"),
+                              (online._settings_file(), "online_settings"),
+                              (push.SUBS_PATH, "push_subs"),
+                              (mcp_access.access_file(), "mcp_access")]
 
 
 # Erwarteter Typ je Datei (None = jedes JSON) und die Vorgabe beim Zurücksetzen.
@@ -701,7 +753,25 @@ def _data_file_rules() -> dict:
         "queue":      (dict, lambda: {"jobs": []}),
         "filaments":  (list, lambda: []),
         "ui_language": (dict, lambda: {}),
+        # Ohne Eintrag sperrte eine kaputte Datei jedes Backup, und Zurücksetzen gab 404.
+        "projects":     (dict, lambda: {"projects": []}),
+        "profiles":     (list, lambda: []),
+        "file_ams_map": (dict, lambda: {}),
+        "langpacks":    (dict, lambda: {}),
+        "online_settings": (dict, lambda: {}),
+        "push_subs":    (list, lambda: []),
+        "mcp_access":   (dict, lambda: {}),       # zurückgesetzt = aus, ohne Schlüssel
     }
+
+
+def _write_lock(key: str):
+    """Die Filament-Bibliothek wird aus dem Threadpool gelesen, geändert und gespeichert
+    (AMS-Lernen alle 60 s). Wer sie hier ersetzt, braucht dieselbe Sperre, sonst schreibt
+    ein gerade laufendes Speichern seinen alten Stand darüber."""
+    if key == "filaments":
+        from app.routers import filaments
+        return filaments._LOCK
+    return contextlib.nullcontext()
 
 
 def _file_state(path: str, key: str) -> dict:
@@ -755,16 +825,16 @@ async def reset_data_file(key: str):
     Nur bei Stillstand, und nur, wenn sie wirklich kaputt ist: Eine lesbare Datei
     setzt dieser Weg nie zurück (sonst wäre er ein Knopf zum Löschen)."""
     from app.routers import autofarm
-    if autofarm._farm.get("running") or autofarm._stress.get("running"):
-        raise HTTPException(409, "Auto Farm oder Stresstest läuft — erst stoppen")
+    autofarm.ensure_idle("Auto Farm oder Stresstest läuft — erst stoppen")
     path = next((p for p, k in _data_files() if k == key), None)
     rules = _data_file_rules().get(key)
     if not path or not rules:
         raise HTTPException(404, "Für diese Datei gibt es kein Zurücksetzen")
-    if not _file_state(path, key)["broken"]:
-        raise HTTPException(400, "Die Datei ist lesbar — kein Zurücksetzen nötig")
-    backup = storage.backup_broken(path)
-    storage.write_json(path, rules[1]())
+    with _write_lock(key):
+        if not _file_state(path, key)["broken"]:
+            raise HTTPException(400, "Die Datei ist lesbar — kein Zurücksetzen nötig")
+        backup = storage.backup_broken(path)
+        storage.write_json(path, rules[1]())
     logger.warning(f"Data file {key} reset, copy: {backup}")
     if key == "queue":
         autofarm.reload_queue()      # die Farm hält die Liste im Speicher
@@ -836,6 +906,12 @@ def _diag_devices() -> tuple:
 
 @router.get("/diagnostics")
 async def download_diagnostics():
+    # Im Thread: Bis zu 5 MB Log bereinigen und packen hielte sonst Farm-Takt und alle
+    # Anfragen an, auch den Notaus.
+    return await asyncio.to_thread(_build_diagnostics)
+
+
+def _build_diagnostics():
     """Diagnose-Paket als ZIP zum Herunterladen und Verschicken (Support).
 
     Enthält Konfiguration (Geometrie, Regal, Sequenzen, Farm-Einstellungen),
@@ -954,6 +1030,12 @@ def _export_devices(db) -> tuple:
     return devices, settings, secrets
 
 
+# Reine Ansichts-Einstellungen: Sie dürfen das Sichern der Anlage nicht blockieren
+# (für die meisten gibt es kein Zurücksetzen). Ausgelassenes steht in „skipped_sections".
+_BACKUP_OPTIONAL = {"dashboard_layout", "dashboard_layout_home", "camera_settings",
+                    "langpacks", "ui_language"}
+
+
 class BackupExportIn(BaseModel):
     include_secrets: bool = False
     password: Optional[str] = None
@@ -978,10 +1060,25 @@ def _build_backup(include_secrets: bool, password: Optional[str]) -> dict:
     if include_secrets:
         out["secrets"] = (credentials.encrypt(secrets, password) if password
                           else {"encrypted": False, **secrets})
+    rules = _data_file_rules()
+    broken, skipped = [], []
     for path, key in _backup_files():
-        data = storage.read_json(path, None)
+        try:
+            data = storage.read_json_checked(path, None, expect=rules.get(key, (None,))[0])
+        except storage.BrokenFile as e:
+            logger.warning(f"Backup: data file unreadable: {e}")
+            (skipped if key in _BACKUP_OPTIONAL else broken).append((key, os.path.basename(path)))
+            continue
         if data is not None:
             out[key] = data
+    if broken:
+        # Lieber kein Backup als eines, dem still etwas fehlt: Auffallen würde das erst
+        # beim Wiederherstellen.
+        raise HTTPException(409, "Backup nicht erstellt — unlesbare Datei(en): "
+                                 + ", ".join(name for _, name in broken)
+                                 + ". Erst unter System → Datenspeicher zurücksetzen oder reparieren.")
+    if skipped:
+        out["skipped_sections"] = [key for key, _ in skipped]
     return out
 
 
@@ -990,6 +1087,8 @@ async def export_backup():
     """Konfigurations-Backup als JSON — OHNE Zugangsdaten."""
     try:
         return _build_backup(False, None)
+    except HTTPException:
+        raise
     except Exception as e:
         logger.exception("Backup export failed")
         raise HTTPException(500, f"Backup-Export fehlgeschlagen: {e}")
@@ -1107,6 +1206,9 @@ def _restore_devices(db, devices: list, settings: dict, name_to_id_out: dict = N
         row.use_tls        = d.get("use_tls", True)
         # Vorhandene Geräte behalten ihr is_active (das Backup entscheidet das nie).
         db.flush()  # assign id
+        # Wie beim Anlegen: Seriennummer und Code ab sofort im Log verbergen — die
+        # Verbindung loggt das Topic samt Seriennummer.
+        support_log.hide_device(row)
         name_to_id[name] = row.id
         n += 1
     db.commit()
@@ -1215,9 +1317,8 @@ def _dry_run_rack(value: dict) -> None:
     import copy
     from app.services import profiles, rack_store
     current = copy.deepcopy(rack_store.load()) if rack_store.exists() else rack_store.default_data()
-    body = {k: value[k] for k in profiles._RACK_CONFIG_KEYS if value.get(k) is not None}
     try:
-        rack_store.apply_config(current, body)
+        rack_store.apply_config(current, profiles.rack_body(value, current, from_backup=True))
     except rack_store.RackShrinkConflict as e:
         raise HTTPException(409, f"Regal nicht übernehmbar: {e}")
     except (TypeError, ValueError) as e:
@@ -1231,9 +1332,14 @@ def _restore_rack_config(value: dict):
     from app.services import profiles, rack_store
     neu = not rack_store.exists()
     rack_store.ensure_file()
-    res = profiles._apply_rack_config(value)
+    res = profiles._apply_rack_config(value, from_backup=True)
     if isinstance(res, str):
         raise HTTPException(409, f"Regal nicht übernommen: {res}")
+    if neu:
+        # Wie viele Platten im Magazin liegen, weiß niemand: 0, damit der Arm nicht ins
+        # Leere greift (bis v1.1.93 stand hier die Vorgabe 4 je Regal, gemeldet wurde 0).
+        with rack_store.edit() as data:
+            data["magazine_counts"] = [0] * data["num_racks"]
     return ("Regal neu angelegt: alle Fächer frei, Magazin-Bestand 0 — bitte prüfen"
             if neu else None)
 
@@ -1305,7 +1411,8 @@ async def _import_backup(body: dict):
             if note:
                 notes.append(note)
         else:
-            _safe_write_json(path, data)
+            with _write_lock(key):
+                _safe_write_json(path, data)
         restored.append(key)
 
     return {"success": True, "restored": restored, "secrets": secrets_state,
@@ -1400,6 +1507,11 @@ def _read_langpacks() -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _read_langpacks_checked() -> dict:
+    """Vor dem Zurückschreiben: kaputt → BrokenFile, sonst wären die anderen Pakete weg."""
+    return storage.read_json_checked(_langpacks_file(), {}, expect=dict)
+
+
 class LangPackIn(BaseModel):
     code: str
     name: Optional[str] = None
@@ -1421,7 +1533,7 @@ async def lang_import(body: LangPackIn):
     has_translations = isinstance(body.translations, dict) and body.translations
     if not code or (not has_strings and not has_translations):
         raise HTTPException(400, "code und strings oder translations erforderlich")
-    packs = _read_langpacks()
+    packs = _read_langpacks_checked()
     entry: dict = {"name": body.name or code.upper()}
     if has_translations:
         entry["translations"] = body.translations
@@ -1459,7 +1571,7 @@ async def put_ui_language(body: UiLanguageIn):
 
 @router.delete("/lang/{code}")
 async def lang_delete(code: str):
-    packs = _read_langpacks()
+    packs = _read_langpacks_checked()
     packs.pop(code.strip().lower(), None)
     storage.write_json(_langpacks_file(), packs)
     return {"success": True, "installed": list(packs.keys())}

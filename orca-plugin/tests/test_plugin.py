@@ -60,9 +60,9 @@ def test_ohne_adresse_threads_und_orcas_arbeitsordner(plugin, monkeypatch, tmp_p
 
 
 def test_mit_gespeicherter_adresse_auch_der_host(plugin, tmp_path):
-    plugin.Settings(str(tmp_path)).update({"url": "http://10.10.30.145:8000"})
+    plugin.Settings(str(tmp_path)).update({"url": "http://192.168.1.20:8000"})
     plugin.PrintloomPlugin().register_capabilities()
-    assert plugin.orca_fake.permissions["network"] == ["http://10.10.30.145:8000"]
+    assert plugin.orca_fake.permissions["network"] == ["http://192.168.1.20:8000"]
 
 
 def test_einstellungen_auch_ohne_storage_beim_laden(plugin, monkeypatch, tmp_path):
@@ -208,7 +208,7 @@ def test_ungepruefte_hoehe_und_arm_zone_sind_kein_ok(plugin):
 
 def test_passwort_bleibt_bis_es_geloescht_wird(plugin, tmp_path):
     s = plugin.Settings(str(tmp_path))
-    s.update({"url": "printloom.local:8000", "user": "alex", "password": "geheim"})
+    s.update({"url": "printloom.local:8000", "user": "nutzer", "password": "geheim"})
     assert s.data["url"] == "http://printloom.local:8000"
     s.update({"url": "printloom.local:8000", "password": ""})
     assert s.data["password"] == "geheim"
@@ -217,7 +217,7 @@ def test_passwort_bleibt_bis_es_geloescht_wird(plugin, tmp_path):
     assert s.data["password"] == ""
     again = plugin.Settings(str(tmp_path))
     again.load()
-    assert again.data["user"] == "alex"
+    assert again.data["user"] == "nutzer"
 
 
 def test_einstellungen_liegen_nicht_unter_einem_conf_pfad(plugin, tmp_path):
@@ -229,8 +229,8 @@ def test_einstellungen_liegen_nicht_unter_einem_conf_pfad(plugin, tmp_path):
 # ── HTTP ────────────────────────────────────────────────────────────────────────
 
 def test_basic_auth_hinter_authentik(plugin, printloom):
-    plugin.Client(printloom.url, "alex", "app-pw").info()
-    assert printloom.requests[-1]["auth"] == "Basic YWxleDphcHAtcHc="
+    plugin.Client(printloom.url, "nutzer", "app-pw").info()
+    assert printloom.requests[-1]["auth"] == "Basic bnV0emVyOmFwcC1wdw=="
 
 
 def test_plugin_weist_sich_als_programm_aus(plugin, printloom):
@@ -450,7 +450,11 @@ def test_drucken_reiht_immer_ein(plugin, printloom, tmp_path):
 def test_abbrechen_beim_senden(plugin, printloom, tmp_path, monkeypatch):
     _, agent = start(plugin, printloom.url)
     gate = threading.Event()
-    monkeypatch.setattr(plugin.Core, "send_file", lambda self, *a: gate.wait(5))
+    def abgebrochen(self, *a):
+        gate.wait(5)
+        raise plugin.PrintloomError("abgebrochen")
+
+    monkeypatch.setattr(plugin.Core, "send_file", abgebrochen)
     f = tmp_path / "p.3mf"
     f.write_bytes(b"x")
     params = types.SimpleNamespace(project_name="A", filename=str(f))
@@ -532,7 +536,7 @@ def test_nur_gcode_wird_geprueft(plugin, printloom, tmp_path):
 # ── Teil 5: Tab ─────────────────────────────────────────────────────────────────
 
 def test_tab_bekommt_zustand_ohne_passwort(plugin, printloom):
-    tab, _ = start(plugin, printloom.url, user="alex", password="geheim")
+    tab, _ = start(plugin, printloom.url, user="nutzer", password="geheim")
     tab.on_message({"type": "ready"})
     wait_for(lambda: any(m.get("overview") for m in getattr(tab, "posted", [])))
     last = [m for m in tab.posted if m.get("overview")][-1]
@@ -594,9 +598,76 @@ def test_anmeldung_geht_nicht_an_einen_anderen_host(plugin):
     for srv in (ziel, quelle):
         threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     try:
-        plugin.Client(f"http://127.0.0.1:{quelle.server_address[1]}", "alex", "geheim").info()
+        plugin.Client(f"http://127.0.0.1:{quelle.server_address[1]}", "nutzer", "geheim").info()
     finally:
         for srv in (ziel, quelle):
             srv.shutdown()
             srv.server_close()
     assert gesehen == [None]       # anderer Port = anderes Ziel: keine Anmeldung
+
+
+# ── Ausgang eines Uploads (Prüfung 23.12.2026) ──────────────────────────────────
+
+def _jobs_gemeldet(plugin):
+    return any("in der Warteschlange (1 Job)" in text for _, text in plugin.orca_fake.notifications)
+
+
+def test_erste_nachfrage_scheitert_die_zweite_liefert(plugin, printloom, tmp_path, monkeypatch):
+    printloom.drop_upload = "kept"
+    monkeypatch.setattr(plugin.Core, "ASK_PAUSE_S", 0.01)
+    echt, versuche = plugin.Client.upload_result, []
+
+    def wlan_weg(self, upload_id):
+        versuche.append(upload_id)
+        if len(versuche) == 1:
+            raise plugin.PrintloomError("Netz weg")
+        return echt(self, upload_id)
+
+    monkeypatch.setattr(plugin.Client, "upload_result", wlan_weg)
+    assert _senden(plugin, printloom, tmp_path) == 0
+    assert len(versuche) == 2 and _jobs_gemeldet(plugin)
+
+
+def test_proxy_504_fragt_nach(plugin, printloom, tmp_path, monkeypatch):
+    echt = plugin.Client.upload
+
+    def mit_504(self, *a):
+        echt(self, *a)                      # Printloom hat die Datei angenommen …
+        raise plugin.PrintloomError("HTTP 504", status=504)   # … der Proxy gab auf
+
+    monkeypatch.setattr(plugin.Client, "upload", mit_504)
+    assert _senden(plugin, printloom, tmp_path) == 0
+    assert _jobs_gemeldet(plugin)
+
+
+def test_offener_ausgang_heisst_unbekannt(plugin, printloom, tmp_path, monkeypatch):
+    printloom.drop_upload = "kept"
+    monkeypatch.setattr(plugin.Core, "ASK_PAUSE_S", 0.01)
+    monkeypatch.setattr(plugin.Core, "ASK_FOR_S", 0.05)
+
+    def nie(self, upload_id):
+        raise plugin.PrintloomError("Netz weg")
+
+    monkeypatch.setattr(plugin.Client, "upload_result", nie)
+    assert _senden(plugin, printloom, tmp_path) == plugin.ERR_UPLOAD
+    assert any("Ausgang unbekannt" in text for _, text in plugin.orca_fake.notifications)
+
+
+def test_abbrechen_nach_vollem_upload_meldet_den_erfolg(plugin, printloom, tmp_path, monkeypatch):
+    _, agent = start(plugin, printloom.url)
+    gate = threading.Event()
+
+    def angekommen(self, *a):
+        gate.wait(5)
+        return {"job_ids": [3]}
+
+    monkeypatch.setattr(plugin.Core, "send_file", angekommen)
+    f = tmp_path / "p.3mf"
+    f.write_bytes(b"x")
+    params = types.SimpleNamespace(project_name="A", filename=str(f))
+
+    def cancel():
+        gate.set()
+        return True
+
+    assert agent.start_local_print(params, None, cancel) == 0

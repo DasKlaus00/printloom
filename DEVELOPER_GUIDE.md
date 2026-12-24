@@ -30,6 +30,7 @@ backend/                 FastAPI (Python 3.11), SQLite + JSON-Dateien unter db/
     printer.py           Bambu-Drucker: Status, Kamera, Einstellungen
     control.py           OTTOeject: Bewegung, Geometrie, Notaus-Sperre
     system.py            Version, Update, Backup, Diagnose
+    mcp.py               KI-Zugriff: MCP-Protokoll, Schlüssel, Hochlade-Links
     rack_manager.py …    Regal, Dateien, Projekte, Profile, Filamente, Push
   app/services/          Logik ohne HTTP — hier gehört Neues hin
     bambu_manager.py     EINE persistente MQTT-Verbindung je Drucker
@@ -37,6 +38,8 @@ backend/                 FastAPI (Python 3.11), SQLite + JSON-Dateien unter db/
     print_file.py        .3mf/.gcode lesen (Platten, Höhe, Filament, AMS-Zuordnung)
     ams_match.py         AMS-Abgleich (Material + Farbe)
     rack_store.py        Regal-Datei mit Sperre
+    mcp_tools.py         Werkzeuge für KI-Programme (rufen die eigenen Endpunkte auf)
+    mcp_access.py        Betriebsart und Schlüssel (nur als Hash gespeichert)
     credentials.py       Was ist ein Geheimnis, Backup-Verschlüsselung
     updater.py           Update über den Docker-Socket (Helfer-Container)
   tests/                 pytest
@@ -110,9 +113,12 @@ System-Seite der getesteten Farm („Installiertes Image: sha256:…"). Der Work
 prüft, dass das Image zum beta-Commit genau dieses ist, taggt es als `:latest`,
 `:main`, `:X.Y.Z` und `:X.Y` um (kein Neubau) und setzt erst danach Tag und `main`.
 
-Ein Push auf `main` baut kein `:latest` mehr. Der Hand-Rückfall
-(`git tag vX.Y.Z && git push printloom vX.Y.Z`, `git push printloom beta:main`)
-setzt deshalb nur Tag und Branch — `:latest` kommt allein über Promote.
+Ein Push auf `main` baut kein `:latest` mehr. Solange `promote.yml` noch nicht auf
+`main` liegt, gibt es nur den Hand-Rückfall
+(`git tag -a vX.Y.Z && git push origin vX.Y.Z`, `git push origin beta:main`). Dabei baut
+der Tag-Push `:latest`, `:X.Y.Z` und `:X.Y` neu (metadata-action, `latest=auto` bei
+`type=semver`) — ein Neubau aus dem Tag, nicht das getestete Beta-Image. Nur Promote
+taggt genau das getestete Image um.
 
 **Prüfsummen.** Das Native-Paket (`native-latest`/`native-beta`) liegt mit
 `.sha256` im Release; `install-native.sh` und `update-native.sh` entpacken nur bei
@@ -152,6 +158,24 @@ zusammenpassen. Was Orcas Agent- und Geräte-Schnittstelle erwartet, steht in Or
 `log\python_*.log` (Windows: `%APPDATA%\OrcaSlicer`). Tests:
 `python -m pytest -q orca-plugin/tests`. Bei Änderungen die Plugin-Version in der
 Datei hochzählen — Nutzer müssen es in Orca neu installieren.
+
+## KI-Zugriff (MCP)
+
+`POST /api/mcp` spricht Streamable HTTP, von Hand und ohne weitere Abhängigkeit, zustandslos und
+nur mit JSON: den Standard 2026-07-28 und die älteren mit `initialize`. Ein neues Werkzeug kommt
+in `TOOLS` (`services/mcp_tools.py`):
+
+- Es ruft über `Api` einen vorhandenen Endpunkt auf, nie eine Farm-Funktion direkt. So gelten
+  alle Sperren der Oberfläche.
+- Was etwas ändert, bekommt `control=True`.
+- Was nur ein Mensch vor der Anlage wissen kann (Greifer leer, Bett leer, Notaus lösen), wird
+  kein Werkzeug. Wann eine KI starten und fortsetzen darf, entscheidet `autofarm._refuse_ai`;
+  Fehlerklassen gelten als gesperrt, solange sie nicht in `farm_help.NO_LOOK` stehen.
+- Betriebsart und Schlüssel verwaltet `/api/system/ai-access`, nie ein Pfad unter `/api/mcp`:
+  Der darf am Proxy von der Anmeldung ausgenommen sein.
+- Ausgaben laufen durch `support_log.clean`: Sie gehen an den Anbieter der KI.
+
+Tests: `backend/tests/test_mcp.py`, `frontend/src/services/mcpSetup.test.js`.
 
 ## Regeln im Code
 

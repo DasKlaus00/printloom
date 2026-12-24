@@ -2,7 +2,8 @@ import React, { useState, useCallback, useEffect } from 'react'
 import { printerService, fileService } from '../services/api'
 import { apiError } from '../services/apiError'
 import { useLanguage } from '../services/i18n'
-import { confirmDialog } from '../services/confirm'
+import HoldButton from './HoldButton'
+import GlideTabs from './GlideTabs'
 import { useAutoRefresh, usePageActive } from '../services/useAutoRefresh'
 import { TOP_COVER_MODES, actionsFor, stateLabel, klippyDown, fmt } from '../services/moonrakerUi'
 
@@ -76,29 +77,21 @@ export default function MoonrakerPrinterPanel({ device }) {
     if (inp[key] === '' || inp[key] == null || !Number.isFinite(v)) return
     apply(key, v)
   }
-  const action = async (a) => {
-    if (a === 'cancel' && !(await confirmDialog({
-      title: tr('Druck abbrechen?'), message: tr('Der laufende Druck auf {0} wird abgebrochen. Das lässt sich nicht fortsetzen.', device.name),
-      confirmLabel: tr('Abbrechen') }))) return
-    run(a, () => printerService.moonrakerAction(device.id, a))
+  const action = (a) => {
+    return run(a, () => printerService.moonrakerAction(device.id, a))
   }
   const loadFiles = () => run('files', async () => {
     const [r, l] = await Promise.all([printerService.moonrakerFiles(device.id), fileService.listFiles()])
     setFiles(r.data?.files || [])
     setLib((l.data?.files || []).filter(f => f.file_type === '.gcode'))
   }, tr('✓ Dateien geladen'))
-  const startFile = async (path) => {
-    if (!(await confirmDialog({ title: tr('Druck starten?'), message: tr('{0} startet „{1}“.', device.name, path),
-      confirmLabel: tr('Drucken') }))) return
-    run('print', () => printerService.moonrakerPrint(device.id, path), tr('✓ Druck gestartet'))
-  }
-  const sendLib = async () => {
+  const startFile = (path) => run('print', () => printerService.moonrakerPrint(device.id, path), tr('✓ Druck gestartet'))
+  const sendLib = () => {
     const f = lib.find(x => String(x.id) === String(libId))
-    if (!f || !(await confirmDialog({ title: tr('Druck starten?'),
-      message: tr('„{0}“ wird auf {1} geladen und sofort gedruckt.', f.original_filename, device.name),
-      confirmLabel: tr('Senden & drucken') }))) return
-    run('send', () => printerService.sendFile(device.id, f.id), tr('✓ Druck gestartet'))
+    if (!f) return undefined
+    return run('send', () => printerService.sendFile(device.id, f.id), tr('✓ Druck gestartet'))
   }
+  const libName = lib.find(x => String(x.id) === String(libId))?.original_filename
 
   if (!data) return <p className="text-xs text-surface-500">{err || tr('Lade…')}</p>
 
@@ -131,8 +124,9 @@ export default function MoonrakerPrinterPanel({ device }) {
               onClick={() => action('pause')}>{tr('⏸ Pausieren')}</button>
             <button className="btn-secondary text-xs disabled:opacity-50" disabled={!can.resume || !!busy}
               onClick={() => action('resume')}>{tr('▶ Fortsetzen')}</button>
-            <button className="btn-danger text-xs disabled:opacity-50" disabled={!can.cancel || !!busy}
-              onClick={() => action('cancel')}>{tr('■ Abbrechen')}</button>
+            <HoldButton disabled={!can.cancel || !!busy} targetKey={`cancel:${device.id}:${s.subtask_name || ''}`}
+              hint={tr('Der laufende Druck auf {0} wird abgebrochen. Das lässt sich nicht fortsetzen.', device.name)}
+              onConfirm={() => action('cancel')}>{tr('■ Abbrechen')}</HoldButton>
           </div>
         </div>
       )}
@@ -212,15 +206,9 @@ export default function MoonrakerPrinterPanel({ device }) {
       {caps.top_cover && (
         <div className="pt-2 border-t border-surface-700 space-y-1.5">
           <p className="text-[11px] font-medium text-surface-300">{tr('Top-Cover')}</p>
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {TOP_COVER_MODES.map(o => (
-              <button key={o.mode} type="button" disabled={!!busy} onClick={() => apply('top_cover_mode', o.mode)}
-                className={`text-xs px-2 py-1 rounded border disabled:opacity-50 ${s.top_cover?.mode === o.mode
-                  ? 'border-blue-600 bg-blue-950/40 text-blue-300' : 'border-surface-700 text-surface-500 hover:text-surface-300'}`}>
-                {tr(o.label)}
-              </button>
-            ))}
-          </div>
+          <GlideTabs label={tr('Top-Cover')} value={s.top_cover?.mode} className={busy ? 'opacity-50 pointer-events-none' : ''}
+            options={TOP_COVER_MODES.map(o => ({ id: o.mode, label: tr(o.label) }))}
+            onChange={mode => { if (!busy) apply('top_cover_mode', mode) }} />
           <p className="text-[10px] text-surface-500">
             {tr('Abluft {0} · Umluft {1}', fmt(s.top_cover?.exhaust_fan, ' %'), fmt(s.top_cover?.inner_fan, ' %'))}
           </p>
@@ -247,14 +235,19 @@ export default function MoonrakerPrinterPanel({ device }) {
         </div>
         {files && (
           <>
+            {!can.start && (
+              <p className="text-[11px] text-amber-300">{tr('Starten geht gerade nicht — der Drucker ist nicht bereit.')}</p>
+            )}
             {lib.length > 0 && (
               <div className="flex items-center gap-1.5 flex-wrap">
                 <select value={libId} onChange={e => setLibId(e.target.value)} className="text-xs max-w-xs">
                   <option value="">{tr('Aus der Bibliothek …')}</option>
                   {lib.map(f => <option key={f.id} value={f.id}>{f.original_filename}</option>)}
                 </select>
-                <button type="button" className="btn-secondary text-xs disabled:opacity-50"
-                  disabled={!libId || !can.start || !!busy} onClick={sendLib}>{tr('Senden & drucken')}</button>
+                <HoldButton className="btn btn-primary btn-sm" disabled={!libId || !can.start || !!busy}
+                  targetKey={`send:${device.id}:${libId}`}
+                  hint={libName ? tr('„{0}“ wird auf {1} geladen und sofort gedruckt.', libName, device.name) : ''}
+                  onConfirm={sendLib}>{tr('Senden & drucken')}</HoldButton>
               </div>
             )}
             {files.length === 0 ? (
@@ -264,8 +257,10 @@ export default function MoonrakerPrinterPanel({ device }) {
                 {files.slice(0, 30).map(f => (
                   <div key={f.path} className="flex items-center justify-between gap-2 px-2 py-1">
                     <span className="text-[11px] font-mono text-surface-300 truncate">{f.path}</span>
-                    <button type="button" className="btn-ghost text-xs disabled:opacity-50"
-                      disabled={!can.start || !!busy} onClick={() => startFile(f.path)}>{tr('Drucken')}</button>
+                    <HoldButton className="btn btn-primary btn-sm" disabled={!can.start || !!busy}
+                      targetKey={`print:${device.id}:${f.path}`}
+                      hint={tr('{0} startet „{1}“.', device.name, f.path)}
+                      onConfirm={() => startFile(f.path)}>{tr('Drucken')}</HoldButton>
                   </div>
                 ))}
               </div>

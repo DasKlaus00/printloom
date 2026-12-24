@@ -29,6 +29,10 @@ ERROR_DEFAULTS = {
     "crash_risk":      "skip",
 }
 
+# Nur hier darf „defer" (zurückstellen) gewählt werden: Beides steht fest, bevor sich
+# etwas bewegt.
+DEFERRABLE = ("ams_unmatched", "no_slot")
+
 DEFAULTS = {"poll_interval": 20, "min_print_minutes": 0, "use_ams": True,
             "hms_ignore": ["0C00-0100-0001-0004"],
             # Energie & Kosten (Roadmap 3.1/3.2/3.4) — reine Zahlen, keine Geheimnisse

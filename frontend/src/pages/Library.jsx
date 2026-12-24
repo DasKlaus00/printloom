@@ -1,10 +1,15 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react'
-import { PageTitle } from '../components/PageHeader'
+import PageHeader from '../components/PageHeader'
+import Sheet from '../components/Sheet'
+import GlideTabs from '../components/GlideTabs'
 import { apiError } from '../services/apiError'
 import { onlineService, systemService, profileService, autofarmService } from '../services/api'
 import { useLanguage } from '../services/i18n'
 import { timeAgo } from '../services/timeAgo'
 import LanguageStore from '../components/LanguageStore'
+import Icon from '../components/Icon'
+import HoldButton from '../components/HoldButton'
+import BusyButton from '../components/BusyButton'
 
 /* ── Bibliothek ──────────────────────────────────────────────────────────────
    Eigener Tab für den Online-Katalog (Sprachpakete, Drucker-Profile, Sequenzen)
@@ -15,15 +20,15 @@ import LanguageStore from '../components/LanguageStore'
    gezeigt und nur auf ausdrücklichen Klick übernommen (Sequenzen bewegen Hardware). */
 
 const KINDS = [
-  { id: 'all',      label: 'Alle',      icon: '📚' },
-  { id: 'language', label: 'Sprachen',  icon: '🌐' },
-  { id: 'profile',  label: 'Profile',   icon: '🖨' },
-  { id: 'sequence', label: 'Sequenzen', icon: '🔁' },
+  { id: 'all',      label: 'Alle',      icon: 'layers' },
+  { id: 'language', label: 'Sprachen',  icon: 'globe' },
+  { id: 'profile',  label: 'Profile',   icon: 'printer' },
+  { id: 'sequence', label: 'Sequenzen', icon: 'repeat' },
 ]
 const KIND_META = {
-  language: { icon: '🌐', label: 'Sprachpaket', cls: 'bg-sky-950/50 text-sky-300 border-sky-800/60' },
-  profile:  { icon: '🖨', label: 'Profil',      cls: 'bg-violet-950/50 text-violet-300 border-violet-800/60' },
-  sequence: { icon: '🔁', label: 'Sequenz',     cls: 'bg-amber-950/40 text-amber-300 border-amber-800/60' },
+  language: { icon: 'globe', label: 'Sprachpaket', cls: 'bg-sky-950/50 text-sky-300 border-sky-800/60' },
+  profile:  { icon: 'printer', label: 'Profil',      cls: 'bg-violet-950/50 text-violet-300 border-violet-800/60' },
+  sequence: { icon: 'repeat', label: 'Sequenz',     cls: 'bg-amber-950/40 text-amber-300 border-amber-800/60' },
 }
 
 /* Kurz-Statistik zum Inhalt — damit man in der Vorschau sofort sieht, was drin ist. */
@@ -139,10 +144,7 @@ export default function Library({ setCurrentPage }) {
   if (cfg && !allowed) {
     return (
       <div className="space-y-4">
-        <div>
-          <PageTitle className="mb-1">{tr('Bibliothek')}</PageTitle>
-          <p className="text-sm text-surface-500 mt-1">{tr('Sprachpakete, Drucker-Profile und Sequenzen')}</p>
-        </div>
+        <PageHeader title={tr('Bibliothek')} subtitle={tr('Sprachpakete, Drucker-Profile und Sequenzen')} />
         {/* Mitgelieferte Sprachen gehen auch ohne Online-Freigabe (nichts wird geladen). */}
         <LanguageStore />
         <div className="card p-5 space-y-3">
@@ -162,36 +164,25 @@ export default function Library({ setCurrentPage }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-end justify-between gap-3 flex-wrap">
-        <div>
-          <PageTitle className="mb-1">{tr('Bibliothek')}</PageTitle>
-          <p className="text-sm text-surface-500 mt-1">{tr('Sprachpakete, Drucker-Profile und Sequenzen')}</p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader title={tr('Bibliothek')} subtitle={tr('Sprachpakete, Drucker-Profile und Sequenzen')}
+        actions={<>
           <span className="text-[10px] text-surface-600">{tr('Stand')}: {timeAgo(data?.fetched_at, tr)}</span>
-          <button onClick={() => load(true)} disabled={loading}
-            className="btn-secondary text-sm disabled:opacity-50">
-            {loading ? tr('Lade…') : tr('⟳ Aktualisieren')}
-          </button>
-        </div>
-      </div>
+          <BusyButton busy={loading} busyLabel={tr('Lade…')} onClick={() => load(true)} disabled={loading}
+            className="btn-secondary text-sm disabled:opacity-50">{tr('⟳ Aktualisieren')}</BusyButton>
+        </>} />
 
       {/* Sprachen-Store: mitgelieferte Pakete (seit v1.1.91), offline. */}
       <LanguageStore />
 
       {/* Filter + Suche */}
       <div className="card p-3 flex items-center gap-2 flex-wrap">
-        {KINDS.map(k => {
-          const n = k.id === 'all' ? items.length : (counts[k.id] || 0)
-          return (
-            <button key={k.id} onClick={() => setKind(k.id)}
-              className={`text-xs px-2.5 py-1 rounded-lg border transition-colors ${
-                kind === k.id ? 'border-blue-600 bg-blue-950/40 text-blue-300'
-                              : 'border-surface-700 text-surface-400 hover:text-surface-200'}`}>
-              {k.icon} {tr(k.label)} <span className="text-surface-600">({n})</span>
-            </button>
-          )
-        })}
+        <GlideTabs label={tr('Art des Eintrags')} value={kind} onChange={setKind}
+          className="!flex w-full [&>button]:flex-1 [&>button]:min-w-0 [&>button]:!px-1"
+          options={KINDS.map(k => {
+            const n = k.id === 'all' ? items.length : (counts[k.id] || 0)
+            return { id: k.id, label: tr(k.label),
+                     content: <><Icon name={k.icon} /> {tr(k.label)} <span className="text-sub">({n})</span></> }
+          })} />
         <input type="text" value={q} onChange={e => setQ(e.target.value)}
           placeholder={tr('Suchen (Name, Autor, Beschreibung)…')}
           className="flex-1 min-w-[180px] text-xs py-1" />
@@ -221,7 +212,7 @@ export default function Library({ setCurrentPage }) {
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-surface-100 break-words">{it.name}</p>
                     <span className={`inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded border ${meta.cls || 'border-surface-700 text-surface-400'}`}>
-                      {meta.icon} {tr(meta.label || it.kind)}
+                      <Icon name={meta.icon} /> {tr(meta.label || it.kind)}
                     </span>
                   </div>
                   {it.version && (
@@ -265,21 +256,13 @@ export default function Library({ setCurrentPage }) {
 
       {/* ── Vorschau ── */}
       {preview && (
-        <div className="fixed inset-0 z-dialog bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setPreview(null)}>
-          <div className="card p-5 max-w-2xl w-full space-y-3" onClick={e => e.stopPropagation()}>
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-surface-100 break-words">{preview.item?.name}</h3>
-                <p className="text-[10px] text-surface-500 mt-0.5">
-                  {tr(KIND_META[preview.item?.kind]?.label || preview.item?.kind)}
-                  {preview.item?.version && ` · v${preview.item.version}`}
-                  {preview.item?.author && ` · ${preview.item.author}`}
-                </p>
-              </div>
-              <button onClick={() => setPreview(null)}
-                className="text-surface-500 hover:text-surface-300 text-lg leading-none shrink-0">×</button>
-            </div>
+        <Sheet title={preview.item?.name} onClose={() => setPreview(null)} width="max-w-2xl">
+          <div className="space-y-3">
+            <p className="text-[10px] text-surface-500">
+              {tr(KIND_META[preview.item?.kind]?.label || preview.item?.kind)}
+              {preview.item?.version && ` · v${preview.item.version}`}
+              {preview.item?.author && ` · ${preview.item.author}`}
+            </p>
 
             {preview.loading ? (
               <p className="text-[11px] text-surface-500">{tr('Lade Inhalt …')}</p>
@@ -305,15 +288,18 @@ export default function Library({ setCurrentPage }) {
                   {JSON.stringify(preview.content, null, 2)?.slice(0, 8000)}
                 </pre>
                 <div className="flex justify-end gap-2">
-                  <button onClick={() => setPreview(null)} className="btn-secondary text-sm">{tr('Abbrechen')}</button>
-                  <button onClick={apply} disabled={busy} className="btn-primary text-sm disabled:opacity-50">
-                    {busy ? tr('Übernehme…') : tr('Übernehmen')}
-                  </button>
+                  {preview.item.kind === 'profile' ? (
+                    // Ein Profil überschreibt Einstellungen: halten statt klicken.
+                    <HoldButton onConfirm={apply} disabled={busy} targetKey={preview.item.name}
+                      hint={tr('Überschreibt die aktuelle Kalibrierung, Sequenzen und Regal-Konfiguration.')}>{tr('Übernehmen')}</HoldButton>
+                  ) : (
+                    <BusyButton busy={busy} busyLabel={tr('Übernehme…')} onClick={apply} disabled={busy} className="btn-primary text-sm disabled:opacity-50">{tr('Übernehmen')}</BusyButton>
+                  )}
                 </div>
               </>
             )}
           </div>
-        </div>
+        </Sheet>
       )}
     </div>
   )

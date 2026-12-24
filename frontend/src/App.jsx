@@ -37,7 +37,7 @@ class ErrorBoundary extends Component {
   }
 }
 import Navigation from './components/Navigation'
-import ConfirmHost from './components/ConfirmHost'
+import ChoiceHost from './components/ChoiceHost'
 import Dashboard from './pages/Dashboard'           // Landing-Seite → eager
 import { SETUP_DONE_KEY } from './services/constants'
 import { PAGES, PAGE_TO_PATH, pageForPath, pageTitle } from './services/pages'
@@ -75,6 +75,7 @@ import { navCompact, NAV_KEY, NAV_AUTO_MAX } from './services/navState'
 import { VERSION } from './version'
 import { withBase, stripBase } from './services/basePath'
 import { isFarmPrinter } from './services/farmPrinter'
+import Icon from './components/Icon'
 
 /* Adressen, Titel und Seitenleiste kommen aus services/pages.js (eine Tabelle). */
 const pageFromPath = () => pageForPath(stripBase(window.location.pathname))
@@ -90,7 +91,7 @@ const PAGE_COMPONENTS = {
 }
 
 /* ── Multi-target status pills (printer · klipper · server) ──── */
-// Prüfplanung: ruhige Pille mit Punkt; nur bei Problemen färbt sich der Text.
+// Ruhige Marke mit Punkt; bei Problemen färbt sich der Text und das Wort steht dabei.
 const STATUS_STYLES = {
   online:       { dot: 'dot-green', cls: '' },
   stale:        { dot: 'dot-amber', cls: 'text-amber-300 border-amber-700' },
@@ -110,6 +111,7 @@ function StatusPill({ label, target }) {
   const { tr } = useLanguage()
   const status = target?.status || 'unknown'
   const st = STATUS_STYLES[status] || STATUS_STYLES.unknown
+  const bad = ['stale', 'unauth', 'offline'].includes(status)
   const detail = target?.detail ? ` — ${tr(target.detail)}` : ''
   return (
     <div
@@ -117,16 +119,20 @@ function StatusPill({ label, target }) {
       className={`pill ${st.cls}`}
     >
       <span className={`dot ${st.dot}`} />
-      <span className="hidden sm:inline">{label}</span>
+      <span className="hidden sm:inline">{label}{bad && <span className="hidden quer:inline">: {tr(STATUS_TEXT[status])}</span>}</span>
+      <span className="sr-only">{`${label}: ${tr(STATUS_TEXT[status] || STATUS_TEXT.unknown)}`}</span>
     </div>
   )
 }
 
-/* Platzhalter, während ein lazy geladener Seiten-Chunk noch lädt */
+/* Platzhalter in der Form einer Seite, erst nach 190 ms sichtbar (Design 06, M09) */
 function PageFallback() {
   return (
-    <div className="flex items-center justify-center py-24">
-      <div className="w-7 h-7 rounded-full border-[3px] border-surface-700 border-t-blue-600 animate-spin" />
+    <div className="space-y-4" aria-hidden="true">
+      <div className="skeleton h-10 w-56" />
+      <div className="skeleton h-px w-full !bg-rule" />
+      <div className="skeleton h-28 w-full" />
+      <div className="skeleton h-64 w-full" />
     </div>
   )
 }
@@ -137,6 +143,7 @@ function App() {
   // Track which pages have been visited so we can keep them mounted once loaded
   const [visitedPages, setVisitedPages]     = useState(() => new Set([pageFromPath()]))
   const [online, setOnline]                 = useState(null)
+  const [wasOffline, setWasOffline] = useState(false)   // nach einem Ausfall: Neuladen anbieten
   const [targets, setTargets]               = useState(null)
   const [updateAvailable, setUpdateAvailable] = useState(false)
   const [updateOverlay,   setUpdateOverlay]   = useState(null)  // null | 'running' | 'done'
@@ -155,22 +162,20 @@ function App() {
     window.addEventListener('printloom:brokenFile', check)
     return () => window.removeEventListener('printloom:brokenFile', check)
   }, [])
-  // Seitenleiste: eingeklappt (je Gerät gemerkt) und — auf schmalen Bildschirmen — aufgeklappt.
-  // Ohne eigene Wahl klappt die Leiste unter 1280 px selbst ein (services/navState.js).
+  // Leiste: schmal oder breit (services/navState.js), bis 640 px eine Schublade.
   const readNavChoice = () => { try { return localStorage.getItem(NAV_KEY) } catch { return null } }
   const [navCollapsed, setNavCollapsed] = useState(() => navCompact(readNavChoice(), window.innerWidth))
   useEffect(() => {
     const mq = window.matchMedia?.(`(max-width: ${NAV_AUTO_MAX}px)`)
     if (!mq) return undefined
-    const onChange = () => { if (readNavChoice() == null) setNavCollapsed(navCompact(null, window.innerWidth)) }
+    const onChange = () => setNavCollapsed(navCompact(readNavChoice(), window.innerWidth))
     mq.addEventListener?.('change', onChange)
     return () => mq.removeEventListener?.('change', onChange)
   }, [])
   const [navOpenMobile, setNavOpenMobile] = useState(false)
   const toggleNav = useCallback(() => {
-    // Der Knopf oben links tut, was auf dem Bildschirm Sinn ergibt: schmal → Leiste
-    // überblenden, breit → ein-/ausklappen.
-    if (window.matchMedia?.('(max-width: 767px)').matches) { setNavOpenMobile(v => !v); return }
+    // Bis 640 px öffnet die Taste „Menü“ die Schublade, sonst wechselt die Leiste die Breite.
+    if (window.matchMedia?.('(max-width: 640px)').matches) { setNavOpenMobile(v => !v); return }
     setNavCollapsed(v => {
       const next = !v
       try { localStorage.setItem(NAV_KEY, next ? '1' : '0') } catch { /* Privatmodus */ }
@@ -306,18 +311,24 @@ function App() {
      2 Fehlversuchen offline, und nach einem Fehler schneller nachfassen (4 s statt 30 s)
      → die Anzeige erholt sich in Sekunden statt erst beim nächsten regulären Poll. */
   useEffect(() => {
-    let fails = 0, timer
+    let fails = 0, timer, busy = false
     const run = () => {
+      busy = true
+      clearTimeout(timer)
       healthService.check()
         .then(() => { fails = 0; setOnline(true); timer = setTimeout(run, 30000) })
         .catch(() => {
           fails += 1
-          if (fails >= 2) setOnline(false)
-          timer = setTimeout(run, fails >= 2 ? 15000 : 4000)
+          if (fails >= 2) { setOnline(false); setWasOffline(true) }
+          timer = setTimeout(run, fails >= 2 ? 5000 : 2000)
         })
+        .finally(() => { busy = false })
     }
+    // Ein gescheiterter Abruf irgendwo: gleich nachsehen (nur solange alles gut schien).
+    const onNetError = () => { if (!busy && fails === 0) run() }
+    window.addEventListener('printloom:netError', onNetError)
     run()
-    return () => clearTimeout(timer)
+    return () => { clearTimeout(timer); window.removeEventListener('printloom:netError', onNetError) }
   }, [])
 
   /* ── Multi-target health: printer · klipper ──────────────── */
@@ -350,7 +361,7 @@ function App() {
   useEffect(() => { fetchTargets() }, [currentPage, fetchTargets])
 
   // Die Kopfzeile nennt die Seite nicht mehr (das tut die Überschrift der Seite,
-  // wie in der Prüfplanung) — der Browser-Tab schon.
+  // Arbeitskopf) — der Browser-Tab schon.
   const currentTitle = tr(pageTitle(currentPage))
   // Eine Stelle für den Tab-Titel (services/tabTitle.js), mit Fortschritt der Farm.
   const titleFarm = farmTitleState(farmStatus)
@@ -366,6 +377,8 @@ function App() {
   // Seiten mit eigenen Props; alle anderen bekommen keine.
   const pageProps = {
     autofarm: { setCurrentPage },
+    dashboard: { setCurrentPage },
+    drucker:  { setCurrentPage },
     library:  { setCurrentPage },
     system:   { onUpdateAvailable: setUpdateAvailable, onUpdatePhase: setUpdateOverlay, setCurrentPage },
     setup:    { setCurrentPage },
@@ -386,33 +399,24 @@ function App() {
   }
 
   return (
-    <div className="h-screen overflow-hidden bg-surface-950 flex flex-col">
+    <div className="h-screen [height:100dvh] overflow-hidden bg-frame flex flex-col">
 
-      {/* Kopfzeile — wie die Prüfplanung: weiß, eine Linie darunter, links Menü-Knopf
-          und Name mit Version, rechts die Zustände und der Hell/Dunkel-Umschalter. */}
-      <header className="h-[47px] bg-surface-800 border-b border-surface-700 flex items-center gap-3 px-3 sm:pl-3 sm:pr-5 flex-shrink-0 sticky top-0 z-header">
-        <button
-          onClick={toggleNav}
-          className="p-1.5 rounded text-surface-100 hover:bg-surface-900 flex-none"
-          title={tr('Menü')}
-          aria-label={tr('Menü')}
-          aria-expanded={navOpenMobile || !navCollapsed}
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-            <line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/>
-          </svg>
+      {/* Kopf auf dem Rahmen: links Name mit Version, rechts Notaus und Zustände. */}
+      <header className="h-[58px] flex items-center gap-2 sm:gap-3 px-3 sm:pr-5 flex-shrink-0 z-header pt-[env(safe-area-inset-top)] box-content">
+        <button onClick={toggleNav} className="btn btn-ghost btn-sm rail:hidden" aria-expanded={navOpenMobile}>
+          {tr('Menü')}
         </button>
-        <button onClick={() => setCurrentPage('dashboard')} className="flex items-baseline gap-1.5 min-w-0 pl-1">
-          <span className="font-semibold text-surface-100">Printloom</span>
-          <span className="hidden sm:inline text-[11px] text-surface-400">v{VERSION}</span>
+        <button onClick={() => setCurrentPage('dashboard')} className="flex items-baseline gap-2 shrink-0 mr-1 min-h-[44px] pl-1">
+          <span className="font-display text-xl sm:text-2xl font-semibold text-ink">Printloom</span>
+          <span className="hidden sm:inline text-[13px] text-sub">v{VERSION}</span>
         </button>
 
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-2 min-w-0">
           {/* Notaus auf jeder Seite, auch in der schmalen Ansicht. */}
           <EmergencyStop compact />
           {startCountdown > 0 && (
             <div title={tr('Nächster Job startet automatisch')} className="pill border-blue-700 bg-blue-900 text-blue-300">
-              <span>⏳</span>
+              <Icon name="hourglass" />
               <span className="tabular-nums">{tr('Start in {0}s', startCountdown)}</span>
             </div>
           )}
@@ -423,7 +427,7 @@ function App() {
           {/* Der Arm. Hieß bis v1.1.88 „Klipper" — mit einem U1 (auch Klipper) las man
               das als Zustand des Druckers. */}
           <StatusPill label="OTTOeject" target={online === false ? { status: 'offline', detail: tr('Backend offline') } : targets?.klipper} />
-          <span className="hidden sm:inline text-xs text-surface-400 tabular-nums select-none px-1" title={tr('Uhrzeit')}>
+          <span className="hidden quer:inline text-[13px] text-sub tabular-nums select-none px-1" title={tr('Uhrzeit')}>
             {clock.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
           </span>
           <ThemeToggle />
@@ -444,6 +448,22 @@ function App() {
           <button onClick={() => setCurrentPage('system')} className="btn btn-danger btn-sm text-xs">
             {tr('Zum Datenspeicher')}
           </button>
+        </div>
+      )}
+
+      {/* Ohne Server sind Listen leer oder veraltet — das muss auf jeder Seite stehen,
+          sonst liest sich „Noch kein Gerät angelegt" wie ein echter Stand. */}
+      {(online === false || wasOffline) && !updateOverlay && (
+        <div role="status" className="bg-amber-900 border-b border-amber-700 px-5 py-2 flex flex-wrap items-center gap-3 flex-shrink-0">
+          <p className="text-amber-200 text-[13px] flex-1 min-w-0">
+            {online === false
+              ? tr('Printloom-Server nicht erreichbar — Anzeigen können leer oder veraltet sein. Es wird laufend neu versucht.')
+              : tr('Verbindung zum Printloom-Server ist wieder da. Neu laden, damit alle Listen stimmen — nicht gespeicherte Eingaben vorher sichern.')}
+          </p>
+          {online !== false && (<>
+            <button type="button" onClick={() => window.location.reload()} className="btn btn-secondary btn-sm">{tr('Neu laden')}</button>
+            <button type="button" onClick={() => setWasOffline(false)} className="btn btn-ghost btn-sm">{tr('Schließen')}</button>
+          </>)}
         </div>
       )}
 
@@ -474,10 +494,10 @@ function App() {
           onCloseMobile={() => setNavOpenMobile(false)}
         />
 
-        {/* Prüfplanung: volle Breite, 20/24 px Rand. */}
-        <main className="flex-1 min-w-0 overflow-auto bg-surface-950">
+        {/* Das Papier: eine Fläche auf dem Rahmen, ohne Schatten. */}
+        <main className="flex-1 min-w-0 overflow-auto bg-paper border-t border-l border-rule rail:rounded-tl-lg">
           {/* Eine Breitenregel für alle Seiten (seit v1.1.69): volle Breite bis 1600 px. */}
-          <div className="px-3 py-4 sm:px-6 sm:pt-5 sm:pb-14 max-w-[1600px]">
+          <div className="px-3 py-4 sm:px-6 sm:pt-5 pb-[calc(3.5rem+env(safe-area-inset-bottom))] max-w-[1600px]">
 {PAGES.map(p => page(p.id, PAGE_COMPONENTS[p.id], pageProps[p.id]))}
           </div>
         </main>
@@ -510,7 +530,7 @@ function App() {
           )}
         </div>
       )}
-      <ConfirmHost />
+      <ChoiceHost />
       <Toaster />
       <WhatsNew />
     </div>

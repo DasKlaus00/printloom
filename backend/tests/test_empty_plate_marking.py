@@ -248,3 +248,17 @@ def test_get_all_mit_magazin_unveraendert(store):
     assert r["empty_plates"] == []
     assert r["magazine_count"] == 7
     assert r["magazine_total"] == 8          # Summe der Sollwerte
+
+
+def test_alle_entnehmen_laesst_inzwischen_belegte_faecher(store):
+    """Zwischen Anzeige und Klick kann die Farm neu belegen: only_status schützt das Fach."""
+    d = _data(magazine_slot=7, counts=[0, 0])
+    d["slots"]["1-2"].update({"status": "done", "file_name": "a.3mf"})
+    d["slots"]["1-3"].update({"status": "printing", "file_name": "b.3mf"})
+    d["slots"]["1-4"].update({"status": "locked"})
+    _write(d)
+    rack_store.load()
+    r = rm.clear_slots({"slot_ids": ["1-2", "1-3", "1-4"], "only_status": "done"})
+    slots = rack_store.load()["slots"]
+    assert r["cleared"] == 1
+    assert [slots[k]["status"] for k in ("1-2", "1-3", "1-4")] == ["free", "printing", "locked"]

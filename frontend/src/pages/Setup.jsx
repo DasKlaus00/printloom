@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react'
-import { PageTitle } from '../components/PageHeader'
+import React, { useState, useEffect, useRef } from 'react'
+import PageHeader from '../components/PageHeader'
 import { apiError } from '../services/apiError'
 import { deviceService, rackManagerService, autofarmService, controlService } from '../services/api'
 import { patchGeometry, saveGeometry } from '../services/geometryClient'
@@ -7,17 +7,19 @@ import { useLanguage, setLanguage, availableLanguages, trProblem } from '../serv
 import { TIMEZONES, SETUP_DONE_KEY } from '../services/constants'
 import { PRINTERS } from '../services/printers'
 import SetupHealth from '../components/SetupHealth'
-import { confirmDialog } from '../services/confirm'
+import { askChoice } from '../services/choice'
 import { rackSaveError } from '../services/rackForm'
 import { isExistingInstall, hasMixedSlotGaps, printerBlockIsCalibrated } from '../services/setupGuard'
 import RackPreview from '../components/RackPreview'
 import FirstCalibration from '../components/FirstCalibration'
-import { COMPONENT_GROUPS, derivedConfig, loadComponents, saveComponents,
+import { COMPONENT_GROUPS, derivedConfig, savedSlotGap, loadComponents, saveComponents,
          pitchToGap, gapToPitch, VENDOR_LABEL,
          isCompactSelection, lockedBy, selectComponent } from '../services/hardware'
 import { CompactRackPlan, CompactRackMeasure } from '../components/CompactRack'
 import { driverOf, canSave, devicePayload, nameForModel, setupPrinter,
          moonrakerPrinters, armCandidates, MOONRAKER_PORT } from '../services/setupPrinter'
+import Icon from '../components/Icon'
+import BusyButton from '../components/BusyButton'
 
 
 const STEPS = ['Willkommen', 'Komponenten', 'Drucker', 'OTTOeject', 'Regal', 'Kalibrierung', 'Einmessen']
@@ -31,7 +33,7 @@ function StepDots({ step }) {
           <div className="flex flex-col items-center gap-1">
             <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-mono border transition-colors ${
               i < step  ? 'bg-emerald-600 border-emerald-500 text-white'
-              : i === step ? 'bg-blue-600 border-blue-500 text-white'
+              : i === step ? 'bg-select text-ink border-edge'
               : 'border-surface-700 text-surface-600'
             }`}>{i < step ? '✓' : i + 1}</div>
             <span className={`text-[10px] ${i === step ? 'text-blue-300' : 'text-surface-600'}`}>{tr(label)}</span>
@@ -123,9 +125,15 @@ export default function Setup({ setCurrentPage }) {
   // Step 4 — rack
   const [nr, setNr]   = useState(3)
   const [spr, setSpr] = useState(6)
+  // Gespeicherter Stand für die Komponenten-Vorschau (Schritt 1)
+  const [savedRack, setSavedRack] = useState(null)
+  const [savedGeo, setSavedGeo]   = useState(null)
+  const nrEdited = useRef(false)              // Regalzahl in Schritt 1 selbst eingetragen?
   const [h, setH]     = useState(50)
   const [pitch, setPitch] = useState(55)      // gemessener Z-Abstand Fach→Fach (slot_gap+30)
   const [magSlot, setMagSlot] = useState(7)   // 0 = kein Magazin
+  // Geladener Fachabstand in Schritt 4; null = Regal oder Geometrie noch nicht gelesen
+  const [loadedPitch, setLoadedPitch] = useState(null)
   const [rSaving, setRSaving] = useState(false)
   const [rErr, setRErr]       = useState(null)
 
@@ -238,22 +246,33 @@ export default function Setup({ setCurrentPage }) {
   // Load rack config + homing info lazily when reaching those steps
   useEffect(() => {
     if (step === 4) {
-      rackManagerService.getAll().then(r => {
+      // Speichern erst, wenn beides gelesen ist: Sonst schrieben die Vorgaben über eine
+      // eingerichtete Anlage.
+      setLoadedPitch(null); setRErr(null)
+      Promise.all([rackManagerService.getAll(), controlService.getGeometry()]).then(([r, gr]) => {
         const d = r.data ?? {}
+        const gap = savedSlotGap(gr?.data?.geometry)
+        if (gap == null) throw new Error(tr('Geometrie nicht lesbar'))
         if (d.num_racks) setNr(d.num_racks)
         if (d.slots_per_rack) setSpr(d.slots_per_rack)
         if (d.slot_height_mm) setH(d.slot_height_mm)
         if (d.magazine_slot != null) setMagSlot(d.magazine_slot)
-      }).catch(() => {})
-      controlService.getGeometry().then(r => {
-        const g = r?.data?.geometry?.storage
-        if (g?.slot_gap != null) setPitch(gapToPitch(g.slot_gap))
-      }).catch(() => {})
+        setPitch(gapToPitch(gap)); setLoadedPitch(gapToPitch(gap))
+      }).catch(e => setRErr(apiError(e, tr('Regal nicht lesbar'))))
+    }
+    if (step === 1) {
+      // Für die Vorschau „Daraus folgt" und die Regalzahl: Eine eingerichtete Anlage behält ihre Werte.
+      nrEdited.current = false
+      rackManagerService.getAll().then(r => {
+        setSavedRack(r.data ?? null)
+        if (r.data?.num_racks && !nrEdited.current) setNr(r.data.num_racks)
+      }).catch(() => setSavedRack(null))
+      controlService.getGeometry().then(r => setSavedGeo(r?.data?.geometry ?? null)).catch(() => setSavedGeo(null))
     }
     if (step === 5) {
       autofarmService.getHomingFileInfo().then(r => setHoming(r.data)).catch(() => {})
     }
-  }, [step])
+  }, [step, tr])
 
   const next = () => setStep(s => Math.min(STEPS.length - 1, s + 1))
   const prev = () => setStep(s => Math.max(0, s - 1))
@@ -275,23 +294,31 @@ export default function Setup({ setCurrentPage }) {
   // wo sie nachjustiert werden können.
   const applyComponents = async () => {
     setCErr(null); setCSaving(true)
-    const cfg = derivedConfig(components)
     try {
-      saveComponents(components)
-      const racks = +nr || 3
       // Auf einer bestehenden Anlage den Live-Bestand nur auf Nachfrage auffüllen
       // (bis v1.1.49 setzte jeder Durchlauf ihn still auf die Vorgabe).
-      const [devs, rack] = await Promise.all([
-        deviceService.listDevices().then(r => r.data).catch(() => []),
+      const [devs, rack, geo] = await Promise.all([
+        deviceService.listDevices().then(r => r.data).catch(() => null),
         rackManagerService.getAll().then(r => r.data).catch(() => null),
+        controlService.getGeometry().then(r => r?.data?.geometry).catch(() => null),
       ])
-      const existing = isExistingInstall(devs, rack)
-      const compact = cfg.rack_type === 'compact'
-      const refill = !compact && (!existing || await confirmDialog({
-        title: tr('Magazin jetzt voll bestückt?'),
-        message: tr('Soll der Bestand jedes Magazins auf {0} Platten gesetzt werden? „Abbrechen" lässt den heutigen Bestand stehen.', cfg.plates_per_rack),
-        confirmLabel: tr('Bestand setzen'), danger: false,
-      }))
+      // Unlesbar heißt nicht leer: Ohne den gespeicherten Stand würden die Vorgaben eine
+      // eingerichtete Anlage überschreiben und der Magazin-Bestand ohne Rückfrage voll.
+      if (!rack) { setCErr(tr('Regal nicht lesbar')); return }
+      if (!geo) { setCErr(tr('Geometrie nicht lesbar')); return }
+      const existing = !devs || isExistingInstall(devs, rack)
+      const racks = (nrEdited.current ? +nr : +rack.num_racks) || 3
+      const compact = isCompactSelection(components)
+      const cfg = derivedConfig(components, rack, geo)
+      // Ohne ausdrückliche Wahl (auch Schließen) bleibt der heutige Bestand stehen.
+      const refill = !compact && (!existing || await askChoice({
+        title: tr('Magazin-Bestand'),
+        message: tr('Die Anlage ist schon eingerichtet. Was soll mit dem Bestand der Magazine geschehen?'),
+        options: [
+          { id: 'set', label: tr('Bestand jedes Magazins auf {0} Platten setzen', cfg.plates_per_rack) },
+          { id: 'keep', label: tr('Heutigen Bestand stehen lassen') },
+        ],
+      }) === 'set')
       // Kompakt-Regal: Bauart setzen; Fächer, Abstand und leere Platten folgen im
       // Schritt „Regal" (CompactRackPlan). Kein Magazin, also keine Magazin-Zahlen.
       await rackManagerService.updateConfig(compact ? {
@@ -305,15 +332,17 @@ export default function Setup({ setCurrentPage }) {
         slots_per_rack: cfg.slots_per_rack,
         slot_height_mm: cfg.slot_height_mm,
         magazine_slot: cfg.magazine_slot,
-        magazine_defaults: Array(racks).fill(cfg.plates_per_rack),
+        ...(cfg.keep_magazine ? {} : { magazine_defaults: Array(racks).fill(cfg.plates_per_rack) }),
         ...(refill ? { reset_counts: true } : {}),
       })
       // slot_gap + Halterung sitzen in der Geometrie → lesen, patchen, zurückschreiben
       // (putGeometry ersetzt die Datei, deshalb nie blind ein Teilobjekt senden).
-      await writeSlotGap(cfg.slot_gap, { holder: cfg.holder_id,
+      // Gleiche Bauart: gemessenen Fach-Abstand stehen lassen (null), auch je Regal.
+      await writeSlotGap(cfg.keep_gap ? null : cfg.slot_gap, { holder: cfg.holder_id,
                                    gripper: cfg.gripper_id,
                                    gripper_motion: cfg.gripper_motion })
-      setSpr(cfg.slots_per_rack); setH(cfg.slot_height_mm)
+      saveComponents(components)
+      setNr(racks); setSpr(cfg.slots_per_rack); setH(cfg.slot_height_mm)
       setPitch(cfg.pitch); setMagSlot(cfg.magazine_slot)
       window.dispatchEvent(new CustomEvent('printloom:rackConfigSaved'))
       next()
@@ -335,11 +364,18 @@ export default function Setup({ setCurrentPage }) {
     const g = gr?.geometry
     if (!g) return
     const rg = { ...(g.rack_geo || {}) }
-    const same = !hasMixedSlotGaps(g) || await confirmDialog({
-      title: tr('Fach-Abstand für alle Regale?'),
-      message: tr('Die Regale haben verschiedene Fach-Abstände (im Drucker-Tab eingestellt). Sollen alle auf denselben Wert gesetzt werden?'),
-      confirmLabel: tr('Alle gleich setzen'),
-    })
+    if (gap == null) {
+      await saveGeometry({ ...g, ...(extra || {}) }, gr?.revision, 'setup')
+      return
+    }
+    const same = !hasMixedSlotGaps(g) || await askChoice({
+      title: tr('Fach-Abstand der Regale'),
+      message: tr('Die Regale haben verschiedene Fach-Abstände (im Drucker-Tab eingestellt).'),
+      options: [
+        { id: 'all', label: tr('Alle Regale auf denselben Abstand setzen') },
+        { id: 'keep', label: tr('Verschiedene Abstände behalten') },
+      ],
+    }) === 'all'
     if (same) for (const k of Object.keys(rg)) rg[k] = { ...rg[k], slot_gap: gap }
     // Mit der gelesenen Revision: Änderte jemand die Geometrie, während die Rückfrage
     // offen war, gibt es 409 statt eines stillen Überschreibens.
@@ -364,11 +400,14 @@ export default function Setup({ setCurrentPage }) {
         const off = (Math.max(1, +(cur.racks || 1)) - 1) * (+(cur.storage?.rack_x_gap) || 0)
         const abs = (p) => ({ ...p, x: Math.round((p.x + off) * 10) / 10 })
         const first = (Array.isArray(cur.printers) && cur.printers[0]) || {}
-        const replace = !printerBlockIsCalibrated(first, abs(preset.eject)) || await confirmDialog({
-          title: tr('Vorlage übernehmen?'),
-          message: tr('Eingemessene Positionen von „{0}" durch die Vorlage ersetzen?', first.name || preset.name),
-          confirmLabel: tr('Ersetzen'),
-        })
+        const replace = !printerBlockIsCalibrated(first, abs(preset.eject)) || await askChoice({
+          title: tr('Drucker-Positionen'),
+          message: tr('„{0}“ hat schon eingemessene Positionen.', first.name || preset.name),
+          options: [
+            { id: 'replace', label: tr('Durch die Vorlage ersetzen') },
+            { id: 'keep', label: tr('Eingemessene Positionen behalten') },
+          ],
+        }) === 'replace'
         if (replace) await saveGeometry({
           ...cur,
           printer_id: preset.id, printer_name: preset.name, enclosed: preset.enclosed,
@@ -384,11 +423,14 @@ export default function Setup({ setCurrentPage }) {
     }
     // Offener Drucker → Tür-Schritte aus den Sequenzen nehmen (sie würden „keine
     // Tür konfiguriert" fahren und nur Zeit kosten).
-    if (!m.enclosed && await confirmDialog({
-      title: tr('Tür-Schritte entfernen?'),
-      message: tr('Der Drucker hat keine Tür. Sollen die Tür-Schritte aus den Sequenzen entfernt werden?'),
-      confirmLabel: tr('Entfernen'), danger: false,
-    })) {
+    if (!m.enclosed && await askChoice({
+      title: tr('Tür-Schritte in den Sequenzen'),
+      message: tr('Der Drucker hat keine Tür.'),
+      options: [
+        { id: 'remove', label: tr('Tür-Schritte aus den Sequenzen entfernen') },
+        { id: 'keep', label: tr('Sequenzen unverändert lassen') },
+      ],
+    }) === 'remove') {
       try {
         const d = (await autofarmService.getSequences())?.data || {}
         const strip = (arr) => (Array.isArray(arr) ? arr : []).filter(
@@ -462,7 +504,8 @@ export default function Setup({ setCurrentPage }) {
         num_racks: +nr, slots_per_rack: +spr, slot_height_mm: +h, magazine_slot: +magSlot,
       })
       // Fach-Abstand in die Geometrie (read-modify-write, s. applyComponents)
-      await writeSlotGap(pitchToGap(pitch))
+      // — nur wenn er geändert wurde, sonst bleiben eingemessene Werte je Regal stehen.
+      if (+pitch !== loadedPitch) await writeSlotGap(pitchToGap(pitch))
       window.dispatchEvent(new CustomEvent('printloom:rackConfigSaved'))
       setRErr(null)
       next()
@@ -486,11 +529,11 @@ export default function Setup({ setCurrentPage }) {
   return (
     <div className="max-w-xl mx-auto">
       <div className="card p-6">
-        <div className="flex items-center justify-between mb-1">
-          <PageTitle className="mb-1">{tr('Setup-Assistent')}</PageTitle>
-          <button onClick={skip} className="text-xs text-surface-600 hover:text-surface-300">{tr('Überspringen →')}</button>
+        <div className="mb-5">
+          <PageHeader title={tr('Setup-Assistent')}
+            subtitle={tr('Komponenten · Drucker · OTTOeject · Regal · Kalibrierung · Einmessen in einem Durchlauf.')}
+            actions={<button onClick={skip} className="btn btn-ghost btn-sm">{tr('Überspringen →')}</button>} />
         </div>
-        <p className="text-xs text-surface-500 mb-5">{tr('Komponenten · Drucker · OTTOeject · Regal · Kalibrierung · Einmessen in einem Durchlauf.')}</p>
 
         <StepDots step={step} />
 
@@ -513,7 +556,7 @@ export default function Setup({ setCurrentPage }) {
                 dastehen. Umschalten lädt die Seite neu (setLanguage) — deshalb hier
                 oben, wo noch nichts eingegeben wurde. */}
             <div className="border border-surface-700 rounded-lg p-3 bg-surface-900/50">
-              <label className="text-xs font-medium text-surface-300 block mb-1">🌐 {tr('Sprache')}</label>
+              <label className="text-xs font-medium text-surface-300 block mb-1"><Icon name="globe" /> {tr('Sprache')}</label>
               <p className="text-[10px] text-surface-600 mb-2">{tr('Gilt für die ganze Oberfläche. Später jederzeit unter „System" änderbar.')}</p>
               <select value={lang} onChange={e => { if (e.target.value !== lang) setLanguage(e.target.value) }}
                 className="w-full text-sm">
@@ -525,7 +568,7 @@ export default function Setup({ setCurrentPage }) {
 
             {/* 2.1: Zeitzone gleich am Anfang — Basis für Betriebszeiten & Uhrzeiten */}
             <div className="border border-surface-700 rounded-lg p-3 bg-surface-900/50">
-              <label className="text-xs font-medium text-surface-300 block mb-1">🕒 {tr('Zeitzone')}</label>
+              <label className="text-xs font-medium text-surface-300 block mb-1"><Icon name="clock" /> {tr('Zeitzone')}</label>
               <p className="text-[10px] text-surface-600 mb-2">{tr('Maßgeblich für Betriebszeiten & angezeigte Uhrzeiten. Der Server läuft sonst in UTC — die Farm würde zur falschen Uhrzeit starten.')}</p>
               <select value={tz} onChange={e => saveTz(e.target.value)} className="w-full text-sm">
                 {(TIMEZONES.includes(tz) ? TIMEZONES : [tz, ...TIMEZONES]).map(z => (
@@ -550,7 +593,7 @@ export default function Setup({ setCurrentPage }) {
             <label className="block border border-surface-700 rounded-lg p-3 bg-surface-900/50">
               <span className="text-xs font-medium text-surface-300">{tr('Anzahl Regale')}</span>
               <p className="text-[10px] text-surface-600 mb-1.5">{tr('Wie viele Regal-Türme stehen neben dem Drucker? (Regal 1 = direkt am Drucker)')}</p>
-              <input type="number" min="1" max="10" value={nr} onChange={e => setNr(e.target.value)}
+              <input type="number" min="1" max="10" value={nr} onChange={e => { nrEdited.current = true; setNr(e.target.value) }}
                 className="w-24 text-sm" />
             </label>
 
@@ -609,7 +652,7 @@ export default function Setup({ setCurrentPage }) {
 
             {/* Ergebnis-Vorschau: genau die Werte, die gespeichert werden */}
             {(() => {
-              const cfg = derivedConfig(components)
+              const cfg = derivedConfig(components, savedRack, savedGeo)
               return (
                 <div className="rounded-lg border border-surface-700 bg-surface-950/60 px-3 py-2 space-y-1">
                   <p className="text-[10px] text-surface-500">{tr('Daraus folgt:')}</p>
@@ -644,9 +687,7 @@ export default function Setup({ setCurrentPage }) {
               <button onClick={prev} className="btn-secondary text-sm">{tr('← Zurück')}</button>
               <button onClick={next} className="btn-ghost text-sm ml-auto mr-2"
                 title={tr('Nichts ändern — Regal und Geometrie bleiben, wie sie sind')}>{tr('Überspringen')}</button>
-              <button onClick={applyComponents} disabled={cSaving} className="btn-primary text-sm disabled:opacity-50">
-                {cSaving ? tr('Speichere…') : tr('Übernehmen →')}
-              </button>
+              <BusyButton busy={cSaving} busyLabel={tr('Speichere…')} onClick={applyComponents} disabled={cSaving} className="btn-primary text-sm disabled:opacity-50">{tr('Übernehmen →')}</BusyButton>
             </div>
           </div>
         )}
@@ -671,9 +712,7 @@ export default function Setup({ setCurrentPage }) {
 
                 {/* Netzwerk-Suche: findet X1C per SSDP inkl. IP + Seriennummer */}
                 <div className="border border-surface-700 rounded-lg p-3 bg-surface-900/50 space-y-2">
-                  <button onClick={() => runDiscover()} disabled={discovering} className="btn-secondary text-sm disabled:opacity-50">
-                    {discovering ? tr('Suche im Netzwerk…') : tr('🔍 Drucker im Netzwerk suchen')}
-                  </button>
+                  <BusyButton busy={discovering} busyLabel={tr('Suche im Netzwerk…')} onClick={() => runDiscover()} disabled={discovering} className="btn-secondary text-sm disabled:opacity-50">{<><Icon name="search" /> {tr('Drucker im Netzwerk suchen')}</>}</BusyButton>
                   {discovered && (
                     <div className="space-y-1.5">
                       {discovered.error && <p className="text-[11px] text-amber-400">{tr('Suche fehlgeschlagen')}: {discovered.error}</p>}
@@ -684,7 +723,7 @@ export default function Setup({ setCurrentPage }) {
                       {discovered.bambu?.map((b, i) => (
                         <button key={i} onClick={() => setPForm(f => ({ ...f, name: b.name || f.name, ip_address: b.ip || '', serial_number: b.serial || '', model: b.model_id || f.model }))}
                           className="w-full text-left px-3 py-1.5 rounded-lg bg-surface-950 border border-surface-700 hover:border-blue-700 transition-colors">
-                          <span className="text-sm text-surface-200">🖨 {b.name || 'Bambu Lab'} <span className="font-mono text-xs text-surface-500">· {b.ip}</span></span>
+                          <span className="text-sm text-surface-200"><Icon name="printer" /> {b.name || 'Bambu Lab'} <span className="font-mono text-xs text-surface-500">· {b.ip}</span></span>
                           <span className="block text-[10px] font-mono text-surface-600">{b.serial ? `S/N: ${b.serial}` : tr('Seriennummer manuell nötig')}</span>
                         </button>
                       ))}
@@ -692,7 +731,7 @@ export default function Setup({ setCurrentPage }) {
                         <button key={`u1-${i}`} onClick={() => setPForm(f => ({ ...f, model: 'u1', name: nameForModel(f.name, models, f.model, 'u1'),
                                                                                ip_address: k.ip || '', port: k.port || MOONRAKER_PORT }))}
                           className="w-full text-left px-3 py-1.5 rounded-lg bg-surface-950 border border-surface-700 hover:border-blue-700 transition-colors">
-                          <span className="text-sm text-surface-200">🖨 {k.hostname || 'Snapmaker U1'} <span className="font-mono text-xs text-surface-500">· {k.ip}:{k.port}</span></span>
+                          <span className="text-sm text-surface-200"><Icon name="printer" /> {k.hostname || 'Snapmaker U1'} <span className="font-mono text-xs text-surface-500">· {k.ip}:{k.port}</span></span>
                           <span className="block text-[10px] text-surface-600">{tr('Moonraker · Drucker mit Extruder (z. B. Snapmaker U1) — nicht der Arm')}</span>
                         </button>
                       ))}
@@ -741,9 +780,7 @@ export default function Setup({ setCurrentPage }) {
             )}
             {printerDev && (
               <div className="space-y-2">
-                <button onClick={testPrinter} disabled={pTesting} className="btn-secondary text-sm">
-                  {pTesting ? tr('Teste…') : tr('🔌 Verbindung testen')}
-                </button>
+                <BusyButton busy={pTesting} busyLabel={tr('Teste…')} onClick={testPrinter} disabled={pTesting} className="btn-secondary text-sm">{<><Icon name="plug" /> {tr('Verbindung testen')}</>}</BusyButton>
                 {pTest && (
                   <div className={`rounded-lg px-4 py-3 text-sm border ${pTest.success ? 'bg-emerald-950/40 border-emerald-800 text-emerald-300' : 'bg-amber-950/40 border-amber-800 text-amber-300'}`}>
                     {pTest.success ? tr('✓ Verbindung erfolgreich') : `⚠ ${pTest.message || tr('Verbindung fehlgeschlagen')}`}
@@ -761,9 +798,7 @@ export default function Setup({ setCurrentPage }) {
               <button onClick={prev} className="btn-secondary text-sm">{tr('← Zurück')}</button>
               {printerDev
                 ? <button onClick={next} className="btn-primary text-sm">{tr('Weiter →')}</button>
-                : <button onClick={createPrinter} disabled={pSaving || !canSave(pForm, pDriver)} className="btn-primary text-sm disabled:opacity-50">
-                    {pSaving ? tr('Speichere…') : tr('Drucker speichern →')}
-                  </button>}
+                : <BusyButton busy={pSaving} busyLabel={tr('Speichere…')} onClick={createPrinter} disabled={pSaving || !canSave(pForm, pDriver)} className="btn-primary text-sm disabled:opacity-50">{tr('Drucker speichern →')}</BusyButton>}
             </div>
           </div>
         )}
@@ -783,9 +818,7 @@ export default function Setup({ setCurrentPage }) {
 
                 {/* Netzwerk-Suche: findet Moonraker per Port-Scan inkl. Hostname */}
                 <div className="border border-surface-700 rounded-lg p-3 bg-surface-900/50 space-y-2">
-                  <button onClick={() => runDiscover()} disabled={discovering} className="btn-secondary text-sm disabled:opacity-50">
-                    {discovering ? tr('Suche im Netzwerk…') : tr('🔍 OTTOeject im Netzwerk suchen')}
-                  </button>
+                  <BusyButton busy={discovering} busyLabel={tr('Suche im Netzwerk…')} onClick={() => runDiscover()} disabled={discovering} className="btn-secondary text-sm disabled:opacity-50">{<><Icon name="search" /> {tr('OTTOeject im Netzwerk suchen')}</>}</BusyButton>
                   {discovered && (
                     <div className="space-y-1.5">
                       {discovered.error && <p className="text-[11px] text-amber-400">{tr('Suche fehlgeschlagen')}: {discovered.error}</p>}
@@ -797,7 +830,7 @@ export default function Setup({ setCurrentPage }) {
                       {armCandidates(discovered.klipper).map((k, i) => (
                         <button key={i} onClick={() => setKForm(f => ({ ...f, name: k.hostname || f.name, ip_address: k.ip || '', port: k.port || 7125 }))}
                           className="w-full text-left px-3 py-1.5 rounded-lg bg-surface-950 border border-surface-700 hover:border-blue-700 transition-colors">
-                          <span className="text-sm text-surface-200">🦾 {k.hostname || 'Klipper / OTTOeject'} <span className="font-mono text-xs text-surface-500">· {k.ip}:{k.port}</span></span>
+                          <span className="text-sm text-surface-200"><Icon name="arm" /> {k.hostname || 'Klipper / OTTOeject'} <span className="font-mono text-xs text-surface-500">· {k.ip}:{k.port}</span></span>
                         </button>
                       ))}
                     </div>
@@ -817,9 +850,7 @@ export default function Setup({ setCurrentPage }) {
             )}
             {klipperDev && (
               <div className="space-y-2">
-                <button onClick={testKlipper} disabled={kTesting} className="btn-secondary text-sm">
-                  {kTesting ? tr('Teste…') : tr('🔌 Verbindung testen')}
-                </button>
+                <BusyButton busy={kTesting} busyLabel={tr('Teste…')} onClick={testKlipper} disabled={kTesting} className="btn-secondary text-sm">{<><Icon name="plug" /> {tr('Verbindung testen')}</>}</BusyButton>
                 {kTest && (
                   <div className={`rounded-lg px-4 py-3 text-sm border ${kTest.success ? 'bg-emerald-950/40 border-emerald-800 text-emerald-300' : 'bg-amber-950/40 border-amber-800 text-amber-300'}`}>
                     {kTest.success ? tr('✓ OTTOeject erreichbar') : `⚠ ${kTest.message || tr('nicht erreichbar')}`}
@@ -831,9 +862,7 @@ export default function Setup({ setCurrentPage }) {
               <button onClick={prev} className="btn-secondary text-sm">{tr('← Zurück')}</button>
               {klipperDev
                 ? <button onClick={next} className="btn-primary text-sm">{tr('Weiter →')}</button>
-                : <button onClick={createKlipper} disabled={kSaving || !kForm.ip_address} className="btn-primary text-sm disabled:opacity-50">
-                    {kSaving ? tr('Speichere…') : tr('OTTOeject speichern →')}
-                  </button>}
+                : <BusyButton busy={kSaving} busyLabel={tr('Speichere…')} onClick={createKlipper} disabled={kSaving || !kForm.ip_address} className="btn-primary text-sm disabled:opacity-50">{tr('OTTOeject speichern →')}</BusyButton>}
             </div>
           </div>
         )}
@@ -875,9 +904,7 @@ export default function Setup({ setCurrentPage }) {
             {rErr && <p className="text-xs text-red-400">{rErr}</p>}
             <div className="flex justify-between pt-2">
               <button onClick={prev} className="btn-secondary text-sm">{tr('← Zurück')}</button>
-              <button onClick={saveRack} disabled={rSaving} className="btn-primary text-sm disabled:opacity-50">
-                {rSaving ? tr('Speichere…') : tr('Regal speichern →')}
-              </button>
+              <BusyButton busy={rSaving} busyLabel={tr('Speichere…')} onClick={saveRack} disabled={rSaving || loadedPitch == null} className="btn-primary text-sm disabled:opacity-50">{tr('Regal speichern →')}</BusyButton>
             </div>
           </div>
         )}
@@ -896,9 +923,7 @@ export default function Setup({ setCurrentPage }) {
                 {tr('✓ Homing-Datei vorhanden')}{homing.filename ? `: ${homing.filename}` : ''}
               </div>
             ) : (
-              <button onClick={createHoming} disabled={hBusy} className="btn-secondary text-sm">
-                {hBusy ? tr('Erstelle…') : tr('Homing-Datei erstellen')}
-              </button>
+              <BusyButton busy={hBusy} busyLabel={tr('Erstelle…')} onClick={createHoming} disabled={hBusy} className="btn-secondary text-sm">{tr('Homing-Datei erstellen')}</BusyButton>
             )}
             {homing?.error && <p className="text-xs text-red-400">{homing.error}</p>}
 
@@ -910,9 +935,7 @@ export default function Setup({ setCurrentPage }) {
                 {tr('Einmal vom Gerät holen: danach wird jede Bewegung vorher geprüft und eine, die aus der Achse fährt, gar nicht erst gesendet.')}
               </p>
               <div className="flex items-center gap-2">
-                <button onClick={fetchLimits} disabled={limitsBusy} className="btn-secondary text-sm disabled:opacity-50">
-                  {limitsBusy ? tr('Lese…') : tr('⤓ Grenzen vom Gerät holen')}
-                </button>
+                <BusyButton busy={limitsBusy} busyLabel={tr('Lese…')} onClick={fetchLimits} disabled={limitsBusy} className="btn-secondary text-sm disabled:opacity-50">{tr('⤓ Grenzen vom Gerät holen')}</BusyButton>
                 {limitsMsg && <span className={`text-[11px] font-mono ${limitsErr ? 'text-red-400' : 'text-emerald-400'}`}>{limitsMsg}</span>}
               </div>
             </div>
@@ -946,9 +969,7 @@ export default function Setup({ setCurrentPage }) {
               <p className="text-[10px] text-surface-600">
                 {tr('Spielt die Sequenz Schritt für Schritt durch, OHNE etwas an Drucker oder OTTOeject zu senden — zeigt, welches Fach getroffen würde und ob eine Bewegung aus der Achse fährt.')}
               </p>
-              <button onClick={runDry} disabled={dryBusy} className="btn-secondary text-sm disabled:opacity-50">
-                {dryBusy ? tr('Läuft…') : tr('▶ Trockenlauf starten')}
-              </button>
+              <BusyButton busy={dryBusy} busyLabel={tr('Läuft…')} onClick={runDry} disabled={dryBusy} className="btn-secondary text-sm disabled:opacity-50">{tr('▶ Trockenlauf starten')}</BusyButton>
               {dry && <DryRunResult dry={dry} tr={tr} />}
             </div>
 
@@ -963,7 +984,7 @@ export default function Setup({ setCurrentPage }) {
             </p>
             <div className="flex justify-between pt-2">
               <button onClick={prev} className="btn-secondary text-sm">{tr('← Zurück')}</button>
-              <button onClick={finish} className="btn-primary text-sm">{tr('🖨 Drucker einrichten →')}</button>
+              <button onClick={finish} className="btn-primary text-sm"><Icon name="printer" /> {tr('Drucker einrichten →')}</button>
             </div>
           </div>
         )}

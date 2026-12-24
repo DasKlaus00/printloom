@@ -56,7 +56,7 @@ export function rackSaveError(e) {
     if (Array.isArray(d.slots) && d.slots.length) {
       return tr('Fächer {0} sind belegt — erst unter Auto Farm → Regal leeren', d.slots.join(', '))
     }
-    return d.detail || tr('Fehler')
+    return d.detail ? tr(d.detail) : tr('Fehler')
   }
-  return d ?? e?.message ?? tr('Fehler')
+  return typeof d === 'string' ? tr(d) : (e?.message ?? tr('Fehler'))
 }

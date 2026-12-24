@@ -19,6 +19,13 @@ on:
 # @v3 kann der Herausgeber jederzeit auf anderen Code umhängen, und dieser Code
 # bekäme hier das Schreibrecht für Images und Releases. Neue Version: SHA per
 # `git ls-remote https://github.com/<owner>/<action> refs/tags/<tag>^{}` holen.
+# Je Zweig/Tag nur ein Lauf zugleich — sonst kann ein älterer später fertig werden und
+# :beta bzw. native-* zurücksetzen. Nicht abbrechen: Ein halb hochgeladenes
+# Native-Paket passte nicht zu seiner Prüfsumme.
+concurrency:
+  group: docker-publish-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
@@ -63,6 +70,19 @@ jobs:
         id: version
         run: echo "version=$(tr -d '[:space:]' < backend/version.txt)" >> "$GITHUB_OUTPUT"
 
+      # Ein neu gestarteter Lauf eines alten Tags darf :latest nicht zurücksetzen.
+      - name: Check newest tag
+        id: newest
+        if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          top=$(git ls-remote --tags --refs origin 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          [ -n "$top" ]
+          if [ "$top" != "$GITHUB_REF_NAME" ]; then
+            echo "older=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Höchster Tag ist $top — $GITHUB_REF_NAME setzt :latest nicht."
+          fi
+
       - name: Extract Docker metadata
         id: meta
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
@@ -70,13 +90,30 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           # Kein :latest mehr aus einem Push auf main (bis v1.1.74): :latest setzt nur
           # Promote, und zwar auf das auf der Farm GETESTETE Beta-Image.
+          # Bei Tags setzt „auto" :latest selbst — nur für den höchsten Tag zulassen.
+          flavor: |
+            latest=${{ steps.newest.outputs.older == 'true' && 'false' || 'auto' }}
           tags: |
             type=ref,event=branch
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha,prefix=sha-
 
+      # Ein neu gestarteter alter Lauf darf den Kanal nicht zurücksetzen.
+      - name: Check branch tip
+        id: tip
+        if: github.event_name != 'pull_request' && github.ref_type == 'branch'
+        run: |
+          set -euo pipefail
+          head=$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | cut -f1)
+          [ -n "$head" ]
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Überholter Lauf — $GITHUB_REF_NAME steht auf $head, nichts veröffentlicht."
+          fi
+
       - name: Build and push Docker image
+        if: steps.tip.outputs.stale != 'true'
         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: .
@@ -117,8 +154,10 @@ jobs:
           npm run build
 
       # Mit Prüfsumme: install-native.sh/update-native.sh entpacken nur, was dazu passt.
+      # build-commit.txt: update-native.sh holt genau den Code zu diesem Frontend.
       - name: Pack dist
         run: |
+          echo "$GITHUB_SHA" > frontend/dist/build-commit.txt
           tar czf printloom-frontend-dist.tar.gz -C frontend dist
           sha256sum printloom-frontend-dist.tar.gz > printloom-frontend-dist.tar.gz.sha256
 
@@ -127,7 +166,19 @@ jobs:
       # Fremd-Action beide Dateien; brach das Paket ab (v1.1.75, v1.1.83), lag eine neue
       # Prüfsumme neben dem alten Paket, und update-native.sh lehnte jedes Update ab.
       # `gh` liegt auf den GitHub-Runnern bereit, eine Fremd-Action ist nicht mehr nötig.
+      - name: Check branch tip
+        id: tip
+        run: |
+          set -euo pipefail
+          head=$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | cut -f1)
+          [ -n "$head" ]
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Überholter Lauf — $GITHUB_REF_NAME steht auf $head, nichts veröffentlicht."
+          fi
+
       - name: Publish rolling native release
+        if: steps.tip.outputs.stale != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           CHANNEL: ${{ github.ref_name == 'main' && 'latest' || 'beta' }}

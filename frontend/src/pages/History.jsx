@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react'
+import { pushToast } from '../services/toast'
 import { fmtDur } from '../services/format'
-import { PageTitle } from '../components/PageHeader'
+import PageHeader from '../components/PageHeader'
 import { autofarmService } from '../services/api'
 import { useLanguage, locale } from '../services/i18n'
 import { usePageActive } from '../services/useAutoRefresh'
-import { confirmDialog } from '../services/confirm'
+import HoldButton from '../components/HoldButton'
 
 const STATUS_META = {
   done:    { label: 'Fertig',   cls: 'text-emerald-400 border-emerald-900/60 bg-emerald-950/20' },
@@ -33,29 +34,22 @@ export default function History() {
   useEffect(() => { if (active) load() }, [active])
 
   const clear = async () => {
-    if (!(await confirmDialog({
-      title: tr('Historie leeren'),
-      message: tr('Wirklich die gesamte Druck-Historie löschen? Das kann nicht rückgängig gemacht werden.'),
-      confirmLabel: tr('Leeren'),
-    }))) return
     setBusy(true)
     try { await autofarmService.clearCompleted(); await load() }
     finally { setBusy(false) }
   }
 
   // Ein Modell aus der Historie erneut in die Auto-Farm-Warteschlange legen.
-  const [feedback, setFeedback] = useState(null)
   const requeue = async (it) => {
-    if (it.fileId == null) { setFeedback({ ok: false, msg: tr('Datei nicht mehr verfügbar') }); return }
+    if (it.fileId == null) { pushToast(tr('Datei nicht mehr verfügbar'), 'error'); return }
     try {
       // Genau diese Platte (oder die ganze Datei); ID und Name vergibt der Server.
       await autofarmService.addJobs({ fileId: it.fileId, plate: it.plate ?? null })
       window.dispatchEvent(new CustomEvent('printloom:queueChanged'))
-      setFeedback({ ok: true, msg: tr('„{0}" in die Warteschlange gelegt', (it.fileName || '').replace(/\.[^.]+$/, '')) })
+      pushToast(tr('„{0}" in die Warteschlange gelegt', (it.fileName || '').replace(/\.[^.]+$/, '')), 'success')
     } catch {
-      setFeedback({ ok: false, msg: tr('In die Warteschlange legen fehlgeschlagen') })
+      pushToast(tr('In die Warteschlange legen fehlgeschlagen'), 'error')
     }
-    setTimeout(() => setFeedback(null), 4000)
   }
 
   const dateStr = (d) => d ? d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—'
@@ -63,26 +57,17 @@ export default function History() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <PageTitle className="mb-1">{tr('Historie')}</PageTitle>
-          <p className="text-xs text-surface-500 mt-0.5">{tr('Alle abgeschlossenen Druck-Jobs mit Datum, Anfangs- und End-Uhrzeit.')}</p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader title={tr('Historie')}
+        subtitle={tr('Alle abgeschlossenen Druck-Jobs mit Datum, Anfangs- und End-Uhrzeit.')}
+        actions={<>
           <button onClick={load} className="btn btn-ghost btn-sm">{tr('Aktualisieren')}</button>
           {items?.length > 0 && (
-            <button onClick={clear} disabled={busy} className="btn btn-ghost btn-sm text-red-400 hover:text-red-300 disabled:opacity-50">
+            <HoldButton onConfirm={clear} disabled={busy} targetKey="historie"
+              hint={tr('Die gesamte Druck-Historie wird gelöscht. Das kann nicht rückgängig gemacht werden.')}>
               {tr('Leeren')}
-            </button>
+            </HoldButton>
           )}
-        </div>
-      </div>
-
-      {feedback && (
-        <div className={`px-3 py-2 rounded-lg text-xs border ${feedback.ok ? 'bg-emerald-950/40 border-emerald-800 text-emerald-300' : 'bg-red-950/40 border-red-800 text-red-300'}`}>
-          {feedback.msg}
-        </div>
-      )}
+        </>} />
 
       <div className="card p-0 overflow-hidden">
         {items === null ? (
@@ -163,12 +148,7 @@ function HmsHistory() {
   useEffect(() => { load() }, [])
 
   const clear = async () => {
-    if (!(await confirmDialog({
-      title: tr('Fehler-Historie leeren'),
-      message: tr('Alle aufgezeichneten Drucker-Fehler löschen?'),
-      confirmLabel: tr('Leeren'),
-    }))) return
-    await autofarmService.clearHmsHistory().catch(() => {})
+    await autofarmService.clearHmsHistory()   // Fehler meldet der HoldButton
     load()
   }
 
@@ -181,7 +161,7 @@ function HmsHistory() {
   return (
     <div className="card p-4 space-y-3">
       <div className="flex items-center justify-between">
-        <button onClick={() => setOpen(o => !o)} className="text-left">
+        <button onClick={() => setOpen(o => !o)} className="text-left min-h-[var(--hit-sm)]">
           <span className="text-sm font-medium text-surface-200">
             {tr('Drucker-Fehler (HMS)')}{' '}
             <span className="text-[11px] font-mono text-surface-600">{items.length}</span>
@@ -190,11 +170,12 @@ function HmsHistory() {
         <div className="flex items-center gap-2">
           <button onClick={load} className="btn btn-ghost btn-sm text-xs">{tr('Aktualisieren')}</button>
           {items.length > 0 && (
-            <button onClick={clear} className="btn btn-ghost btn-sm text-xs text-red-400 hover:text-red-300">
+            <HoldButton onConfirm={clear} targetKey="fehler-historie"
+              hint={tr('Alle aufgezeichneten Drucker-Fehler werden gelöscht.')}>
               {tr('Leeren')}
-            </button>
+            </HoldButton>
           )}
-          <button onClick={() => setOpen(o => !o)} className="text-xs text-blue-400 hover:text-blue-300">
+          <button onClick={() => setOpen(o => !o)} className="hit text-xs text-blue-400 hover:text-blue-300">
             {open ? tr('▾ ausblenden') : tr('▸ anzeigen')}
           </button>
         </div>

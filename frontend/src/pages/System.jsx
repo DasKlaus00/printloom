@@ -1,18 +1,25 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
-import { PageTitle } from '../components/PageHeader'
+import PageHeader from '../components/PageHeader'
 import { withBase } from '../services/basePath'
 import { apiError, apiDetail } from '../services/apiError'
-import { confirmDialog } from '../services/confirm'
+import HoldButton from '../components/HoldButton'
+import GlideTabs from '../components/GlideTabs'
 import { systemService, healthService, pushService } from '../services/api'
 import SetupHealth from '../components/SetupHealth'
+import AiAccess from '../components/AiAccess'
 import OnlineServices from '../components/OnlineServices'
 import DataFiles from '../components/DataFiles'
 import { pushSupported, pushUnsupportedReason, isSubscribed, syncSubscription, subscribe as pushSubscribe, unsubscribe as pushUnsubscribe } from '../services/push'
 import { VERSION } from '../version'
 import { THEMES, getTheme, applyTheme } from '../services/theme'
 import { ThemeIcon } from '../components/ThemeToggle'
-import { useLanguage } from '../services/i18n'
+import { useLanguage, setLanguage, availableLanguages } from '../services/i18n'
+import { getHoldMode, setHoldMode } from '../services/hold'
+import Switch from '../components/Switch'
+import { updateFailed } from '../services/updateOutcome'
 import { CHANGELOG } from '../changelog'
+import Icon from '../components/Icon'
+import BusyButton from '../components/BusyButton'
 
 function ThemePicker() {
   const { tr } = useLanguage()
@@ -27,8 +34,8 @@ function ThemePicker() {
   // Vorschau je Thema: Seite · Block · Akzent (feste Farben, damit man sieht,
   // wie es aussieht, BEVOR man umschaltet).
   const PREVIEW = {
-    light: ['#f2f3f4', '#ffffff', '#23507a'],
-    dark:  ['#14181c', '#1d2228', '#82b4e6'],
+    light: ['#dfdfd8', '#fcfcf7', '#303e34'],
+    dark:  ['#191e1a', '#222922', '#cde2d2'],
   }
   return (
     <div className="card space-y-3">
@@ -43,9 +50,10 @@ function ThemePicker() {
               onClick={() => pick(t.id)}
               className={`flex flex-col gap-2 p-2 rounded border text-sm transition-colors ${
                 theme === t.id
-                  ? 'border-blue-600 bg-blue-900 text-blue-300 font-semibold'
+                  ? 'border-cta bg-select text-ink font-semibold'
                   : 'border-surface-700 bg-surface-800 text-surface-300 hover:border-surface-600'
               }`}
+              aria-pressed={theme === t.id}
             >
               {t.id === 'auto' ? (
                 <span className="flex h-10 rounded-sm overflow-hidden border border-surface-700">
@@ -62,6 +70,37 @@ function ThemePicker() {
           )
         })}
       </div>
+      <LanguagePicker />
+      <HoldModePicker />
+    </div>
+  )
+}
+
+/* Die Sprachwahl steht auch unten in der Leiste — dort aber nur, wenn die Leiste breit ist. */
+function LanguagePicker() {
+  const { tr, lang } = useLanguage()
+  return (
+    <div className="border-t border-surface-700 pt-3 max-w-md">
+      <label className="label" htmlFor="system-lang">{tr('Sprache')}</label>
+      <select id="system-lang" className="input" value={lang} onChange={e => setLanguage(e.target.value)}>
+        {availableLanguages().map(l => <option key={l.code} value={l.code}>{l.name}</option>)}
+      </select>
+    </div>
+  )
+}
+
+/* Alternative zum Halten für alle, die nicht lange drücken können (Design 06, M07). */
+function HoldModePicker() {
+  const { tr } = useLanguage()
+  const [mode, setMode] = useState(getHoldMode)
+  const label = tr('Zweimal aktivieren statt halten')
+  return (
+    <div className="border-t border-surface-700 pt-3 flex items-center justify-between gap-4 max-w-md">
+      <div>
+        <p className="text-sm text-ink">{label}</p>
+        <p className="text-xs text-surface-400">{tr('Für Löschen, Stoppen und Fahrten. Wird auf diesem Gerät gespeichert.')}</p>
+      </div>
+      <Switch label={label} on={mode === 'twice'} onChange={on => { setHoldMode(on ? 'twice' : 'hold'); setMode(getHoldMode()) }} />
     </div>
   )
 }
@@ -142,9 +181,7 @@ function PushNotifications() {
       ) : (
         <div className="flex gap-3 flex-wrap">
           {!subscribed ? (
-            <button onClick={enable} disabled={busy} className="btn-primary text-sm disabled:opacity-50">
-              {busy ? tr('Aktiviere…') : tr('Push aktivieren')}
-            </button>
+            <BusyButton busy={busy} busyLabel={tr('Aktiviere…')} onClick={enable} disabled={busy} className="btn-primary text-sm disabled:opacity-50">{tr('Push aktivieren')}</BusyButton>
           ) : (
             <>
               <button onClick={test} disabled={busy} className="btn-secondary text-sm">{tr('Test senden')}</button>
@@ -188,6 +225,8 @@ export default function System({ onUpdateAvailable, onUpdatePhase, setCurrentPag
   // null = noch nicht geladen → der Server prüft den laufenden Kanal.
   const [channel, setChannel]         = useState(null)
   const [confirmUpdate, setConfirmUpdate] = useState(false)
+  const [upToDate, setUpToDate]       = useState(false)
+  const [downgrade, setDowngrade]     = useState(null)   // Antwort ZURUECKSTUFEN
 
   const [backupFeedback, setBackupFeedback] = useState(null)
   const importRef = useRef(null)
@@ -229,8 +268,7 @@ export default function System({ onUpdateAvailable, onUpdatePhase, setCurrentPag
     try { after = (await systemService.getVersion(channel, false)).data } catch (e) {
       console.warn('Version nach dem Neustart nicht lesbar:', e?.message || e)
     }
-    if (after?.update_result?.state === 'failed' ||
-        (after && before && after.current === before && info?.update_available)) {
+    if (updateFailed(before, info, after)) {
       setPhase(null)
       setError(tr('Neu gestartet, Version unverändert — Update fehlgeschlagen?'))
       onUpdatePhase?.(null)
@@ -241,41 +279,43 @@ export default function System({ onUpdateAvailable, onUpdatePhase, setCurrentPag
     setTimeout(() => window.location.reload(), 2500)
   }
 
-  // Wechsel auf einen Kanal mit älterer Version: Der Server antwortet 409 ZURUECKSTUFEN,
-  // dann eigene Rückfrage „von v… auf v…". → Antwort, oder null bei „Abbrechen".
-  const triggerWithDowngradeCheck = async () => {
+  // Wechsel auf einen Kanal mit älterer Version: Der Server antwortet 409 ZURUECKSTUFEN.
+  // Dann geschieht nichts weiter, bis die Taste „Zurückstufen“ gehalten wurde (force).
+  const triggerWithDowngradeCheck = async (force) => {
     try {
-      return await systemService.triggerUpdate(channel)
+      return await systemService.triggerUpdate(channel, force)
     } catch (e) {
       const d = apiDetail(e)
-      if (e.response?.status !== 409 || d?.error !== 'ZURUECKSTUFEN') throw e
-      const ok = await confirmDialog({
-        title: tr('Zurückstufen?'),
-        message: tr('Zurückstufen von v{0} auf v{1} ({2}). Neuere Daten können dabei verloren gehen — vorher ein Backup ziehen.', d.from, d.to ?? '?', d.channel),
-        confirmLabel: tr('Zurückstufen'),
-      })
-      if (!ok) return null
-      return await systemService.triggerUpdate(channel, true)
+      if (force || e.response?.status !== 409 || d?.error !== 'ZURUECKSTUFEN') throw e
+      setDowngrade(d)
+      return null
     }
   }
 
-  const triggerUpdate = async () => {
+  const triggerUpdate = async (force = false) => {
+    setDowngrade(null)
     setUpdating(true)
     setPhase('running')
     setError(null)
+    setUpToDate(false)
     onUpdatePhase?.('running')
     try {
       // Native Desktop-App: der Server lädt den Installer und startet ihn; die App
       // wird vom Installer geschlossen → NICHT auf Neustart warten / neu laden.
       if (info?.runtime === 'native') {
-        const r = await triggerWithDowngradeCheck()
+        const r = await triggerWithDowngradeCheck(force)
         if (!r) { setPhase(null); onUpdatePhase?.(null); return }
-        if (r.data?.reason === 'up_to_date') { setPhase(null); setUpdating(false); return }
+        if (r.data?.reason === 'up_to_date') {
+          setPhase(null)
+          setUpToDate(true)
+          onUpdatePhase?.(null)   // sonst bliebe das Vollbild „Update läuft…“ bis F5
+          return
+        }
         setPhase('native-launched')
         onUpdatePhase?.(null)
         return
       }
-      if (!(await triggerWithDowngradeCheck())) { setPhase(null); onUpdatePhase?.(null); return }
+      if (!(await triggerWithDowngradeCheck(force))) { setPhase(null); onUpdatePhase?.(null); return }
       await finishAfterRestart(info?.current)
     } catch (e) {
       if (e.response) {
@@ -313,7 +353,10 @@ export default function System({ onUpdateAvailable, onUpdatePhase, setCurrentPag
       a.download = `printloom-backup-${new Date().toISOString().split('T')[0]}${secrets ? '-zugangsdaten' : ''}.json`
       a.click()
       URL.revokeObjectURL(url)
-      setBackupFeedback({ ok: true, msg: tr('Backup exportiert') })
+      // Ausgelassene Abschnitte (unlesbare Ansichts-Einstellungen) nennt der Server.
+      const fehlt = r.data?.skipped_sections
+      setBackupFeedback({ ok: true, msg: fehlt?.length
+        ? tr('Backup exportiert — ohne diese Abschnitte: {0}', fehlt.join(', ')) : tr('Backup exportiert') })
     } catch (e) {
       const detail = apiError(e, tr('unbekannter Fehler'))
       setBackupFeedback({ ok: false, msg: tr('Export fehlgeschlagen: {0}', detail) })
@@ -373,13 +416,12 @@ export default function System({ onUpdateAvailable, onUpdatePhase, setCurrentPag
     setBackupFeedback(null)
     try {
       const data = JSON.parse(await file.text())
-      if (data?.secrets?.encrypted) {
-        setPendingImport(data)   // erst Passwort abfragen
-      } else {
-        await restoreBackup(data)
-      }
+      // Nichts wird beim Wählen eingespielt: erst zeigen, was in der Datei steht.
+      setImportPw('')
+      setPendingImport({ data, name: file.name })
     } catch (err) {
-      setBackupFeedback({ ok: false, msg: tr('Import fehlgeschlagen: {0}', err.message ?? err) })
+      setPendingImport(null)
+      setBackupFeedback({ ok: false, msg: err instanceof SyntaxError ? tr('Das ist kein Printloom-Backup — nichts eingespielt.') : tr('Import fehlgeschlagen: {0}', err.message ?? err) })
     } finally {
       e.target.value = ''
     }
@@ -393,6 +435,7 @@ export default function System({ onUpdateAvailable, onUpdatePhase, setCurrentPag
 
   const switchChannel = (ch) => {
     setChannel(ch)
+    setDowngrade(null)
     setInfo(null)
     setPhase(null)
     setError(null)
@@ -401,10 +444,7 @@ export default function System({ onUpdateAvailable, onUpdatePhase, setCurrentPag
 
   return (
     <div className="space-y-6">
-      <div>
-        <PageTitle className="mb-1">{tr('System')}</PageTitle>
-        <p className="text-sm text-surface-500 mt-1">{tr('Darstellung, Versionsverwaltung & Updates')}</p>
-      </div>
+      <PageHeader title={tr('System')} subtitle={tr('Darstellung, Versionsverwaltung & Updates')} />
 
       <ThemePicker />
 
@@ -460,33 +500,21 @@ export default function System({ onUpdateAvailable, onUpdatePhase, setCurrentPag
         </ol>
       </div>
 
+      <AiAccess />
+
       {/* Online-Dienste — Opt-in, standardmäßig alles aus */}
       <OnlineServices setCurrentPage={setCurrentPage} />
 
       <DataFiles />
 
-      {/* Release channel — kompakter Toggle Latest ↔ Beta */}
+      {/* Release-Kanal: Auswahl aus zwei benannten Möglichkeiten */}
       <div className="card p-4 space-y-3">
         <h2 className="text-[15px] font-semibold text-surface-100">{tr('Release-Kanal')}</h2>
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className={`text-sm font-medium ${!isBeta ? 'text-emerald-300' : 'text-surface-500'}`}>🏷️ Latest</span>
-            <span className="text-[10px] text-surface-600 hidden sm:inline">{tr('Stabil')}</span>
-          </div>
-          {/* Toggle-Schalter: links = Latest, rechts = Beta */}
-          <button
-            onClick={() => switchChannel(isBeta ? 'latest' : 'beta')}
-            aria-pressed={isBeta}
-            title={tr('Zwischen Latest (stabil) und Beta umschalten')}
-            className={`relative w-14 h-7 rounded-full transition-colors shrink-0 ${isBeta ? 'bg-blue-600' : 'bg-emerald-600'}`}
-          >
-            <span className={`absolute top-0.5 w-6 h-6 rounded-full bg-white shadow transition-all ${isBeta ? 'left-[30px]' : 'left-0.5'}`} />
-          </button>
-          <div className="flex items-center gap-2 min-w-0 justify-end">
-            <span className="text-[10px] text-surface-600 hidden sm:inline">{tr('Entwicklung')}</span>
-            <span className={`text-sm font-medium ${isBeta ? 'text-blue-300' : 'text-surface-500'}`}>🧪 Beta</span>
-          </div>
-        </div>
+        <GlideTabs label={tr('Release-Kanal')} value={channel} onChange={switchChannel} className="!flex w-full [&>button]:flex-1"
+          options={[
+            { id: 'latest', label: 'Latest', title: tr('Stabil'), content: <>🏷️ Latest<span className="hidden sm:inline">· {tr('Stabil')}</span></> },
+            { id: 'beta', label: 'Beta', title: tr('Entwicklung'), content: <>🧪 Beta<span className="hidden sm:inline">· {tr('Entwicklung')}</span></> },
+          ]} />
         {/* Beta = Warnung „auf eigene Gefahr"; Latest = neutraler Hinweis */}
         {isBeta ? (
           <div className="flex items-start gap-2 bg-amber-500/10 border border-amber-500/40 rounded-lg px-3 py-2">
@@ -592,7 +620,7 @@ export default function System({ onUpdateAvailable, onUpdatePhase, setCurrentPag
         )}
         {phase === 'native-launched' && (
           <div className="flex items-start gap-2 bg-blue-500/10 border border-blue-500/30 rounded-lg px-4 py-3">
-            <span className="text-blue-400 text-sm mt-0.5">⬇</span>
+            <span className="text-blue-400 mt-0.5"><Icon name="arrowDown" /></span>
             <p className="text-blue-300 text-sm">
               {tr('Installer wurde gestartet. Printloom wird geschlossen und aktualisiert — folge dem Installer und starte die App danach neu.')}
             </p>
@@ -607,6 +635,19 @@ docker compose up -d`}
             </pre>
             <button onClick={() => setPhase(null)} className="text-xs text-surface-500 hover:text-surface-300">{tr('Schließen')}</button>
           </div>
+        )}
+        {downgrade && (
+          <div className="bg-amber-500/10 border border-amber-500/40 rounded-lg px-4 py-3 space-y-2" role="alert">
+            <p className="text-amber-300 text-sm">
+              {tr('Zurückstufen von v{0} auf v{1} ({2}). Neuere Daten können dabei verloren gehen — vorher ein Backup ziehen.', downgrade.from, downgrade.to ?? '?', downgrade.channel)}
+            </p>
+            <HoldButton onConfirm={() => triggerUpdate(true)} disabled={!canUpdate}
+              targetKey={`${downgrade.channel}:${downgrade.to}`}
+              hint={tr('Die ältere Version wird installiert.')}>{tr('Zurückstufen')}</HoldButton>
+          </div>
+        )}
+        {upToDate && (
+          <p className="text-sm text-emerald-400" role="status">{tr('Bereits aktuell — nichts zu installieren.')}</p>
         )}
         {error && (
           <div className="bg-red-500/10 border border-red-500/30 rounded-lg px-4 py-3">
@@ -636,13 +677,11 @@ docker compose up -d`}
 
         {/* Action buttons (both channels) */}
         <div className="flex gap-3 flex-wrap items-center">
-          <button
+          <BusyButton busy={checking} busyLabel={tr('Prüfe…')}
             onClick={() => checkVersion(false, true)}
             disabled={!canUpdate}
             className="btn-secondary text-sm"
-          >
-            {checking ? tr('Prüfe…') : (info?.online_disabled ? tr('Jetzt prüfen (einmalig)') : tr('Auf Updates prüfen'))}
-          </button>
+          >{(info?.online_disabled ? tr('Jetzt prüfen (einmalig)') : tr('Auf Updates prüfen'))}</BusyButton>
 
           {/* Der auffordernde Knopf erscheint NUR, wenn es wirklich etwas zu
               installieren gibt. Vorher stand hier dauerhaft ein blauer Knopf mit
@@ -667,14 +706,12 @@ docker compose up -d`}
                   : isBeta ? tr('Beta installieren / wechseln') : tr('Update installieren')}
               </button>
             ) : (
-              <button
+              <BusyButton busy={updating} busyLabel={tr('Aktualisiert…')}
                 onClick={() => setConfirmUpdate(true)}
                 disabled={!canUpdate}
-                className="text-xs text-surface-500 hover:text-surface-300 underline
+                className="hit text-xs text-surface-500 hover:text-surface-300 underline
                            underline-offset-2 disabled:opacity-50"
-              >
-                {updating ? tr('Aktualisiert…') : tr('Trotzdem neu installieren / Kanal wechseln')}
-              </button>
+              >{tr('Trotzdem neu installieren / Kanal wechseln')}</BusyButton>
             )
           )}
         </div>
@@ -688,13 +725,14 @@ docker compose up -d`}
             </p>
             <div className="flex gap-2 flex-wrap">
               <button onClick={() => exportBackup()} className="btn-secondary text-sm">{tr('↓ Backup exportieren')}</button>
-              <button
-                onClick={() => { setConfirmUpdate(false); triggerUpdate() }}
+              <HoldButton
+                onConfirm={() => { setConfirmUpdate(false); return triggerUpdate() }}
                 disabled={!canUpdate}
-                className="btn-primary text-sm"
+                className="btn btn-primary btn-sm"
+                hint={tr('Das Update wird installiert, die App startet neu.')}
               >
                 {isBeta ? tr('Verstanden — Beta installieren / wechseln') : tr('Verstanden — jetzt aktualisieren')}
-              </button>
+              </HoldButton>
               <button onClick={() => setConfirmUpdate(false)} className="btn-ghost text-sm">{tr('Abbrechen')}</button>
             </div>
           </div>
@@ -802,24 +840,42 @@ docker compose up -d`}
         </div>
 
         {pendingImport && (
-          <form className="bg-surface-900/60 border border-surface-700 rounded-lg px-4 py-3 space-y-2"
-            onSubmit={e => { e.preventDefault(); restoreBackup(pendingImport, importPw) }}>
-            <p className="text-xs text-surface-300">
-              {tr('Die Zugangsdaten in diesem Backup sind verschlüsselt. Passwort eingeben — oder ohne Zugangsdaten einspielen.')}
+          <div className="bg-surface-900/60 border border-surface-700 rounded-lg px-4 py-3 space-y-2">
+            <p className="text-xs text-surface-200 break-all">{pendingImport.name}</p>
+            <p className="text-[12px] text-surface-400">
+              {tr('Version {0}, exportiert: {1}', pendingImport.data.current_version ?? tr('unbekannt'),
+                pendingImport.data.exported_at?.split('T')[0] ?? tr('unbekannt'))}
             </p>
-            <input type="password" value={importPw} onChange={e => setImportPw(e.target.value)}
-              autoComplete="off" autoFocus placeholder={tr('Backup-Passwort')}
-              className="text-sm w-full max-w-xs" />
+            <p className="text-[12px] text-surface-400 break-words">
+              {tr('Enthält: {0}', Object.keys(pendingImport.data)
+                .filter(k => !['schema', 'current_version', 'exported_at', 'secrets', 'skipped_sections'].includes(k)).join(', ') || '—')}
+            </p>
+            {pendingImport.data.secrets?.encrypted && (<>
+              <p className="text-xs text-surface-300">
+                {tr('Die Zugangsdaten in diesem Backup sind verschlüsselt. Passwort eingeben — oder ohne Zugangsdaten einspielen.')}
+              </p>
+              <input type="password" value={importPw} onChange={e => setImportPw(e.target.value)}
+                autoComplete="off" autoFocus placeholder={tr('Backup-Passwort')}
+                className="text-sm w-full max-w-xs" />
+            </>)}
             <div className="flex gap-2 flex-wrap">
-              <button type="submit" disabled={!importPw} className="btn-primary text-sm">{tr('Einspielen')}</button>
-              <button type="button" onClick={() => restoreBackup(pendingImport)} className="btn-secondary text-sm">
-                {tr('Ohne Zugangsdaten einspielen')}
-              </button>
-              <button type="button" onClick={() => { setPendingImport(null); setImportPw('') }} className="btn-ghost text-sm">
+              <HoldButton onConfirm={() => restoreBackup(pendingImport.data, importPw || undefined)}
+                disabled={!!pendingImport.data.secrets?.encrypted && !importPw}
+                targetKey={pendingImport.name}
+                hint={tr('Die aktuellen Einstellungen werden durch die aus dem Backup ersetzt.')}>
+                {tr('Einspielen')}
+              </HoldButton>
+              {pendingImport.data.secrets?.encrypted && (
+                <HoldButton onConfirm={() => restoreBackup(pendingImport.data)} targetKey={pendingImport.name}
+                  hint={tr('Die aktuellen Einstellungen werden durch die aus dem Backup ersetzt.')}>
+                  {tr('Ohne Zugangsdaten einspielen')}
+                </HoldButton>
+              )}
+              <button type="button" onClick={() => { setPendingImport(null); setImportPw('') }} className="btn btn-ghost btn-sm">
                 {tr('Abbrechen')}
               </button>
             </div>
-          </form>
+          </div>
         )}
       </div>
 

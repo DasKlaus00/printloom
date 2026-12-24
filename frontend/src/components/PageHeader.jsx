@@ -1,19 +1,18 @@
-/* Seitenkopf aller Seiten (seit v1.1.69): EINE Stelle für Größe und Stil der
-   Überschrift. Bis v1.1.68 stand die Klasse in 14 Seiten einzeln, und drei Seiten
-   (Datei-Bibliothek, Steuerung, Konfiguration) hatten gar keine Überschrift.
+/* Arbeitskopf aller Seiten: Titel links, Werkzeuge rechts, darunter die 2-px-Regel
+   (Design 06). EINE Stelle für Größe und Stil der Überschrift.
    Titel immer als fertiges tr('…') übergeben — sonst sieht der i18n-Test sie nicht. */
 import React from 'react'
 
 export function PageTitle({ children, className = '' }) {
-  return <h1 className={`text-[1.45rem] font-semibold text-surface-100 leading-tight ${className}`}>{children}</h1>
+  return <h1 className={`font-display text-[2rem] sm:text-[2.3rem] font-semibold text-ink leading-[1.05] ${className}`}>{children}</h1>
 }
 
 export default function PageHeader({ title, subtitle, actions }) {
   return (
-    <div className="flex items-start justify-between gap-3 flex-wrap">
+    <div className="flex items-end justify-between gap-x-4 gap-y-2 flex-wrap border-b-2 border-rule pb-3">
       <div className="min-w-0">
-        <PageTitle className="mb-1">{title}</PageTitle>
-        {subtitle && <p className="text-sm text-surface-500">{subtitle}</p>}
+        <PageTitle>{title}</PageTitle>
+        {subtitle && <p className="text-sm text-sub mt-1">{subtitle}</p>}
       </div>
       {actions && <div className="flex items-center gap-2 flex-wrap">{actions}</div>}
     </div>

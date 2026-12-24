@@ -7,6 +7,7 @@ Joggen, G-code und die Drucker-Tab-Bewegungen fuhren trotzdem los.
 import asyncio
 from typing import Optional
 import logging
+import re
 from datetime import datetime, timezone
 
 import httpx
@@ -18,7 +19,7 @@ from app.models.models import Device, PrinterType
 from app.schemas.schemas import MacroExecutionRequest, MacroExecutionResponse
 from app.services import geometry_check as _geometry_check
 from app.services import ottoeject_motion as _motion
-from app.services import rack_store
+from app.services import printer_guard, printer_link, rack_logic, rack_store
 from app.services import storage as _storage
 
 logger = logging.getLogger(__name__)
@@ -52,9 +53,35 @@ NO_BAMBU_FOR_MACRO = ("Makro {0} fährt die Positionen eines Bambu-Druckers, es 
                       "eingerichtet. Für den Snapmaker U1 die Positionen im Drucker-Tab einmessen "
                       "und dort testen.")
 
+# Geräte-Makros mit den Fachhöhen des Original-Regals. Beim Kompakt-Regal führen sie
+# mitten in die Platte darüber (siehe ottoeject_motion.op_uses_gcode).
+OLD_RACK_MACROS = {m for m in VALID_MACROS
+                   if m.startswith(("GRAB_FROM_SLOT_", "STORE_TO_SLOT_"))
+                   } | {"TEST_STORAGE_RACK_CONFIGURATION"}
+# Operationen, bei denen der Arm in den Drucker oder an seine Tür greift. „move_to_printer"
+# fehlt mit Absicht: Es endet zurückgezogen (y_pullback_limit) vor dem Drucker, und die
+# Farm fährt es als Vorstart, während noch gedruckt wird (autofarm._wait_print).
+PRINTER_TOUCHING_KINDS = ("eject", "place", "open_door", "close_door")
+ASSIGN_DEVICE_HINT = "Gerät im Drucker-Tab zuordnen, dann zählt nur dieser Drucker."
+
+NO_OLD_MACRO_FOR_COMPACT = ("Makro {0} fährt die Bewegung des Original-Regals und passt nicht zum "
+                            "Kompakt-Regal — Platten im Drucker-Tab holen und ablegen.")
+
 
 # ── Klipper / Moonraker ──────────────────────────────────────────────────────
-def _klipper(db: Session, bewegt: bool = False) -> Device:
+_NUM = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
+# Ganze Zeile ohne Leerzeichen: Klipper liest auch „G1 X10Y50" als Y-Fahrt.
+_XZ_LINE = re.compile(rf"(?:G9[01]|M400|M220S{_NUM}|G[01](?:[XZF]{_NUM})*)?", re.IGNORECASE | re.ASCII)
+
+
+def _only_xz(script: str) -> bool:
+    """Reine X-/Z-Schritte? Alles andere (Makros, Y, Homing, nicht Lesbares) kann
+    ändern, was der Greifer hält."""
+    return all(_XZ_LINE.fullmatch("".join(line.split(";", 1)[0].split()))
+               for line in script.splitlines())
+
+
+def _klipper(db: Session, bewegt: bool = False, greift: bool = True) -> Device:
     """Der OTTOeject. `bewegt=True` für alles, was den Arm fahren lässt: dann ist
     ein ausgelöster Notaus ein Grund abzulehnen (409) — auch wenn Klipper selbst
     den Notaus gar nicht bestätigt hat."""
@@ -76,10 +103,49 @@ def _klipper(db: Session, bewegt: bool = False) -> Device:
             autofarm.mark_position_unknown("Handfahrt während Pause")
             # Und ob die Hand eine Platte geholt oder abgelegt hat, weiß Printloom
             # nicht: Greifer „unbekannt", das Greif-Tor fragt vor dem nächsten Griff.
+            autofarm.gripper_uncertain()
+        elif greift and not autofarm._farm.get("running"):
+            # Gestoppt mit Platte: Nach der Handfahrt stimmt „leer aus Fach X" nicht mehr
+            # sicher, „Zurücklegen" darf darauf nicht fahren.
             arm = autofarm._farm.get("arm") or {}
-            if arm.get("holding") != "unknown":
+            if arm.get("holding", "none") not in ("none", "unknown"):
                 autofarm._set_arm("unknown", arm.get("from", ""), arm.get("job_id"))
     return klipper
+
+
+async def _assert_printer_free(db: Session, device_id=None,
+                               types=printer_link.FARM_PRINTER_TYPES,
+                               zuordnen: bool = False) -> None:
+    """Handfahrt IN den Drucker (Auswerfen, Einlegen, Bambu-Makros) nur, wenn er laut
+    FRISCHEM Status frei ist; unbekannt ist nicht frei (printer_guard). Bis v1.1.93
+    fuhr der Arm auch in einen laufenden Direktdruck. Ohne `device_id` (Block keinem
+    Gerät zugeordnet) muss jeder Drucker der Typen frei sein: Welcher an der Stelle
+    steht, ist dann unbekannt. Die Farm ruft das nicht, sie hat ihr eigenes Tor.
+    `zuordnen`: Die Operation gehört zu einem Drucker-Block; ohne passendes Gerät sagt
+    die Ablehnung, wie man es zuordnet.
+
+    Danach muss der Aufrufer `_klipper(db, bewegt=True)` rufen: Während des Wartens
+    kann ein Notaus oder ein Farm-Start gekommen sein."""
+    from app.routers import autofarm
+    # Notaus und belegter Arm zuerst: Sonst stünde hier der Druckerzustand als Grund.
+    if not _klipper(db).is_active:
+        raise HTTPException(409, NOTAUS_AKTIV)
+    grund = autofarm.motion_owner()
+    if grund:
+        raise HTTPException(409, grund)
+    devices = db.query(Device).filter(Device.device_type.in_(types)).all()
+    assigned = [d for d in devices if device_id is not None and str(d.id) == str(device_id)]
+    devices = assigned or devices
+    loop = asyncio.get_running_loop()
+    for device in devices:
+        state = await loop.run_in_executor(printer_link.executor, printer_guard.live_state, device)
+        grund = printer_guard.busy_reason(state)
+        if grund:
+            text = f"{device.name}: {grund}"
+            if zuordnen and not assigned:
+                text = f"{text}. {ASSIGN_DEVICE_HINT}"
+            raise HTTPException(409, text)
+    db.expire_all()      # sonst sähe die Sitzung einen neuen Notaus nicht
 
 
 def _base(klipper: Device) -> str:
@@ -113,13 +179,17 @@ async def _moonraker_get(klipper: Device, path: str, timeout: float = 5.0):
     return r
 
 
-async def _toolhead(klipper: Device) -> dict:
-    """Klipper-Objekt `toolhead` (Position, referenzierte Achsen, Achsgrenzen)."""
-    r = await _moonraker_get(klipper, "/printer/objects/query?toolhead")
+async def _arm_objects(klipper: Device, query: str) -> dict:
+    r = await _moonraker_get(klipper, f"/printer/objects/query?{query}")
     try:
-        return (r.json().get("result", {}).get("status", {}) or {}).get("toolhead", {}) or {}
+        return r.json().get("result", {}).get("status", {}) or {}
     except Exception as e:
         raise HTTPException(502, f"Unerwartete Antwort von Moonraker: {e}")
+
+
+async def _toolhead(klipper: Device) -> dict:
+    """Klipper-Objekt `toolhead` (Position, referenzierte Achsen, Achsgrenzen)."""
+    return (await _arm_objects(klipper, "toolhead")).get("toolhead") or {}
 
 
 # Moonraker's /printer/gcode/script blocks until the G-code has FULLY executed. For a
@@ -166,7 +236,7 @@ async def _fire_moonraker_script(url: str, script: str) -> bool:
 
 async def _send_script(db: Session, script: str) -> tuple:
     """Script an den OTTOeject (Notaus-Sperre, RACK=-Spiegelung) → (gesendet, läuft)."""
-    klipper = _klipper(db, bewegt=True)
+    klipper = _klipper(db, bewegt=True, greift=not _only_xz(script))
     script = _mirror_for_device(script)
     running = await _fire_moonraker_script(f"{_base(klipper)}/printer/gcode/script", script)
     # Support-Log: was der Arm von Hand bekam (G-code enthält keine Geheimnisse).
@@ -186,7 +256,14 @@ async def execute_macro(request: MacroExecutionRequest, db: Session = Depends(ge
     if (request.macro_name in BAMBU_PRINTER_MACROS
             and db.query(Device).filter(Device.device_type == PrinterType.BAMBU_LAB).first() is None):
         raise HTTPException(409, NO_BAMBU_FOR_MACRO.format(request.macro_name))
+    if request.macro_name in OLD_RACK_MACROS and rack_logic.is_compact(_rack_config()):
+        raise HTTPException(409, NO_OLD_MACRO_FOR_COMPACT.format(request.macro_name))
+    if request.macro_name in BAMBU_PRINTER_MACROS:
+        await _assert_printer_free(db, types=(PrinterType.BAMBU_LAB,))
     klipper = _klipper(db, bewegt=True)
+    # Wie jedes Script absolut (G90), und mit dem globalen Vorschub: Das Makro setzt
+    # beides nicht selbst und führe sonst relativ bzw. im Tempo der letzten Operation.
+    script = _force_absolute(f"{_motion.speed_line(_load_geometry())}\n{request.macro_name}")
     logger.info(f"Device macro {request.macro_name} requested (manual control)")
 
     def antwort(ok: bool, msg: str):
@@ -197,7 +274,7 @@ async def execute_macro(request: MacroExecutionRequest, db: Session = Depends(ge
     try:
         async with httpx.AsyncClient(timeout=120.0) as client:
             response = await client.post(f"{_base(klipper)}/printer/gcode/script",
-                                         json={"script": request.macro_name})
+                                         json={"script": script})
     except Exception as e:
         return antwort(False, f"Moonraker nicht erreichbar: {e}")
     if response.status_code == 200:
@@ -413,6 +490,39 @@ async def emergency_state(db: Session = Depends(get_db)):
 
 
 # ── Klipper direkt ───────────────────────────────────────────────────────────
+def _command_names(script: str) -> list:
+    """Der Befehlsname jeder Zeile, wie Klipper ihn liest: groß, ohne Kommentar und
+    Zeilennummer. Interne Macros (führender Unterstrich) zählen wie die äußeren."""
+    names = []
+    for line in str(script or "").splitlines():
+        words = line.split(";", 1)[0].upper().split()
+        if words and re.fullmatch(r"N\d+", words[0]):
+            words = words[1:]
+        if words:
+            names.append(words[0].lstrip("_"))
+    return names
+
+
+async def _guard_gcode_macros(db: Session, script: str) -> None:
+    """Dieselben Sperren wie beim Makro-Knopf, auch wenn ein Geräte-Macro als G-code
+    kommt (Sequenz-Editor, Eingabezeile): sonst führte dieser Weg an ihnen vorbei."""
+    from app.routers import autofarm
+    kinds = [(name, autofarm._macro_kind(name)) for name in _command_names(script)]
+    old = [name for name, kind in kinds
+           if kind in ("grab", "store") or name == "TEST_STORAGE_RACK_CONFIGURATION"]
+    if old and rack_logic.is_compact(_rack_config()):
+        raise HTTPException(409, NO_OLD_MACRO_FOR_COMPACT.format(old[0]))
+    touching = [name for name, kind in kinds if kind in PRINTER_TOUCHING_KINDS]
+    if not touching:
+        return
+    bambu = [name for name in touching if "BAMBU" in name]
+    if bambu and db.query(Device).filter(Device.device_type == PrinterType.BAMBU_LAB).first() is None:
+        raise HTTPException(409, NO_BAMBU_FOR_MACRO.format(bambu[0]))
+    types = ((PrinterType.BAMBU_LAB,) if len(bambu) == len(touching)
+             else printer_link.FARM_PRINTER_TYPES)
+    await _assert_printer_free(db, types=types)
+
+
 @router.post("/klipper/gcode")
 async def send_klipper_gcode(request: dict, db: Session = Depends(get_db)):
     """Send raw GCode to Klipper via Moonraker (Z move, jog, single-step test). Returns as
@@ -422,17 +532,22 @@ async def send_klipper_gcode(request: dict, db: Session = Depends(get_db)):
     gcode = request.get("gcode", "").strip()
     if not gcode:
         raise HTTPException(400, "Kein GCode angegeben")
+    await _guard_gcode_macros(db, gcode)
     gcode, running = await _send_script(db, gcode)
     return {"success": True, "gcode": gcode, "running": running}
 
 
 @router.get("/klipper/position")
 async def get_klipper_position(db: Session = Depends(get_db)):
-    """Aktuelle Werkzeugposition aus Moonraker."""
-    th = await _toolhead(_klipper(db))
+    """Aktuelle Werkzeugposition aus Moonraker. `moving`: arbeitet Klipper noch an einer
+    Fahrt? (null = unbekannt). Nötig, weil Fahrten nach der Antwort weiterlaufen."""
+    objects = await _arm_objects(_klipper(db), "toolhead&idle_timeout")
+    th = objects.get("toolhead") or {}
+    state = (objects.get("idle_timeout") or {}).get("state")
     pos = th.get("position", [0, 0, 0, 0])
     return {"success": True, "x": round(pos[0], 2), "y": round(pos[1], 2),
-            "z": round(pos[2], 2), "homed_axes": th.get("homed_axes", "")}
+            "z": round(pos[2], 2), "homed_axes": th.get("homed_axes", ""),
+            "moving": None if not state else state == "Printing"}
 
 
 @router.get("/klipper/info")
@@ -487,21 +602,18 @@ async def get_control_status(db: Session = Depends(get_db)):
 # ── OTTOeject-Geometrie: Printloom kennt ALLE Koordinaten (Single Source) ────
 # Statt Klipper-Macros erzeugt Printloom die G-code-Sequenzen aus dieser Geometrie.
 def _rack_config() -> dict | None:
-    """Globale Rack-Konfiguration — eine Quelle für Regalzahl / Fächer / Magazin-Fach."""
-    try:
-        return rack_store.load()
-    except Exception:
-        return None
+    """Globale Rack-Konfiguration — eine Quelle für Regalzahl / Fächer / Magazin-Fach.
+    Kaputte Datei → storage.BrokenFile (503): Mit Vorgaben führe der Arm an das falsche
+    Regal und beim Kompakt-Regal die Bewegung des Originals."""
+    return rack_store.load()
 
 
 def _mirror_for_device(script: str) -> str:
     """RACK=-Nummern für das Gerät spiegeln: Printloom zählt R1 = Regal am Drucker,
     die Klipper-Macros auf dem OTTOeject zählen Regal 1 = am Homing-Punkt (rechts).
-    Übersetzung passiert IMMER erst beim Senden — Anzeige bleibt Printloom-Zählung."""
-    try:
-        return _motion.mirror_rack_params(script, (_rack_config() or {}).get("num_racks"))
-    except Exception:
-        return script
+    Übersetzung passiert IMMER erst beim Senden — Anzeige bleibt Printloom-Zählung.
+    Scheitert sie, wird nichts gesendet: Ungespiegelt träfe RACK= das falsche Regal."""
+    return _motion.mirror_rack_params(script, (_rack_config() or {}).get("num_racks"))
 
 
 def _load_geometry() -> dict:
@@ -538,16 +650,26 @@ async def put_ottoeject_geometry(geometry: dict, if_match: Optional[str] = Heade
     Gespeichert wird IMMER — der Nutzer soll zwischendurch abspeichern können. Die
     Antwort enthält aber das Prüfergebnis (`check`), damit die UI unplausible Werte
     sofort zeigt, statt sie stillschweigend zu übernehmen. Gesendet wird eine
-    fehlerhafte Bewegung ohnehin nicht (siehe /ottoeject/op)."""
+    fehlerhafte Bewegung ohnehin nicht (siehe /ottoeject/op).
+
+    Felder, die im Body FEHLEN, bleiben erhalten; ein ausdrückliches null löscht."""
     # Zuerst: Ist die Datei überhaupt lesbar? (BrokenFile → 503, nicht still überschreiben)
-    _geometry_store.load_raw(GEOMETRY_PATH)
+    stored = _geometry_store.load_raw(GEOMETRY_PATH) or {}
+    # Die Prüfung in der Antwort braucht das Regal. Ist dessen Datei kaputt, vorher
+    # abbrechen statt zu speichern und dann mit Fehler zu antworten.
+    _rack_config()
     if not if_match:
         # Ohne Revision kein Speichern: Sonst schriebe eine alte Kopie über neuere Werte.
         raise HTTPException(428, "Revision fehlt (If-Match) — Geometrie erst laden")
     bad = _geometry_store.invalid_positions(geometry)
     if bad:
         raise HTTPException(422, detail={"detail": "Positionsfelder ohne Zahl", "fields": bad})
-    merged = _motion.merge_defaults(geometry)
+    # Keine Seite kennt alle Felder: Der Drucker-Tab löschte bis v1.1.93 schon beim
+    # Öffnen den Einlege-Punkt des Kompakt-Regals, weil er ihn nicht mitschickt.
+    if "gripper" in geometry and geometry["gripper"] != stored.get("gripper"):
+        # Anderer Greifer: Die alte Übersteuerung der Greif-Art gehört nicht zu ihm.
+        stored = {k: v for k, v in stored.items() if k != "gripper_motion"}
+    merged = _motion.merge_defaults({**stored, **geometry})
     try:
         rev = _geometry_store.save(merged, if_match.strip().strip('"'), GEOMETRY_PATH)
     except _storage.Conflict as e:
@@ -601,7 +723,7 @@ async def jog_ottoeject(request: dict, db: Session = Depends(get_db)):
     if abs(delta) > 100:
         raise HTTPException(400, "Einzelschritt beim Einmessen ist auf 100 mm begrenzt")
 
-    klipper = _klipper(db, bewegt=True)
+    klipper = _klipper(db, bewegt=True, greift=axis == "y")
 
     # Ist-Position lesen — ohne sie wüssten wir das Ziel nicht und könnten es nicht prüfen.
     try:
@@ -665,6 +787,9 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
     logger.info(f"OTTOeject op {op!r} requested (rack={request.get('rack')}, slot={request.get('slot')}, "
                 f"printer={request.get('printer')}, force={bool(request.get('force'))}, "
                 f"unsaved geometry={'geometry' in request})")
+    if _motion.canon_op(op) in PRINTER_TOUCHING_KINDS:
+        block = _motion.printer_block(_motion.merge_defaults(geom), request.get("printer"))
+        await _assert_printer_free(db, block.get("device_id"), zuordnen=True)
     # Falls ein gcode_override ein Geräte-Macro mit RACK=… aufruft: Nummer spiegeln.
     script, running = await _send_script(db, script)
     return {"success": True, "op": op, "script": script, "running": running}

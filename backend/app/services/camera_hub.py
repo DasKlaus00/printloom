@@ -119,8 +119,20 @@ class FrameHub:
     def _teardown(self) -> None:
         try:
             self.producer.close()
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"camera producer not closed: {type(e).__name__}")
+
+    def close(self, reason: str = "Kamera beendet") -> None:
+        """Sofort beenden (Gerät gelöscht, Kamera abgeschaltet): Producer schließen,
+        Zuschauer enden. Ohne diese Methode lief der Stream eines gelöschten Druckers
+        weiter und belegte den einzigen Kameraplatz."""
+        with self.cond:
+            self.dead = True
+            if not self.error:
+                self.error = reason
+            self.cond.notify_all()
+        self._teardown()
+        _drop_hub(self)
 
     # -- Zuschauer ----------------------------------------------------------
     def acquire(self) -> None:
@@ -233,13 +245,4 @@ def stop_all() -> None:
     with _hubs_lock:
         hubs = list(_hubs.values())
     for hub in hubs:
-        try:
-            with hub.cond:
-                hub.dead = True
-                if not hub.error:
-                    hub.error = "Kamera deaktiviert"
-                hub.cond.notify_all()
-            hub._teardown()
-            _drop_hub(hub)
-        except Exception:
-            pass
+        hub.close("Kamera deaktiviert")

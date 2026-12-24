@@ -4,7 +4,9 @@
 import { describe, it, expect } from 'vitest'
 import { compactSpan, compactStoreSlot, compactPlateSource, compactCoveredSlots, autoSlot, isCompact, slotForRow,
          compactBottomZ, compactReach } from './rackUtils'
-import { derivedConfig, lockedBy, selectComponent, isCompactSelection } from './hardware'
+import { COMPACT_DEFAULT_SLOTS, HOLDERS, derivedConfig, lockedBy, selectComponent, isCompactSelection } from './hardware'
+import { lookup } from './i18n'
+import zhCn from './lang/zh-cn'
 
 // Echte Form von GET /api/rack-manager/ (Auszug)
 function kompakt({ nr = 3, spr = 24, topOpen = true, platten = 0 } = {}) {
@@ -90,10 +92,23 @@ describe('Kompakt-Regal in der Komponenten-Auswahl', () => {
     expect(lockedBy('topSlot', 'magazine', sel)).toMatch(/kein Magazin/)
     expect(lockedBy('gripper', 'magnet', sel)).toBeNull()
   })
-  it('leitet 24 Fächer, 16 mm und kein Magazin ab', () => {
+  it('leitet 23 Fächer, 16 mm und kein Magazin ab', () => {
     const cfg = derivedConfig({ holder: 'compact', gripper: 'standard', topSlot: 'magazine' })
-    expect(cfg).toMatchObject({ rack_type: 'compact', slots_per_rack: 24, magazine_slot: 0,
+    expect(cfg).toMatchObject({ rack_type: 'compact', slots_per_rack: 23, magazine_slot: 0,
                                 pitch: 16, slot_height_mm: 16, gripper_id: 'magnet', with_magazine: false })
+  })
+  it('ein eingerichtetes Kompakt-Regal behält seine Fachzahl', () => {
+    const sel = { holder: 'compact' }
+    expect(derivedConfig(sel, kompakt({ spr: 24 })).slots_per_rack).toBe(24)
+    expect(derivedConfig(sel, kompakt({ spr: 20 })).slots_per_rack).toBe(20)
+    expect(derivedConfig(sel, kompakt({ spr: 40 })).slots_per_rack).toBe(40)
+    // Wechsel der Bauart: Die Fachzahl des alten Regals gilt nicht.
+    expect(derivedConfig(sel, { rack_type: 'standard', slots_per_rack: 6 }).slots_per_rack).toBe(23)
+    expect(derivedConfig({ holder: 'standard' }, kompakt({ spr: 24 })).slots_per_rack).toBe(6)
+    expect(derivedConfig(sel, null).slots_per_rack).toBe(23)
+  })
+  it('der Text nennt dieselbe Fachzahl wie die Vorgabe', () => {
+    expect(HOLDERS.find(h => h.id === 'compact').desc).toContain(`${COMPACT_DEFAULT_SLOTS} Fächer je Regal`)
   })
   it('Standard bleibt Standard', () => {
     const cfg = derivedConfig({ holder: 'standard', gripper: 'standard', topSlot: 'magazine' })
@@ -113,10 +128,65 @@ describe('Kompakt-Regal: Höhen beim Einmessen', () => {
   it('Z-Weg 365 mm reicht bei 16 mm nur für 23 Fächer', () => {
     const r = compactReach(geo(365), 16, 24)
     expect(r).toMatchObject({ zmax: 365, maxSlots: 23, ok: false, need: 378 })
-    expect(compactReach(geo(365), 16, 23).ok).toBe(true)
+    expect(compactReach(geo(365), 16, COMPACT_DEFAULT_SLOTS).ok).toBe(true)
   })
   it('ohne bekannte Z-Grenze wird nichts behauptet', () => {
     expect(compactReach(geo(null), 16, 24)).toBeNull()
     expect(compactReach(geo(365), 0, 24)).toBeNull()
+  })
+})
+
+// Gleiche Fälle wie backend/tests/test_compact_rack.py, je Fachzahl.
+describe.each([20, 23, 24, 40])('Kompakt-Regal mit %i Fächern', (spr) => {
+  it('Fachwahl am letzten Fach und bei vollem Regal', () => {
+    const d = kompakt({ spr })
+    expect(compactStoreSlot(d, 8)).toBe('1-1')
+    ablegen(d, `1-${spr - 1}`, 8)
+    expect(compactStoreSlot(d, 8)).toBe(`1-${spr}`)
+    expect(compactStoreSlot(d, 30)).toBe('2-1')
+    ablegen(d, `1-${spr}`, 8)
+    expect(compactStoreSlot(d, 8)).toBe('2-1')
+    const eins = kompakt({ nr: 1, spr })
+    ablegen(eins, `1-${spr}`, 8)
+    expect(compactStoreSlot(eins, 8)).toBeNull()
+  })
+  it('auffüllen, bis das Regal voll ist', () => {
+    const d = kompakt({ nr: 1, spr })
+    for (let f = 1; f <= spr; f++) { expect(compactStoreSlot(d, 8)).toBe(`1-${f}`); ablegen(d, `1-${f}`, 8) }
+    expect(compactStoreSlot(d, 8)).toBeNull()
+  })
+  it('oben zu: höchster Druck', () => {
+    const d = kompakt({ spr, topOpen: false })
+    expect(compactStoreSlot(d, spr * 16 - 8)).toBe(`1-${spr}`)
+    expect(compactStoreSlot(d, spr * 16 - 7)).toBeNull()
+  })
+  it('Plattenquelle', () => {
+    const d = kompakt({ spr, platten: spr + 1 })   // Regal 3 voll, eine in Regal 2
+    expect(compactPlateSource(d)).toEqual([3, 1])
+    d.empty_plates = d.empty_plates.filter(k => !k.startsWith('3-'))
+    expect(compactPlateSource(d)).toEqual([2, 1])
+  })
+})
+
+describe('Kompakt-Regal: Vorgabe 23', () => {
+  it('ohne gespeicherte Fachzahl rechnet die Vorschau mit 23', () => {
+    const d = kompakt({ nr: 1, spr: 23 })
+    delete d.slots_per_rack
+    ablegen(d, '1-22', 8)
+    expect(compactStoreSlot(d, 8)).toBe('1-23')
+    ablegen(d, '1-23', 8)
+    expect(compactStoreSlot(d, 8)).toBeNull()
+  })
+  it('die Halterung belegt 23 Positionen vor', () => {
+    expect(COMPACT_DEFAULT_SLOTS).toBe(23)
+    expect(HOLDERS.find(h => h.id === 'compact').positions).toBe(23)
+  })
+  it('die Beschreibung nennt 23 auch auf Englisch und Chinesisch', () => {
+    const { desc } = HOLDERS.find(h => h.id === 'compact')
+    expect(lookup(desc, 'en')).toContain('23 slots per rack')
+    expect(lookup(desc, 'zh-cn', { pack: zhCn })).toContain('每个货架 23 个格位')
+  })
+  it('Fach 23 liegt 22 Abstände unter Fach 1', () => {
+    expect(compactBottomZ(380, COMPACT_DEFAULT_SLOTS, 16)).toBe(380 - 22 * 16)
   })
 })

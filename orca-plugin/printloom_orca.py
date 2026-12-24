@@ -6,7 +6,7 @@
 # name = "Printloom"
 # description = "Verbindet OrcaSlicer mit deiner Printloom-Druckfarm: Farm-Check nach dem Slicen (Arm-Kollision, Regalhöhe, Spulen), Senden in die Warteschlange, Drucker und Farm im eigenen Tab. Spricht nur mit der Printloom-Adresse, die du einträgst."
 # author = "Printloom"
-# version = "1.0.2"
+# version = "1.0.6"
 # ///
 """Printloom für OrcaSlicer (ab 2.5).
 
@@ -43,10 +43,11 @@ import urllib.parse
 import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 
 import orca
 
-VERSION = "1.0.5"
+VERSION = "1.0.6"
 API_VERSION = 1
 AGENT_ID = "printloom"          # steht in den Drucker-Profilen der Nutzer — nie ändern
 STATUS_INTERVAL_S = 3.0          # Geräte-Tab: so oft fragt Orca auch seine eigenen Drucker
@@ -83,6 +84,7 @@ TEXT = {
         "sent_queue": "Printloom: „{name}“ in der Warteschlange ({jobs}).",
         "sent_library": "Printloom: „{name}“ liegt in der Bibliothek.",
         "send_failed": "Printloom: Senden fehlgeschlagen — {err}",
+        "outcome_unknown": "Ausgang unbekannt — erst die Warteschlange in Printloom prüfen, bevor du erneut sendest.",
         "check_failed": "Printloom: Farm-Check nicht möglich — {err}",
         "permission": "Orca hat den Zugriff noch nicht erlaubt. Im Tab „Printloom“ auf „Speichern“ klicken und Orcas Frage mit Ja beantworten — oder Orca neu starten und beim Laden zustimmen.",
         "check_ok": "Printloom: Farm-Check ok — Arm frei, {slots}, {spool}.",
@@ -114,6 +116,7 @@ TEXT = {
         "sent_queue": "Printloom: “{name}” is in the queue ({jobs}).",
         "sent_library": "Printloom: “{name}” is in the library.",
         "send_failed": "Printloom: sending failed — {err}",
+        "outcome_unknown": "outcome unknown — check the queue in Printloom before sending again.",
         "check_failed": "Printloom: farm check not possible — {err}",
         "permission": "Orca has not allowed the access yet. Click “Save” in the “Printloom” tab and answer Orca’s question with Yes — or restart Orca and agree when the plugin loads.",
         "check_ok": "Printloom: farm check ok — arm clear, {slots}, {spool}.",
@@ -618,6 +621,11 @@ class Core:
         self.announce_checks([result])
         self.push_page()
 
+    # So lange wird nach einem Upload ohne Antwort nachgefragt.
+    ASK_FOR_S, ASK_PAUSE_S = 120.0, 3.0
+    # Antworten eines Proxys davor: Printloom selbst arbeitet womöglich weiter.
+    GATEWAY = (502, 503, 504)
+
     def send_file(self, path: str, name: str, queue: bool, progress: dict,
                   cancelled: threading.Event) -> dict:
         """Teil 2: in die Bibliothek (und Warteschlange) — danach dieselbe Prüfung
@@ -630,9 +638,13 @@ class Core:
         try:
             result = client.upload(path, name, queue, progress, cancelled, upload_id)
         except PrintloomError as e:
-            if cancelled.is_set() or e.status is not None:
+            if e.status is not None and e.status not in self.GATEWAY:
                 raise                      # Printloom hat geantwortet: echter Fehler
-            result = self._upload_outcome(client, upload_id)
+            if not progress.get("sent"):
+                raise                      # nichts verschickt: sicher nicht angekommen
+            if cancelled.is_set() and progress["sent"] < progress.get("total", 0):
+                raise                      # mitten im Hochladen abgebrochen
+            result = self._upload_outcome(client, upload_id, cancelled)
             if result is None:
                 raise
         jobs = result.get("job_ids") or []
@@ -654,19 +666,26 @@ class Core:
         self.wake.set()
         return result
 
-    def _upload_outcome(self, client, upload_id: str, wait_s: float = 120.0):
+    def _upload_outcome(self, client, upload_id: str, cancelled: threading.Event):
         """Nach abgerissener Verbindung: Was hat Printloom aus dem Upload gemacht?
-        → die Antwort von damals, oder None (nicht angekommen: neu senden ist sicher)."""
-        deadline = time.time() + wait_s
+        → die Antwort von damals, oder None (404 = nicht angekommen: neu senden ist
+        sicher). Bleibt es offen, ein Fehler „Ausgang unbekannt" — sonst sendet der
+        Nutzer erneut und hat den Job doppelt."""
+        deadline = time.time() + self.ASK_FOR_S
         while True:
             try:
                 return client.upload_result(upload_id)
             except PrintloomError as e:
-                if e.status == 409 and time.time() < deadline:
-                    time.sleep(3)          # läuft noch (große Datei wird geprüft)
+                if e.status == 404:
+                    return None
+                # 409 = läuft noch (große Datei wird geprüft); ohne Antwort oder Proxy-
+                # Fehler = Verbindung noch weg. Alles andere klärt sich nicht von selbst.
+                waiting = e.status is None or e.status == 409 or e.status in self.GATEWAY
+                if waiting and time.time() < deadline and not cancelled.is_set() \
+                        and not self.stop_event.wait(self.ASK_PAUSE_S):
                     continue
                 _log(f"Upload {upload_id[:8]}: kein Ergebnis ({e})")
-                return None
+                raise PrintloomError(tr(self.lang, "outcome_unknown")) from None
 
     def announce_checks(self, checks: list, quiet_ok: bool = False) -> None:
         warnings, hints, summary = describe_checks(self.lang, checks)
@@ -1168,9 +1187,17 @@ class PrintloomAgent(pa.PrinterAgentBase):
                 cancelled.set()
                 try:
                     future.result(timeout=30)
-                except Exception:
-                    pass
-                return ERR_CANCELED
+                except FutureTimeout:
+                    CORE.notify("warning", tr(CORE.lang, "send_failed",
+                                              err=tr(CORE.lang, "outcome_unknown")))
+                    return ERR_CANCELED
+                except Exception as e:
+                    # Mitten im Hochladen abgebrochen ist der Normalfall; war die Datei
+                    # schon ganz verschickt, muss der Nutzer den Grund erfahren.
+                    if progress["sent"] >= progress["total"]:
+                        CORE.notify("warning", tr(CORE.lang, "send_failed", err=e))
+                    return ERR_CANCELED
+                break      # war schon angekommen: als Erfolg melden, nicht als Abbruch
             pct = min(99, int(100 * progress["sent"] / max(1, progress["total"])))
             _call(update_fn, STAGE_UPLOAD, pct, tr(CORE.lang, "uploading", pct=pct))
             time.sleep(0.25)

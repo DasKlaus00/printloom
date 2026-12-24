@@ -42,6 +42,10 @@ async def import_profile(profile: dict):
         raise HTTPException(400, "Kein gültiges Profil (schema fehlt)")
     if profile.get("schema") != profiles.SCHEMA:
         raise HTTPException(400, f"Unbekanntes Profil-Schema: {profile.get('schema')}")
+    if profile.get("rack_config"):
+        # Wie PUT /rack-manager/config: Der laufende Job rechnet mit dem alten Raster.
+        from app.routers import autofarm
+        autofarm.ensure_idle("Auto Farm oder Stresstest läuft — Regal-Aufbau erst nach dem Stopp ändern")
     applied = profiles.apply_profile(profile)
     errors = applied.pop("_errors", {})
     if not any(applied.values()):

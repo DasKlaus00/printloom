@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useLanguage } from '../services/i18n'
-import { confirmDialog } from '../services/confirm'
+import HoldButton from './HoldButton'
 import {
   getEmergency, subscribeEmergency, triggerEmergencyStop, resumeAfterEmergency, dismissArmWarning,
 } from '../services/emergency'
@@ -17,14 +17,8 @@ export default function EmergencyStop({ compact = false }) {
   // KEINE Rückfrage: ein Notaus, der erst „Sind Sie sicher?" fragt, kostet genau die
   // Sekunde, um die es geht. Die Vorsicht gehört an „Fortsetzen".
   const stop = () => { triggerEmergencyStop() }
-  const resume = async () => {
-    if (!(await confirmDialog({
-      title: tr('Betrieb fortsetzen?'),
-      message: tr('Klipper wird neu gestartet und die Geräte werden freigegeben. Die Farm startet NICHT von selbst; die erste Bewegung fährt eine Referenzfahrt. Ist der Arbeitsbereich frei?'),
-      confirmLabel: tr('Freigeben'),
-    }))) return
-    resumeAfterEmergency()
-  }
+  // Freigeben wird gehalten (kein Ja/Nein-Fenster); was es bewirkt, steht an der Taste.
+  const hint = tr('Klipper startet neu, die Geräte werden freigegeben. Die Farm startet nicht von selbst; die erste Bewegung fährt eine Referenzfahrt. Vorher prüfen: Arbeitsbereich frei?')
 
   const warning = st.armWarning === 'not_stopped'
     ? tr('ARM NICHT ANGEHALTEN — Klipper hat den Notaus nicht bestätigt. Strom des OTTOeject trennen!')
@@ -41,9 +35,9 @@ export default function EmergencyStop({ compact = false }) {
   const banner = warning && (
     <div role="alert"
       className={`flex items-start gap-3 px-4 py-3 rounded-lg border-2 border-red-600 bg-red-950 text-red-200 text-sm font-semibold
-                  ${compact ? 'fixed top-14 right-3 left-3 sm:left-auto sm:w-[26rem] z-alarm shadow-xl' : ''}`}>
+                  ${compact ? 'fixed top-16 right-3 left-3 sm:left-auto sm:w-[26rem] z-alarm shadow-xl' : ''}`}>
       <span className="flex-1">⚠ {warning}</span>
-      <button onClick={dismissArmWarning} className="text-red-400 hover:text-red-200 text-xs font-normal">
+      <button onClick={dismissArmWarning} className="btn btn-ghost btn-sm">
         {tr('Verstanden')}
       </button>
     </div>
@@ -57,12 +51,12 @@ export default function EmergencyStop({ compact = false }) {
             {icon}<span>{tr('Notaus')}</span>
           </button>
           {st.active && (
-            <button onClick={resume} className="btn btn-ghost btn-sm" title={tr('▶ Betrieb fortsetzen')}
+            <HoldButton onConfirm={resumeAfterEmergency} hint={hint} className="btn btn-ghost btn-sm"
               aria-label={tr('▶ Betrieb fortsetzen')}>
               {/* Auf dem Handy ist die Kopfzeile sonst zu breit; „Notaus" bleibt ausgeschrieben. */}
               <span className="sm:hidden" aria-hidden="true">▶</span>
               <span className="hidden sm:inline">{tr('Fortsetzen')}</span>
-            </button>
+            </HoldButton>
           )}
         </div>
         {banner}
@@ -78,9 +72,9 @@ export default function EmergencyStop({ compact = false }) {
         <button onClick={stop} className="flex-1 btn btn-danger">
           {icon}{tr('Notaus')}
         </button>
-        <button onClick={resume} disabled={!st.active} className="flex-1 btn btn-ghost disabled:opacity-30">
+        <HoldButton onConfirm={resumeAfterEmergency} hint={hint} disabled={!st.active} className="flex-1 btn btn-ghost">
           {tr('▶ Betrieb fortsetzen')}
-        </button>
+        </HoldButton>
       </div>
     </>
   )

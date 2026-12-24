@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import os
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -138,6 +139,10 @@ class _Server:
         if self._server is not None:
             self._server.should_exit = True
 
+    def join(self, timeout: float = 10.0) -> None:
+        if self._thread is not None:
+            self._thread.join(timeout)
+
     def wait_healthy(self, timeout: float = 30.0) -> bool:
         import urllib.request
         url = f"http://{HOST}:{self.port}/api/health"
@@ -175,6 +180,27 @@ def _bundled(name: str) -> str | None:
     if base:
         return str(Path(base) / name)
     return str(Path(__file__).resolve().parent / name)
+
+
+def _refuse_while_moving(icon) -> bool:
+    """„Neu starten"/„Beenden" nie mitten in einen Lauf: Der Zyklus bräche ab, eventuell
+    mit dem Arm im Bauraum. Dieselbe Frage wie beim Update-Knopf (auch pausiert zählt)."""
+    from app.routers import autofarm
+    reason = autofarm.motion_owner(include_paused=True)
+    if not reason:
+        return False
+    log.warning("Restart/quit refused: %s", reason)
+    icon.notify(reason, APP_TITLE)
+    return True
+
+
+def _relaunch() -> None:
+    """Als NEUE Instanz starten. Ohne PYINSTALLER_RESET_ENVIRONMENT hielte sich die
+    One-File-EXE für einen Unterprozess und nutzte den Entpackordner der alten, den
+    diese beim Ende löscht (dann fehlen Frontend, ffmpeg und version.txt)."""
+    args = sys.argv[1:] if getattr(sys, "frozen", False) else sys.argv
+    env = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
+    subprocess.Popen([sys.executable, *args], env=env)
 
 
 def main() -> int:
@@ -215,13 +241,17 @@ def main() -> int:
     def is_autostart(item):
         return autostart.is_enabled()
 
+    restart = threading.Event()
+
     def on_restart(icon, item):
+        if _refuse_while_moving(icon):
+            return
+        restart.set()
         icon.stop()
-        server.stop()
-        time.sleep(0.5)
-        os.execv(sys.executable, [sys.executable] + sys.argv)
 
     def on_quit(icon, item):
+        if _refuse_while_moving(icon):
+            return
         icon.stop()
         server.stop()
 
@@ -235,10 +265,14 @@ def main() -> int:
     icon.run()  # blockiert bis „Beenden"
 
     server.stop()
+    # Erst Server und Sperre freigeben, sonst fände die neue Instanz beides belegt.
+    server.join()
     try:
         lock.close()
-    except Exception:
-        pass
+    except OSError as e:
+        log.warning("Lock not released: %s", e)
+    if restart.is_set():
+        _relaunch()
     return 0
 
 

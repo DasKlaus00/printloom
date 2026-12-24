@@ -1,6 +1,6 @@
 # Printloom — Roadmap
 
-**Stand: v1.1.81 · 18.11.2026**
+**Stand: 25.12.2026 (v1.1.94)**
 
 ## Wo Printloom heute steht
 
@@ -8,8 +8,8 @@ Printloom betreibt eine Druckfarm mit **einem Bambu-Lab-Drucker** und dem **OTTO
 unbeaufsichtigt: Warteschlange → drucken → Platte auswerfen → ins Regal → nächste Platte
 → nächster Job. Printloom erzeugt die Armbewegungen selbst. Vor jeder Bewegung prüft es
 Drucker, Bett und Greifer. Es kennt zwei Regal-Bauarten: das Original-Regal mit Magazin
-und das Kompakt-Regal mit 24 Fächern. Aufträge kommen aus der Datei-Bibliothek, aus
-Projekten oder direkt aus OrcaSlicer. Printloom läuft als Docker-Image, als Windows-App
+und das Kompakt-Regal mit 23 Fächern. Aufträge kommen aus der Datei-Bibliothek, aus
+Projekten, direkt aus OrcaSlicer oder von einem KI-Programm (MCP). Printloom läuft als Docker-Image, als Windows-App
 oder nativ unter Linux.
 
 Was der Code heute **nicht** kann:
@@ -22,9 +22,9 @@ Was der Code heute **nicht** kann:
   (Moonraker hinter `services/printer_link.py`), an echter Hardware aber noch ungetestet.
   Für Creality K1C und Elegoo Centauri Carbon gibt es Geometrie-Vorlagen, aber keinen
   Treiber.
-- **Bei Fehlern hält die Farm fast immer an.** Fast jede Fehlerklasse steht auf
-  „pausieren“. Das ist sicher, aber nachts steht die Farm auch dann still, wenn ein
-  anderer Job weiterdrucken könnte.
+- **Bei Fehlern hält die Farm fast immer an.** Zurückstellen und mit dem nächsten Job
+  weitermachen kann sie bei falschem Filament und bei vollem Regal, wenn man es
+  einschaltet. Alle anderen Fehler halten sie an.
 - **Die Farm schaut nicht nach, sie merkt sich.** Ob Bett und Greifer leer sind, steht in
   ihrer Buchführung oder wird von einem Menschen bestätigt. Kein Sensor und keine Kamera
   prüft es.
@@ -52,10 +52,8 @@ Neue Funktionen sind wenig wert, solange die vorhandenen nicht an der Hardware g
 1. 🔒 **Kompakt-Regal einmessen und fahren.** Hub (5 mm), Absenken (5 mm), Zugabe (8 mm)
    und Einlege-Weg sind nur Startwerte. Ob der Arm zwischen 16-mm-Fächer passt, hat noch
    niemand gemessen. Am Ende stehen gemessene Vorgaben, und das Badge „Neu“ fällt weg.
-2. ⚡ **Trockenlauf für das Kompakt-Regal.** Den Stresstest gibt es dort nicht, weil er
-   Platten in zufällige Fächer legt. Ersatz nach den echten Regeln: leere Platte holen,
-   zum Drucker fahren, zurück in Regal 1 legen. Das läuft Schritt für Schritt mit
-   halber Geschwindigkeit.
+2. 🔒 **Trockenlauf an der echten Anlage fahren:** Dauer jeder Fahrt bei halbem Tempo,
+   Stopp während der Referenzfahrt.
 3. 🔒 **Farm-Test, danach Beta → Stabil.** Ab dann nach jedem Farm-Test befördern,
    statt 40 Releases zu sammeln.
 4. 🔒 **OrcaSlicer-Plugin in einem echten Orca testen:** Agent-Modus, Druckdialog,
@@ -66,22 +64,15 @@ Neue Funktionen sind wenig wert, solange die vorhandenen nicht an der Hardware g
 
 Eine Nacht soll mit fertigen Teilen enden, nicht mit einer Pause um zwei Uhr.
 
-1. ⚡ **Strategie „zurückstellen“.** Manchmal steckt die Farbe eines Jobs nicht im AMS
-   (`ams_unmatched`), oder sein Teil passt nicht mehr ins Regal (`no_slot`). Dann geht
-   der Job ans Ende der Warteschlange, und die Farm nimmt den nächsten, der passt. Die
-   Warteschlange ist eine einzige Liste im Server, das Umsortieren kostet also wenig.
-2. ⚡ **Spule vor dem Start prüfen, über die ganze Warteschlange.** Heute vergleicht nur
+1. ⚡ **Spule vor dem Start prüfen, über die ganze Warteschlange.** Heute vergleicht nur
    das OrcaSlicer-Plugin die Gramm im Slicer mit dem Rest im AMS (`spool_check`).
    Die Farm soll das vor jedem Job tun und alle wartenden Jobs zusammenzählen, die
    dieselbe Spule brauchen. `remain = -1` heißt „unbekannt“ und nicht „leer“.
-3. ⚡ **Bericht am Morgen.** Nach der Nacht kommt eine Push-Nachricht (Web-Push gibt es
+2. ⚡ **Bericht am Morgen.** Nach der Nacht kommt eine Push-Nachricht (Web-Push gibt es
    schon): was fertig ist, was fehlgeschlagen ist, was zurückgestellt wurde und in welchem
    Fach jedes Teil liegt. Die Daten dafür stehen schon in der Historie.
-4. ⚡ **Warnen, bevor das Regal voll ist**, und nicht erst stehen bleiben. Die Warnung
+3. ⚡ **Warnen, bevor das Regal voll ist**, und nicht erst stehen bleiben. Die Warnung
    sagt auch, wie viele wartende Jobs noch passen.
-5. ⚡ **Fehlermeldungen mit Handgriff.** Zu jeder Fehlerklasse gibt es einen Satz „so
-   behebst du das“ und gleich den passenden Knopf danach: Greifer leer bestätigen,
-   Platte zurücklegen, fortsetzen.
 
 ## 3 · Mehrere Drucker an einem Arm 🏗
 
@@ -97,7 +88,7 @@ Drucker B ab.
    Reihenfolge der Bewegungen, der Vorrang für fertige Drucke, was bei einem Fehler an
    einem Drucker mit den anderen passiert, und der Notaus für alle.
 2. 🏗 **Ein Druckzyklus je Drucker** statt eines globalen `_farm`. Dabei wird
-   `autofarm.py` (rund 5 300 Zeilen) an den Grenzen des Zyklus geteilt. Die Teilung ist
+   `autofarm.py` (über 6 000 Zeilen) an den Grenzen des Zyklus geteilt. Die Teilung ist
    das Mittel, nicht das Ziel.
 3. ⚡ **Status, Kamera und Sequenz je Drucker** in Auto-Farm und Dashboard. Die Stellen,
    die heute einfach den ersten Drucker nehmen, werden umgestellt.
@@ -172,6 +163,9 @@ kommen nur dazu, wenn sie zuverlässig arbeiten.
 - **Feste Werte mit WARUM-Kommentar,** zum Beispiel Armmaße und Wege, sobald der Autor
   der Hardware sie bestätigt hat.
 - **Das englische Wörterbuch erst bei Bedarf laden.**
+
+- **Oberfläche auf einem echten Tablet prüfen:** Touch, Safari, geteilter Bildschirm,
+  Vorlesefunktion. Bisher nur im Browser am PC.
 
 ## 9 · Weitere Sprachen
 

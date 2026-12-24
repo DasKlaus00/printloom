@@ -1,0 +1,583 @@
+"""KI-Zugriff (MCP, /api/mcp): Zugang, Protokoll beider Generationen, Werkzeuge.
+
+Die Werkzeuge laufen gegen die echten Endpunkte derselben App; ersetzt sind nur Geräte,
+Dateipfade und die Datenbank.
+"""
+import gzip
+import io
+import json
+import zipfile
+
+import pytest
+
+pytest.importorskip("fastapi")
+
+from fastapi.testclient import TestClient      # noqa: E402
+from sqlalchemy import create_engine           # noqa: E402
+from sqlalchemy.orm import sessionmaker        # noqa: E402
+from sqlalchemy.pool import StaticPool         # noqa: E402
+
+from app.db.database import get_db             # noqa: E402
+from app.main import app                       # noqa: E402
+from app.models.models import Base, Device, PrinterType, UploadedFile   # noqa: E402
+from app.routers import autofarm, files, mcp, slicer                    # noqa: E402
+from app.services import credentials, farm_help, mcp_access, mcp_tools  # noqa: E402
+
+META = "io.modelcontextprotocol/"
+SAFE = ("; filament_colour = #0078BF\n; filament_type = PLA\nG28\nG90\nG1 Z0.2 F600\n"
+        "G1 X100 Y100 E1\nG1 Z60\nG1 X120 Y120 E2\n; filament used [g] = 25.50\n")
+CRASH = SAFE.replace("G1 X120 Y120 E2", "G1 X5 Y100 E2")
+
+
+@pytest.fixture(autouse=True)
+def access(tmp_path, monkeypatch):
+    path = tmp_path / "mcp_access.json"
+    monkeypatch.setattr(mcp_access, "access_file", lambda: str(path))
+    mcp._uploads.clear()
+    yield path
+    mcp._uploads.clear()
+
+
+@pytest.fixture
+def client():
+    return TestClient(app)
+
+
+@pytest.fixture
+def db(tmp_path, monkeypatch):
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False},
+                           poolclass=StaticPool)
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    for mod in (slicer, autofarm):
+        monkeypatch.setattr(mod, "SessionLocal", Session)
+    monkeypatch.setattr(files, "UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr(autofarm, "QUEUE_PATH", str(tmp_path / "queue.json"))
+    monkeypatch.setattr(slicer.bambu_manager, "fetch_status", lambda *a, **k: None)
+    for key, value in {"running": False, "paused": False, "jobs": [], "_queue_next_id": 1,
+                       "error": None, "error_class": None, "recovery": None}.items():
+        monkeypatch.setitem(autofarm._farm, key, value)
+
+    def override():
+        s = Session()
+        try:
+            yield s
+        finally:
+            s.close()
+    app.dependency_overrides[get_db] = override
+    s = Session()
+    s.add(Device(name="X1C", device_type=PrinterType.BAMBU_LAB, model="x1c", ip_address="10.0.0.5",
+                 port=990, serial_number="00M00A000000000", access_code="12345678"))
+    s.commit()
+    yield s
+    app.dependency_overrides.pop(get_db, None)
+    s.close()
+    engine.dispose()
+
+
+def _key(mode="control"):
+    mcp_access.set_mode(mode)
+    return mcp_access.new_key()
+
+
+def _post(client, key, method, params=None, mid=1, **headers):
+    msg = {"jsonrpc": "2.0", "method": method}
+    if mid is not None:
+        msg["id"] = mid
+    if params is not None:
+        msg["params"] = params
+    return client.post("/api/mcp", json=msg, headers={"Authorization": f"Bearer {key}", **headers})
+
+
+def _tool(client, key, name, **args):
+    return _post(client, key, "tools/call", {"name": name, "arguments": args}).json()["result"]
+
+
+def _modern(client, key, method, params=None, version=mcp.MODERN, **headers):
+    params = {**(params or {}), "_meta": {META + "protocolVersion": version, META + "clientCapabilities": {}}}
+    return _post(client, key, method, params,
+                 **{"MCP-Protocol-Version": version, "Mcp-Method": method, **headers})
+
+
+# ── Zugang ───────────────────────────────────────────────────────────────────
+
+def test_vorgabe_ist_aus(client):
+    assert client.get("/api/system/ai-access").json() == {
+        "mode": "off", "has_key": False, "key_end": "", "created_at": None}
+    assert _post(client, "egal", "tools/list").status_code == 403
+
+
+def test_nur_mit_richtigem_schluessel(client):
+    key = _key("read")
+    for bad in ("", "falsch", key[:-1]):
+        r = _post(client, bad, "tools/list")
+        assert r.status_code == 401 and r.headers["www-authenticate"] == "Bearer"
+    assert _post(client, key, "tools/list").status_code == 200
+    r = client.post("/api/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+                    headers={"X-Printloom-Key": key, "Authorization": "Basic YTpi"})
+    assert r.json()["result"] == {}
+
+
+def test_schluessel_nur_einmal_sichtbar_und_neuer_ersetzt_alten(client, access):
+    client.put("/api/system/ai-access", json={"mode": "read"})
+    first = client.post("/api/system/ai-access/key").json()["key"]
+    assert first not in access.read_text() and first not in client.get("/api/system/ai-access").text
+    assert all(credentials.is_secret_key(k) for k in json.loads(access.read_text()) if "hash" in k)
+    second = client.post("/api/system/ai-access/key").json()["key"]
+    assert _post(client, first, "ping").status_code == 401
+    assert _post(client, second, "ping").status_code == 200
+
+
+def test_verwaltung_liegt_nicht_unter_dem_mcp_pfad(client):
+    """/api/mcp darf am Proxy ohne Anmeldung sein, Betriebsart und Schlüssel nie."""
+    paths = {r.path for r in app.routes if getattr(r, "path", "").startswith("/api/mcp")}
+    assert paths == {"/api/mcp", "/api/mcp/upload"}
+
+
+@pytest.mark.parametrize("was, status", [("off", 403), ("key", 401), ("read", 200)])
+def test_entzogen_waehrend_die_anfrage_ankommt(client, monkeypatch, was, status):
+    key, echt, gelaufen = _key(), mcp._body, []
+
+    async def empfangen(request):
+        msg = await echt(request)
+        mcp_access.new_key() if was == "key" else mcp_access.set_mode(was)
+        return msg
+
+    async def run(api, args):
+        gelaufen.append(1)
+    monkeypatch.setattr(mcp, "_body", empfangen)
+    monkeypatch.setattr(mcp_tools.TOOLS["pause_farm"], "run", run)
+    r = _post(client, key, "tools/call", {"name": "pause_farm", "arguments": {}})
+    assert r.status_code == status and not gelaufen
+    assert status != 200 or r.json()["result"]["isError"]
+
+
+def test_unbekannte_betriebsart(client):
+    assert client.put("/api/system/ai-access", json={"mode": "alles"}).status_code == 400
+
+
+def test_kaputte_datei_heisst_nie_offen(client, access):
+    key = _key()
+    access.write_text("{kaputt")
+    assert _post(client, key, "tools/list").status_code == 503
+    assert client.post("/api/system/ai-access/key").status_code == 503
+    assert access.read_text() == "{kaputt"
+
+
+def test_fremde_webseite_bleibt_gesperrt(client):
+    key = _key()
+    assert _post(client, key, "ping", Origin="https://boese.example").status_code == 403
+
+
+# ── Protokoll ────────────────────────────────────────────────────────────────
+
+def test_alter_client_meldet_sich_an(client):
+    key = _key()
+    for wanted, got in (("2025-06-18", "2025-06-18"), ("1999-01-01", mcp.LEGACY[0])):
+        r = _post(client, key, "initialize", {"protocolVersion": wanted, "capabilities": {},
+                                              "clientInfo": {"name": "t", "version": "1"}}).json()["result"]
+        assert r["protocolVersion"] == got and r["capabilities"] == {"tools": {}}
+        assert r["serverInfo"]["name"] == "printloom"
+    r = _post(client, key, "notifications/initialized", mid=None)
+    assert r.status_code == 202 and r.content == b""
+
+
+def test_neuer_client_ohne_anmeldung(client):
+    key = _key()
+    r = _modern(client, key, "server/discover").json()["result"]
+    assert r["resultType"] == "complete" and r["supportedVersions"][0] == mcp.MODERN
+    assert r["_meta"][META + "serverInfo"]["name"] == "printloom"
+    r = _modern(client, key, "tools/list").json()["result"]
+    assert r["ttlMs"] == 0 and r["cacheScope"] == "private" and r["tools"]
+
+
+@pytest.mark.parametrize("kw,code", [
+    ({"version": "1900-01-01"}, mcp.BAD_VERSION),
+    ({"Mcp-Method": "tools/call"}, mcp.HEADER_MISMATCH),
+    ({"MCP-Protocol-Version": "2025-11-25"}, mcp.HEADER_MISMATCH),
+])
+def test_neue_kopfzeilen_muessen_passen(client, kw, code):
+    r = _modern(client, _key(), "tools/list", **kw)
+    assert r.status_code == 400 and r.json()["error"]["code"] == code
+
+
+def test_neuer_client_werkzeugname_im_kopf(client):
+    key = _key()
+    call = {"name": "get_farm_log", "arguments": {}}
+    assert _modern(client, key, "tools/call", call).json()["error"]["code"] == mcp.HEADER_MISMATCH
+    ok = _modern(client, key, "tools/call", call, **{"Mcp-Name": "get_farm_log"}).json()["result"]
+    assert ok["resultType"] == "complete" and ok["isError"] is False
+
+
+def test_unbekannte_methode(client):
+    key = _key()
+    old, new = _post(client, key, "resources/list"), _modern(client, key, "resources/list")
+    assert old.status_code == 200 and new.status_code == 404
+    assert old.json()["error"]["code"] == new.json()["error"]["code"] == mcp.NO_METHOD
+
+
+@pytest.mark.parametrize("body", [b"{", b"[]", b"1", b"null", b'{"jsonrpc":"2.0","id":1}', b"\xff",
+                                  b'{"jsonrpc":"2.0","id":null,"method":"ping"}',
+                                  b'{"jsonrpc":"2.0","id":1,"method":["x"]}', b"[" * 5000])
+def test_unsinn_ist_nie_ein_500(client, body):
+    r = client.post("/api/mcp", content=body, headers={"Authorization": f"Bearer {_key()}"})
+    assert r.status_code == 400 and "error" in r.json()
+
+
+def test_zu_grosse_anfrage(client):
+    r = client.post("/api/mcp", content=b" " * (mcp.MAX_BODY + 1),
+                    headers={"Authorization": f"Bearer {_key()}"})
+    assert r.status_code == 413
+
+
+def test_sammelanfrage(client):
+    r = client.post("/api/mcp", headers={"Authorization": f"Bearer {_key()}"}, json=[
+        {"jsonrpc": "2.0", "id": 1, "method": "ping"}, {"jsonrpc": "2.0", "method": "notifications/x"}])
+    assert r.json() == [{"jsonrpc": "2.0", "id": 1, "result": {}}]
+
+
+def test_get_und_suche_nach_anmeldung(client):
+    assert client.get("/api/mcp").status_code == 405
+    assert client.get("/.well-known/oauth-protected-resource").status_code == 404
+
+
+# ── Werkzeuge ────────────────────────────────────────────────────────────────
+
+def test_nur_lesen_zeigt_und_erlaubt_kein_steuern(client, db):
+    key = _key("read")
+    tools = _post(client, key, "tools/list").json()["result"]["tools"]
+    assert tools and all(t["annotations"]["readOnlyHint"] for t in tools)
+    for t in mcp_tools.TOOLS.values():
+        if t.control:
+            r = _tool(client, key, t.name)
+            assert r["isError"] and "read-only" in r["content"][0]["text"], t.name
+
+
+def test_schema_jedes_werkzeugs():
+    for t in mcp_tools.TOOLS.values():
+        s = t.public()["inputSchema"]
+        assert s["type"] == "object" and s["additionalProperties"] is False
+        assert set(t.required) <= set(t.props)
+        assert all(p["type"] in mcp_tools._TYPES for p in t.props.values())
+
+
+@pytest.mark.parametrize("args", [{}, {"file_id": "1"}, {"file_id": True}, {"file_id": 0},
+                                  {"file_id": 1, "x": 1}])
+def test_argumente_werden_geprueft(client, db, args):
+    assert _tool(client, _key(), "get_file", **args)["isError"]
+
+
+def test_status_und_geraete_ohne_adresse(client, db):
+    key = _key("read")
+    s = _tool(client, key, "get_status")["structuredContent"]
+    assert s["farm"]["running"] is False and s["emergency_stop_active"] is False
+    assert s["farm_printer"]["name"] == "X1C"
+    text = _tool(client, key, "list_printers")["content"][0]["text"]
+    assert "X1C" in text
+    assert not any(x in text for x in ("10.0.0.5", "00M00A", "12345678"))
+
+
+@pytest.mark.parametrize("name", ["list_queue", "list_files", "get_rack", "get_history", "get_farm_log"])
+def test_lesende_werkzeuge(client, db, name):
+    r = _tool(client, _key("read"), name)
+    assert r["isError"] is False and isinstance(r["structuredContent"], dict)
+
+
+def test_kamera_als_bild(client, db, monkeypatch):
+    from app.routers import printer
+    from app.services import appsettings
+    monkeypatch.setattr(appsettings, "camera_disabled", lambda: False)
+    monkeypatch.setattr(printer, "_camera_enabled", lambda *a: True)
+    monkeypatch.setattr(printer.camera, "single_frame", lambda *a: b"\xff\xd8\xffbild")
+    c = _tool(client, _key("read"), "get_camera_image", device_id=1)["content"][0]
+    assert c["type"] == "image" and c["mimeType"] == "image/jpeg" and c["data"]
+
+
+def _three_mf(tmp_path, *plates):
+    p = tmp_path / "quelle.3mf"
+    with zipfile.ZipFile(p, "w") as z:
+        for i, gcode in enumerate(plates, 1):
+            z.writestr(f"Metadata/plate_{i}.gcode", gcode)
+    return p.read_bytes()
+
+
+def _upload(client, key, data, name="Teil.gcode.3mf", **kw):
+    url = _tool(client, key, "create_upload", filename=name, **kw)["structuredContent"]["url"]
+    assert url.startswith("http://testserver/api/mcp/upload?ticket=")
+    return url, client.put(url, content=data)
+
+
+def test_hochladen_einreihen_umsortieren_entfernen(client, db, tmp_path):
+    key = _key()
+    url, r = _upload(client, key, _three_mf(tmp_path, SAFE, SAFE), name="C:\\x\\Teil.gcode.3mf")
+    assert r.status_code == 200 and r.json()["queued"] is False
+    fid = r.json()["file_id"]
+    assert db.get(UploadedFile, fid).original_filename == "Teil.gcode.3mf"
+    assert client.put(url, content=b"x").status_code == 404          # Link gilt einmal
+
+    info = _tool(client, key, "get_file", file_id=fid)["structuredContent"]
+    assert [c["plate"] for c in info["arm_collision_check"]] == [1, 2]
+    added = _tool(client, key, "add_to_queue", file_id=fid)["structuredContent"]["added"]
+    ids = [j["id"] for j in added]
+    assert [j["plate"] for j in added] == [1, 2]
+    jobs = _tool(client, key, "reorder_queue", job_ids=ids[::-1])["structuredContent"]["jobs"]
+    assert [j["id"] for j in jobs] == ids[::-1]
+    assert len(_tool(client, key, "remove_from_queue", job_id=ids[0])["structuredContent"]["jobs"]) == 1
+
+
+def test_kollisionsgefahr_wird_nie_eingereiht(client, db, tmp_path):
+    key = _key()
+    r = _upload(client, key, _three_mf(tmp_path, SAFE, CRASH), add_to_queue=True)[1].json()
+    assert r["held"] and not r["queued"]
+    out = _tool(client, key, "add_to_queue", file_id=r["file_id"])
+    assert out["isError"] and "Not queued" in out["content"][0]["text"]
+    assert autofarm._farm["jobs"] == []
+
+
+def test_hochladen_nur_druckdateien_und_nur_mit_freigabe(client, db):
+    key = _key()
+    assert _tool(client, key, "create_upload", filename="a.exe")["isError"]
+    url = _tool(client, key, "create_upload", filename="a.gcode")["structuredContent"]["url"]
+    client.put("/api/system/ai-access", json={"mode": "read"})
+    assert client.put(url, content=SAFE.encode()).status_code == 404
+
+
+def test_hochlade_link_laeuft_ab(client, db, monkeypatch):
+    key = _key()
+    url = _tool(client, key, "create_upload", filename="a.gcode")["structuredContent"]["url"]
+    now = mcp.time.monotonic()
+    monkeypatch.setattr(mcp.time, "monotonic", lambda: now + mcp.UPLOAD_TTL_S + 1)
+    assert client.put(url, content=SAFE.encode()).status_code == 404
+
+
+def test_adresse_im_befehl_nur_harmlos(client, db):
+    r = client.post("/api/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "name": "create_upload", "arguments": {"filename": "a.gcode"}}},
+        headers={"Authorization": f"Bearer {_key()}", "Host": 'x"$(whoami)', "Sec-Printloom-Client": "t"})
+    assert r.json()["result"]["isError"]
+
+
+def test_start_geht_durch_die_pruefungen_der_farm(client, db, monkeypatch):
+    seen = []
+
+    async def fake(req):
+        seen.append(req.bambu_id)
+        raise autofarm.HTTPException(409, "Laut letztem Stand liegt noch eine Platte im Greifer")
+    monkeypatch.setattr(autofarm, "_start_farm", fake)
+    r = _tool(client, _key(), "start_farm")
+    assert seen == [1] and r["isError"] and "Platte im Greifer" in r["content"][0]["text"]
+
+
+@pytest.mark.parametrize("cls", [*farm_help.CLASSES, None])
+def test_fortsetzen_nur_ohne_blick_auf_die_anlage(client, db, monkeypatch, cls):
+    """Alles mit Platte, Arm oder Druckbild braucht einen Menschen — auch neue Klassen."""
+    calls = []
+
+    async def fake(body=None):
+        calls.append(body.paused)
+        return {"success": True, "paused": False}
+    monkeypatch.setitem(autofarm._farm, "running", True)
+    monkeypatch.setitem(autofarm._farm, "paused", True)
+    monkeypatch.setitem(autofarm._farm, "arm", {"holding": "none"})
+    monkeypatch.setitem(autofarm._farm, "bed", "printed")
+    monkeypatch.setitem(autofarm._farm, "error_class", cls)
+    monkeypatch.setitem(autofarm._farm, "error", "x" if cls else None)
+    monkeypatch.setattr(autofarm, "_send_print_cmd", lambda *a: fake(autofarm.PauseBody(paused=False)))
+    erlaubt = cls in ("no_slot", "ams_unmatched", "all_deferred", "magazine_empty")
+    r = _tool(client, _key(), "resume_farm")
+    assert r["isError"] is (not erlaubt)
+    assert bool(calls) is erlaubt
+
+
+@pytest.fixture
+def farm(monkeypatch):
+    """Eine laufende Farm ohne Fehler, ohne Geräte."""
+    sent = []
+
+    async def cmd(c):
+        sent.append(c)
+    monkeypatch.setattr(autofarm, "_send_print_cmd", cmd)
+    for k, v in {"running": True, "paused": False, "paused_by": None, "stopping": False, "error": None,
+                 "error_class": None, "arm": {"holding": "none"}, "bed": "empty", "stop_reason": None}.items():
+        monkeypatch.setitem(autofarm._farm, k, v)
+    return sent
+
+
+def test_ki_hebt_nur_ihre_eigene_pause_auf(client, db, farm):
+    key = _key()
+    assert not _tool(client, key, "pause_farm")["isError"]
+    assert autofarm._farm["paused_by"] == "ai"
+    assert not _tool(client, key, "resume_farm")["isError"]
+    assert farm == ["pause", "resume"] and autofarm._farm["paused_by"] is None
+
+
+@pytest.mark.parametrize("zuerst_ki", [False, True])
+def test_ki_hebt_die_pause_eines_menschen_nicht_auf(client, db, farm, zuerst_ki):
+    """Auch nicht über Stoppen und neu Starten, und auch nicht, wenn sie vorher selbst pausierte."""
+    key = _key()
+    if zuerst_ki:
+        _tool(client, key, "pause_farm")
+    assert client.post("/api/autofarm/pause", json={"paused": True}).status_code == 200
+    _tool(client, key, "pause_farm")
+    r = _tool(client, key, "resume_farm")
+    assert r["isError"] and "Mensch" in r["content"][0]["text"] and "resume" not in farm
+    assert not _tool(client, key, "stop_farm")["isError"]
+    autofarm._farm.update(running=False, stopping=False)
+    r = _tool(client, key, "start_farm")
+    assert r["isError"] and "Mensch" in r["content"][0]["text"]
+
+
+def test_stopp_durch_einen_menschen_beendet_seine_pause(client, db, farm):
+    client.post("/api/autofarm/pause", json={"paused": True})
+    assert client.post("/api/autofarm/stop").status_code == 200
+    assert autofarm._farm["paused_by"] is None
+
+
+@pytest.mark.parametrize("cls", list(farm_help.CLASSES))
+def test_ki_startet_nicht_nach_einem_halt_den_jemand_ansehen_muss(client, db, farm, monkeypatch, cls):
+    autofarm._farm.update(running=False, error_class=cls, error="x")
+    gestartet = []
+    monkeypatch.setattr(autofarm, "maintenance_reason", lambda: gestartet.append(1) or "Update läuft")
+    r = _tool(client, _key(), "start_farm")
+    assert r["isError"] and bool(gestartet) is (cls in farm_help.NO_LOOK)
+
+
+def test_volles_regal_ueberschreibt_keinen_strengeren_grund(farm):
+    autofarm._halt("hms", "Drucker-Fehler", pause=True)
+    autofarm._halt("no_slot", "Regal voll")
+    autofarm._report_error("anderer Job")
+    assert (autofarm._farm["error_class"], autofarm._farm["error"]) == ("hms", "Drucker-Fehler")
+    autofarm._halt("gripper_unknown", "Greifer?", pause=True)
+    assert autofarm._farm["error_class"] == "gripper_unknown"
+
+
+def test_notaus(client, db, monkeypatch):
+    monkeypatch.setattr(autofarm, "halt_all", lambda *a: [])
+    r = _tool(client, _key(), "emergency_stop")
+    assert r["isError"] is False and "arm_stopped" in r["structuredContent"]
+    assert _tool(client, _key("read"), "get_status")["structuredContent"]["emergency_stop_active"] is True
+
+
+def test_ausgaben_ohne_adressen_und_geheimnisse(client, db, monkeypatch):
+    """Fehlertexte von Geräten nennen die volle URL; sie gehen an den Anbieter der KI."""
+    leak = "Fehler bei http://nutzer:geheim@192.168.7.42:7125/x?token=abc"
+    monkeypatch.setitem(autofarm._farm, "error", leak)
+    monkeypatch.setitem(autofarm._farm, "log_en", [leak])
+
+    async def fake(req):
+        raise autofarm.HTTPException(502, leak)
+    monkeypatch.setattr(autofarm, "_start_farm", fake)
+    key = _key()
+    for name in ("get_status", "get_farm_log", "start_farm"):
+        text = json.dumps(_tool(client, key, name))
+        assert "Fehler bei" in text and "192.168.7.x" in text, name
+        assert not any(x in text for x in ("7.42", "geheim", "abc")), name
+
+
+def test_hochlade_kennung_steht_nicht_im_log(client, db, caplog):
+    url = _tool(client, _key(), "create_upload", filename="a.gcode")["structuredContent"]["url"]
+    caplog.set_level("INFO")
+    assert client.post(url).status_code == 405
+    assert "/api/mcp/upload" in caplog.text and url.split("ticket=")[1] not in caplog.text
+
+
+def test_ausschalten_gilt_mitten_in_der_sammelanfrage(client, db, monkeypatch):
+    key, modes = _key(), iter(["control", "control", "off"])
+    monkeypatch.setattr(mcp_access, "mode", lambda: next(modes, "off"))
+    r = client.post("/api/mcp", headers={"Authorization": f"Bearer {key}"},
+                    json=[{"jsonrpc": "2.0", "id": i, "method": "ping"} for i in (1, 2, 3)])
+    assert r.status_code == 403
+
+
+def test_kein_werkzeug_loest_notaus_oder_bestaetigt():
+    """Bewusste Grenze: Das kann nur ein Mensch, der vor der Anlage steht."""
+    names = " ".join(mcp_tools.TOOLS)
+    assert not any(w in names for w in ("release", "confirm", "dismiss", "gcode", "delete", "update", "print_now"))
+
+
+# ── Befunde der Belastungsprüfung ────────────────────────────────────────────
+
+@pytest.mark.parametrize("inhalt", [b"hallo", b";nur Kommentar\n", CRASH.encode("utf-16")])
+def test_ohne_lesbaren_gcode_wird_nichts_eingereiht(client, db, tmp_path, inhalt):
+    key = _key()
+    url = _tool(client, key, "create_upload", filename="a.gcode", add_to_queue=True)["structuredContent"]["url"]
+    r = client.put(url, content=inhalt).json()
+    assert r["held"] and not r["queued"] and autofarm._farm["jobs"] == []
+    assert _tool(client, key, "add_to_queue", file_id=r["file_id"])["isError"]
+
+
+@pytest.mark.parametrize("was", ["off", "read", "key"])
+def test_entzogen_waehrend_des_hochladens(client, db, tmp_path, monkeypatch, was):
+    from app.routers import slicer
+    url = _tool(client, _key(), "create_upload", filename="a.gcode", add_to_queue=True)["structuredContent"]["url"]
+    echt = slicer._receive
+
+    async def empfangen(request, dest):
+        size = await echt(request, dest)
+        client.post("/api/system/ai-access/key") if was == "key" else client.put("/api/system/ai-access", json={"mode": was})
+        return size
+    monkeypatch.setattr(slicer, "_receive", empfangen)
+    assert client.put(url, content=SAFE.encode()).status_code == 404
+    assert autofarm._farm["jobs"] == [] and db.query(UploadedFile).count() == 0
+
+
+@pytest.mark.parametrize("name", [".3mf", ".gcode", "C:.gcode", "a/.GCODE"])
+def test_nur_eine_endung_ist_kein_dateiname(client, db, name):
+    assert _tool(client, _key(), "create_upload", filename=name)["isError"]
+
+
+@pytest.mark.parametrize("kopf,inhalt", [
+    ({"Content-Encoding": "gzip"}, b"kein gzip"),
+    ({"Content-Encoding": "gzip"}, gzip.compress(SAFE.encode() * 50)[:-9]),
+])
+def test_unvollstaendig_uebertragen_bleibt_nicht_liegen(client, db, tmp_path, kopf, inhalt):
+    url = _tool(client, _key(), "create_upload", filename="a.gcode")["structuredContent"]["url"]
+    assert client.put(url, content=inhalt, headers=kopf).status_code == 400
+    assert db.query(UploadedFile).count() == 0
+
+
+def test_verschluesselte_3mf_bleibt_nicht_liegen(client, db, tmp_path):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("Metadata/plate_1.gcode", SAFE)
+    d = bytearray(buf.getvalue())
+    for sig, off in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+        d[d.index(sig) + off] |= 1
+    url = _tool(client, _key(), "create_upload", filename="a.3mf")["structuredContent"]["url"]
+    assert client.put(url, content=bytes(d)).status_code == 400
+    assert db.query(UploadedFile).count() == 0
+
+
+@pytest.mark.parametrize("roh", [b'{"jsonrpc":"2.0","id":"\\ud800","method":"ping"}',
+                                 b'{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":NaN}}'])
+def test_kein_gueltiges_json(client, roh):
+    r = client.post("/api/mcp", content=roh, headers={"Authorization": f"Bearer {_key()}"})
+    assert r.status_code == 400 and r.json()["error"]["code"] == mcp.PARSE_ERROR
+
+
+def test_unbekanntes_werkzeug(client):
+    key = _key()
+    call = {"name": "gibtsnicht", "arguments": {}}
+    old = _post(client, key, "tools/call", call)
+    new = _modern(client, key, "tools/call", call, **{"Mcp-Name": "gibtsnicht"})
+    assert (old.status_code, new.status_code) == (200, 400)
+    assert old.json()["error"]["code"] == new.json()["error"]["code"] == mcp.INVALID_PARAMS
+
+
+def test_fortsetzen_nicht_bei_notaus(client, db, farm, monkeypatch):
+    from app.routers import control
+    key = _key()
+    _tool(client, key, "pause_farm")
+    monkeypatch.setattr(control, "notaus_aktiv", lambda d: True)
+    assert _tool(client, key, "resume_farm")["isError"] and "resume" not in farm
+
+
+@pytest.mark.parametrize("lage", [{"recovery": {"running": True}}, {"needs_home": True},
+                                  {"error_class": "magazine_empty"}])
+def test_ki_macht_ohne_blick_auf_die_anlage_nicht_weiter(client, db, farm, monkeypatch, lage):
+    key = _key()
+    monkeypatch.setitem(autofarm._farm, "needs_home", False)
+    monkeypatch.setattr(autofarm, "_magazine_count", lambda *a: 0)
+    _tool(client, key, "pause_farm")
+    autofarm._farm.update(lage)
+    assert _tool(client, key, "resume_farm")["isError"] and "resume" not in farm

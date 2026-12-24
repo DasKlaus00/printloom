@@ -3,11 +3,15 @@ import { apiError } from '../services/apiError'
 import { controlService, rackManagerService } from '../services/api'
 import { patchGeometry } from '../services/geometryClient'
 import { useLanguage } from '../services/i18n'
-import { confirmDialog } from '../services/confirm'
+import HoldButton from './HoldButton'
+import GlideTabs from './GlideTabs'
 import { rackSaveError } from '../services/rackForm'
-import { SLOT_Z_EXTRA } from '../services/hardware'
-import { compactPlateSource, compactBottomZ, compactReach } from '../services/rackUtils'
+import { SLOT_Z_EXTRA, COMPACT_DEFAULT_SLOTS } from '../services/hardware'
+import { compactPlateSource, compactBottomZ, compactReach, compactPlannedPlates, plateRanges,
+         compactPlanFrom, compactNeedsRemark, armPitchMatches, COMPACT_PLAN_DEFAULTS } from '../services/rackUtils'
 import TeachIn from './TeachIn'
+import Icon from './Icon'
+import BusyButton from './BusyButton'
 
 /* Kompakt-Regal einrichten (seit v1.1.80)
    ──────────────────────────────────────
@@ -28,24 +32,23 @@ import TeachIn from './TeachIn'
 
 const num = (v, d = 0) => (Number.isFinite(+v) ? +v : d)
 
-/* Kleines Bild: je Regal eine Spalte, oben Fach 1 — die leeren Platten liegen oben. */
-function CompactPicture({ nr, spr, plates, tr }) {
+/* Kleines Bild: je Regal eine Spalte, oben Fach 1; `marks` = Fächer mit leerer Platte. */
+function CompactPicture({ nr, spr, marks, tr }) {
   const n = Math.max(1, Math.min(10, num(nr, 3)))
-  const s = Math.max(1, Math.min(40, num(spr, 24)))
-  let left = Math.max(0, num(plates, 0))
-  const filled = {}
-  for (let r = n; r >= 1 && left > 0; r--) { filled[r] = Math.min(s, left); left -= filled[r] }
+  const s = Math.max(1, Math.min(40, num(spr, COMPACT_DEFAULT_SLOTS)))
+  const filled = new Set(marks)
+  const hasPlates = (r) => marks.some(k => k.startsWith(`${r}-`))
   return (
     <div className="flex items-end gap-3" aria-hidden="true">
       {Array.from({ length: n }, (_, i) => i + 1).map(r => (
         <div key={r} className="flex flex-col items-center gap-1">
           <span className="text-[10px] text-surface-500">
-            {r === 1 ? tr('Drucke ↓') : (filled[r] ? tr('leer') : '')}
+            {r === 1 ? tr('Drucke ↓') : (hasPlates(r) ? tr('leer') : '')}
           </span>
           <div className="flex flex-col gap-px border border-surface-600 rounded-sm p-0.5">
             {Array.from({ length: s }, (_, j) => j + 1).map(f => (
               <span key={f} className={`block w-6 h-1 rounded-[1px] ${
-                f <= (filled[r] || 0) ? 'bg-surface-400' : 'bg-surface-800'}`} />
+                filled.has(`${r}-${f}`) ? 'bg-surface-400' : 'bg-surface-800'}`} />
             ))}
           </div>
           <span className="text-[10px] text-surface-500 font-mono">R{r}</span>
@@ -58,13 +61,17 @@ function CompactPicture({ nr, spr, plates, tr }) {
 /* ── Teil 1: Aufbau und leere Platten (Setup-Schritt „Regal") ───────────── */
 export function CompactRackPlan({ onSaved, onBack }) {
   const { tr } = useLanguage()
-  const [nr, setNr]           = useState(3)
-  const [spr, setSpr]         = useState(24)
-  const [pitch, setPitch]     = useState(16)
-  const [topOpen, setTopOpen] = useState(true)
-  const [clearance, setClearance] = useState(8)
-  const [plates, setPlates]   = useState(18)
+  const [nr, setNr]           = useState(COMPACT_PLAN_DEFAULTS.nr)
+  const [spr, setSpr]         = useState(COMPACT_PLAN_DEFAULTS.spr)
+  const [pitch, setPitch]     = useState(COMPACT_PLAN_DEFAULTS.pitch)
+  const [topOpen, setTopOpen] = useState(COMPACT_PLAN_DEFAULTS.topOpen)
+  const [clearance, setClearance] = useState(COMPACT_PLAN_DEFAULTS.clearance)
+  const [plates, setPlates]   = useState(COMPACT_PLAN_DEFAULTS.plates)
   const [saving, setSaving]   = useState(false)
+  // Erst speichern, wenn das gespeicherte Regal gelesen ist: Sonst überschrieben die
+  // Vorgaben oben Fachzahl, Abstand und leere Platten einer eingerichteten Anlage.
+  const [rack, setRack]       = useState(null)
+  const [baseNr, setBaseNr]   = useState(null)     // Regalzahl beim Öffnen des Schritts
   const [err, setErr]         = useState('')
   const [geo, setGeo]         = useState(null)
 
@@ -74,52 +81,56 @@ export function CompactRackPlan({ onSaved, onBack }) {
       .catch(e => setErr(apiError(e, tr('Geometrie nicht lesbar'))))
     rackManagerService.getAll().then(r => {
       const d = r.data ?? {}
-      if (d.rack_type !== 'compact') return     // erstes Einrichten: Vorgaben stehen lassen
-      if (d.num_racks) setNr(d.num_racks)
-      if (d.slots_per_rack) setSpr(d.slots_per_rack)
-      if (d.slot_height_mm) setPitch(d.slot_height_mm)
-      setTopOpen(!!d.compact_top_open)
-      if (d.compact_clearance_mm != null) setClearance(d.compact_clearance_mm)
-      setPlates((d.empty_plates || []).length)
+      const p = compactPlanFrom(d)
+      setNr(p.nr); setSpr(p.spr); setPitch(p.pitch)
+      setTopOpen(p.topOpen); setClearance(p.clearance); setPlates(p.plates)
+      setBaseNr(d.num_racks); setRack(d)
     }).catch(e => setErr(apiError(e, tr('Regal nicht lesbar'))))
   }, [tr])
 
-  // Wo die leeren Platten liegen werden — genau die Reihenfolge des Backends
-  // (rack_logic.compact_fill_order): letztes Regal ab Fach 1 (oben), dann das davor.
-  const where = (() => {
-    const out = []
-    let left = Math.max(0, num(plates, 0))
-    for (let r = Math.max(1, num(nr, 3)); r >= 1 && left > 0; r--) {
-      const n = Math.min(Math.max(1, num(spr, 24)), left)
-      out.push(tr('Regal {0}: Fächer 1–{1}', r, n))
-      left -= n
-    }
-    return out
-  })()
-  const tooMany = num(plates, 0) > num(nr, 3) * num(spr, 24)
-  const reach = compactReach(geo, num(pitch, 16), num(spr, 24))
+  // Wo die leeren Platten liegen: unverändert dort, wo sie gespeichert sind, sonst neu ab
+  // Fach 1. Dieselbe Entscheidung trifft save().
+  const remark = compactNeedsRemark(rack, num(nr, 3), num(plates, 0), baseNr)
+  const marks = remark
+    ? compactPlannedPlates(Math.min(10, Math.max(1, num(nr, 3))),
+                           Math.min(40, Math.max(1, num(spr, COMPACT_DEFAULT_SLOTS))), Math.max(0, num(plates, 0)))
+    : (rack?.empty_plates ?? [])
+  const where = plateRanges(marks).map(p => (p.from === p.to
+    ? tr('Regal {0}: Fach {1}', p.rack, p.from)
+    : tr('Regal {0}: Fächer {1}–{2}', p.rack, p.from, p.to)))
+  const tooMany = num(plates, 0) > num(nr, 3) * num(spr, COMPACT_DEFAULT_SLOTS)
+  const reach = compactReach(geo, num(pitch, 16), num(spr, COMPACT_DEFAULT_SLOTS))
 
   const save = async () => {
     setErr(''); setSaving(true)
     try {
       const p = num(pitch, 16)
       await rackManagerService.updateConfig({
-        num_racks: num(nr, 3), slots_per_rack: num(spr, 24), slot_height_mm: p,
+        num_racks: num(nr, 3), slots_per_rack: num(spr, COMPACT_DEFAULT_SLOTS), slot_height_mm: p,
         rack_type: 'compact', compact_clearance_mm: num(clearance, 8), compact_top_open: !!topOpen,
       })
-      await rackManagerService.compactEmptyPlates(num(plates, 0))
       // Die Bewegung rechnet mit slot_gap + 30 (ottoeject_motion.slot_position):
       // derselbe Fachabstand, aus derselben Eingabe.
       await patchGeometry(g => {
+        // Der Arm fährt schon mit diesem Abstand: nichts umschreiben.
+        if (g.holder === 'compact' && armPitchMatches(g, num(nr, 3), p)) {
+          return { ...g, gripper: 'magnet' }
+        }
         const rg = { ...(g.rack_geo || {}) }
         for (let r = 1; r <= num(nr, 3); r++) rg[r] = { ...(rg[r] || {}), slot_gap: p - SLOT_Z_EXTRA }
         return { ...g, holder: 'compact', gripper: 'magnet', rack_geo: rg,
                  storage: { ...(g.storage || {}), slot_gap: p - SLOT_Z_EXTRA } }
       }, 'setup')
+      // Zuletzt: Scheitert vorher etwas, bleiben die Marken, wo die Platten liegen.
+      if (remark) await rackManagerService.compactEmptyPlates(num(plates, 0))
       window.dispatchEvent(new CustomEvent('printloom:rackConfigSaved'))
       onSaved?.()
     } catch (e) {
       setErr(rackSaveError(e))
+      // Vielleicht ist ein Teil gespeichert: `remark` braucht den echten Stand. Bis er da
+      // ist, bleibt Speichern gesperrt.
+      setRack(null)
+      await rackManagerService.getAll().then(r => setRack(r.data ?? {})).catch(() => {})
     } finally { setSaving(false) }
   }
 
@@ -141,7 +152,7 @@ export function CompactRackPlan({ onSaved, onBack }) {
           </label>
           {reach && !reach.ok && (
             <div className="col-span-2 rounded border border-amber-800 bg-amber-950/40 px-3 py-2 space-y-1.5">
-              <p className="text-[11px] text-amber-300"><ReachText reach={reach} spr={num(spr, 24)} pitch={num(pitch, 16)} tr={tr} /></p>
+              <p className="text-[11px] text-amber-300"><ReachText reach={reach} spr={num(spr, COMPACT_DEFAULT_SLOTS)} pitch={num(pitch, 16)} tr={tr} /></p>
               <button type="button" className="btn-secondary text-xs" onClick={() => setSpr(reach.maxSlots)}>
                 {tr('Auf {0} Fächer setzen', reach.maxSlots)}
               </button>
@@ -169,7 +180,7 @@ export function CompactRackPlan({ onSaved, onBack }) {
             </span>
           </label>
         </div>
-        <CompactPicture nr={nr} spr={spr} plates={plates} tr={tr} />
+        <CompactPicture nr={nr} spr={spr} marks={marks} tr={tr} />
       </div>
       <p className="text-[10px] text-surface-500">
         {tr('Lege die leeren Platten ab Fach 1 (oben) in das letzte Regal, ohne Lücke. Die Farm holt immer die oberste. Zwischen einem fertigen Druck und einer leeren Platte lässt sie ein Fach frei.')}
@@ -177,9 +188,7 @@ export function CompactRackPlan({ onSaved, onBack }) {
       {err && <p className="text-xs text-red-400">{err}</p>}
       <div className="flex justify-between pt-2">
         <button onClick={onBack} className="btn-secondary text-sm">{tr('← Zurück')}</button>
-        <button onClick={save} disabled={saving || tooMany} className="btn-primary text-sm disabled:opacity-50">
-          {saving ? tr('Speichere…') : tr('Regal speichern →')}
-        </button>
+        <BusyButton busy={saving} busyLabel={tr('Speichere…')} onClick={save} disabled={saving || tooMany || !rack} className="btn-primary text-sm disabled:opacity-50">{tr('Regal speichern →')}</BusyButton>
       </div>
     </div>
   )
@@ -210,7 +219,7 @@ function Station({ id, nrLabel, title, text, value, warn, blocked, open, done, b
         </div>
         <button onClick={() => onToggle(id)} disabled={busy || !!blocked}
           className="btn-secondary text-xs shrink-0 disabled:opacity-50">
-          {open ? tr('Schließen') : tr('📐 Einmessen')}
+          {open ? tr('Schließen') : <><Icon name="ruler" /> {tr('Einmessen')}</>}
         </button>
       </div>
       {open && !blocked && children}
@@ -229,7 +238,7 @@ export function CompactRackMeasure() {
   const [err, setErr]     = useState('')
   const [busy, setBusy]   = useState(false)
   // Mess-Regal: Alle Regale sind gleich gebaut, Höhe, Tiefe und Einlege-Punkt misst
-  // man also an EINEM — an dem, an das man am besten herankommt (Alex, 19.11.2026).
+  // man also an EINEM — an dem, an das man am besten herankommt (19.11.2026).
   const [mr, setMr]       = useState(1)
 
   const load = useCallback(async () => {
@@ -242,7 +251,7 @@ export function CompactRackMeasure() {
   useEffect(() => { load() }, [load])
 
   const nr    = num(rack?.num_racks, 1)
-  const spr   = num(rack?.slots_per_rack, 24)
+  const spr   = num(rack?.slots_per_rack, COMPACT_DEFAULT_SLOTS)
   const pitch = num(rack?.slot_height_mm, 16)
   const m     = Math.min(Math.max(1, mr), nr)          // falls es weniger Regale geworden sind
   const rm    = geo?.rack_geo?.[String(m)] || {}
@@ -331,12 +340,11 @@ export function CompactRackMeasure() {
   }
 
   const src = compactPlateSource(rack)
-  const runTest = async (op, r, s, frage) => {
-    if (!await confirmDialog({ title: tr('Test fahren?'), message: frage, confirmLabel: tr('Fahren') })) return
+  const runTest = async (op, r, s) => {
     setErr(''); setMsg(''); setBusy(true)
     try {
-      await controlService.runOp({ op, rack: r, slot: s })
-      setMsg(op === 'grab'
+      const res = await controlService.runOp({ op, rack: r, slot: s })
+      setMsg(res?.data?.running ? tr('Arm fährt noch — warten, bis er steht') : op === 'grab'
         ? tr('✓ Platte aus Regal {0} Fach {1} geholt — sie hängt jetzt am Greifer.', r, s)
         : tr('✓ Platte in Regal {0} Fach {1} abgelegt. Lege sie nach dem Test von Hand zurück in ihr Fach.', r, s))
     } catch (e) { setErr(apiError(e, tr('Fehler'))) } finally { setBusy(false) }
@@ -354,24 +362,19 @@ export function CompactRackMeasure() {
         <p className="text-xs text-surface-500">
           {tr('Drei Handgriffe. Printloom fährt jeweils hin, du justierst mit den Pfeilen, „Übernehmen" speichert die echte Position.')}
         </p>
-        <button onClick={home} disabled={busy} className="btn-secondary text-xs shrink-0 disabled:opacity-50">
+        <HoldButton onConfirm={home} disabled={busy} className="btn btn-hold btn-sm shrink-0"
+          hint={tr('Der OTTOeject-Arm fährt sofort los. Arbeitsbereich vorher prüfen.')}>
           {tr('⌂ Referenzfahrt')}
-        </button>
+        </HoldButton>
       </div>
 
       {nr > 1 && (
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-surface-400">{tr('Messen an')}</span>
-            <div className="segmented" role="group" aria-label={tr('Messen an')}>
-              {Array.from({ length: nr }, (_, i) => i + 1).map(r => (
-                <button key={r} type="button" aria-pressed={m === r} disabled={busy}
-                  className={m === r ? 'active' : ''}
-                  onClick={() => { setMr(r); setOpen('') }}>
-                  {tr('Regal {0}', r)}
-                </button>
-              ))}
-            </div>
+            <GlideTabs label={tr('Messen an')} value={m} className={busy ? 'opacity-50 pointer-events-none' : ''}
+              options={Array.from({ length: nr }, (_, i) => ({ id: i + 1, label: tr('Regal {0}', i + 1) }))}
+              onChange={r => { if (!busy) { setMr(r); setOpen('') } }} />
           </div>
           <p className="text-[11px] text-surface-500">
             {tr('Alle Regale sind gleich gebaut: Höhe, Tiefe und Einlege-Punkt misst du an einem. Nimm das, an das du am besten herankommst.')}
@@ -435,18 +438,24 @@ export function CompactRackMeasure() {
           {tr('Erst holen, dann ablegen. Die Farm-Buchhaltung ändert sich dabei nicht — lege die Platte danach von Hand zurück.')}
         </p>
         <div className="flex flex-wrap gap-2">
-          <button disabled={busy || !src} className="btn-secondary text-sm disabled:opacity-50"
-            onClick={() => runTest('grab', src[0], src[1],
-              tr('Der Arm holt die oberste leere Platte aus Regal {0} Fach {1}.', src[0], src[1]))}>
+          <HoldButton disabled={busy || !src} className="btn btn-primary btn-sm"
+            targetKey={src ? `grab-${src[0]}-${src[1]}` : 'grab'}
+            hint={src ? tr('Der Arm holt die oberste leere Platte aus Regal {0} Fach {1}.', src[0], src[1]) : ''}
+            onConfirm={() => runTest('grab', src[0], src[1])}>
             {src ? tr('Leere Platte holen (Regal {0} · Fach {1})', src[0], src[1]) : tr('Keine leere Platte eingetragen')}
-          </button>
-          <button disabled={busy || !geo.compact_entry_mm} className="btn-secondary text-sm disabled:opacity-50"
-            onClick={() => runTest('store', 1, 1,
-              tr('Der Arm legt die Platte im Greifer in Regal 1 Fach {0} ab (Vorderkante an den Eingang, dann hineinschieben).', 1))}>
+          </HoldButton>
+          <HoldButton disabled={busy || !geo.compact_entry_mm} className="btn btn-primary btn-sm"
+            targetKey="store-1-1"
+            hint={tr('Der Arm legt die Platte im Greifer in Regal 1 Fach {0} ab (Vorderkante an den Eingang, dann hineinschieben).', 1)}
+            onConfirm={() => runTest('store', 1, 1)}>
             {tr('In Regal 1 oben ablegen')}
-          </button>
+          </HoldButton>
         </div>
       </div>
+
+      {!geo.compact_entry_mm && (
+        <p className="text-[11px] text-amber-300">{tr('Ablegen geht erst, wenn der Einlege-Punkt (Schritt 3) eingemessen ist.')}</p>
+      )}
 
       {msg && <p className="text-xs text-emerald-400">{msg}</p>}
       {err && <p className="text-xs text-red-400">{err}</p>}

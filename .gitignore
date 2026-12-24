@@ -48,9 +48,10 @@ desktop/Output/
 desktop/build/
 
 # Persönlicher Arbeitsstand für Claude Code (nicht ins Repo)
+CLAUDE.md
 CLAUDE.local.md
 
-# Private Arbeitsdateien von Alex (Pläne, Website-Entwurf, Testdrucke) — nie ins Repo.
+# Private Arbeitsdateien (Pläne, Website-Entwurf, Testdrucke) — nie ins Repo.
 Dateien/
 odoo-connector-plan.md
 docs/website-brief.md

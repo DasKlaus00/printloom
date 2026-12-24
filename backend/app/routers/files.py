@@ -218,6 +218,10 @@ async def update_file_meta(file_id: int, body: FileMetaUpdate, db: Session = Dep
     if not file:
         raise HTTPException(status_code=404, detail="Datei nicht gefunden")
     data = body.model_dump(exclude_unset=True)
+    # Ein leerer Name würde als NULL gespeichert; die Antwort verlangt einen Text, und
+    # danach scheiterte die ganze Dateiliste mit HTTP 500.
+    if "original_filename" in data and not (data["original_filename"] or "").strip():
+        raise HTTPException(status_code=400, detail="Der Dateiname darf nicht leer sein")
     for field in ("folder_id", "part_number", "tags", "material", "color", "original_filename"):
         if field in data:
             val = data[field]
@@ -504,6 +508,9 @@ def _load_crash_cache() -> None:
             sig = tuple(entry["sig"])
             if not os.path.exists(sig[0]):
                 continue                      # Datei gelöscht → Eintrag verfällt
+            r = entry["result"]
+            if not r.get("crash_risk") and not r.get("unknown") and not r.get("max_z_mm"):
+                continue                      # bis v1.1.93 „ok" ohne lesbaren G-code: neu prüfen
             _CRASH_CACHE[key] = ((sig[0], int(sig[1]), int(sig[2])), entry["result"])
         except Exception:
             continue
@@ -586,7 +593,7 @@ def crash_result(file_id: int, plate=None, x_max: Optional[float] = None, db=Non
             return _crash.not_checked()
     except Exception as e:
         logger.warning(f"crash-check failed for {file_id}: {e}")
-        return _crash.not_checked(str(e))
+        return _crash.not_checked("Datei nicht lesbar")     # str(e) nennt den Pfad auf dem Server
     result["z_limit_mm"] = CRASH_Z_LIMIT
     result["x_margin_mm"] = CRASH_X_MARGIN
     result["x_max_mm"] = x_max

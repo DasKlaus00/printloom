@@ -58,6 +58,11 @@ def farm(monkeypatch, tmp_path):
     return lage
 
 
+def _greifer_bestueckt():
+    """Vor dem Einlegen hängt die geholte Platte im Greifer; sonst hält die Farm an."""
+    af._farm["arm"] = {"holding": "empty", "from": "1-7", "job_id": 7}
+
+
 async def _magazin_voll():
     return ("1", "7")
 
@@ -106,6 +111,7 @@ async def _mit_fortsetzen(coro, bedingung, nachher=None):
 
 def test_einlegen_bei_laufendem_druck_pausiert(farm):
     farm["state"] = "RUNNING"
+    _greifer_bestueckt()
 
     def drucker_fertig():
         assert farm["macros"] == []          # nichts gefahren, solange er druckt
@@ -119,6 +125,7 @@ def test_einlegen_bei_laufendem_druck_pausiert(farm):
 def test_platte_vom_vorjob_haelt_das_einlegen_an(farm):
     # Vorjob übersprungen: Druck gestartet, nie ausgeworfen.
     af._farm["bed"] = "printing"
+    _greifer_bestueckt()
     asyncio.run(_mit_fortsetzen(af._exec_step(_step("app_op", "place"), _job(), Drucker(), True, 20, 0, []),
                                 lambda: af._farm["paused"],
                                 lambda: farm["macros"] == [] or pytest.fail("trotz Platte gefahren")))

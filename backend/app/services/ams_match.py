@@ -35,7 +35,8 @@ def file_map(file_id) -> str:
 
 
 def save_file_map(file_id, ams_map: str) -> None:
-    data = storage.read_json(FILE_AMSMAP_PATH, {})
+    # Streng: Sonst bliebe von einer kaputten Datei nur diese eine Zuordnung übrig.
+    data = storage.read_json_checked(FILE_AMSMAP_PATH, {}, expect=dict)
     if (ams_map or "").strip():
         data[str(file_id)] = ams_map.strip()
     else:
@@ -86,17 +87,15 @@ def slots_from_raw(ams_raw: dict) -> list:
             if not stype:
                 continue
             slots.append({'gid': uid * 4 + int(tray.get('id', 0)), 'type': stype,
-                          'type_base': stype.split()[0],
+                          'type_base': material_base(stype),
                           'color': (tray.get('tray_color', '') or '').upper().lstrip('#'),
                           'remain': tray_remain(tray)})
     return slots
 
 
 def _candidates(slots: list, ftype: str) -> list:
-    fbase = ftype.upper().strip().split()[0] if ftype else ''
-    return [s for s in slots if fbase and (
-        fbase == s['type_base'] or fbase in s['type'] or
-        (s['type_base'] and s['type_base'] in ftype.upper()))]
+    fbase = material_base(ftype)
+    return [s for s in slots if fbase and fbase == s['type_base']]
 
 
 def pick_slot(candidates: list, fcolor_clean: str) -> dict:
@@ -178,8 +177,19 @@ def match_confident(types: list, colors: list, ams_raw: dict, exact_only: bool =
     return mapping, missing
 
 
+# Herstellerwörter vor dem Material („Generic PLA", „Bambu PLA Basic").
+_VENDOR_WORDS = ("GENERIC", "BAMBU", "LAB")
+
+
 def material_base(t: str) -> str:
-    return (t or "").upper().strip().split()[0] if t else ""
+    """Grundmaterial eines Typnamens: „PLA Matte" → PLA, „PETG HF" → PETG. Zusätze mit
+    Bindestrich (PLA-CF, PLA-S, PA-CF) sind EIGENE Materialien; bis v1.1.93 passten sie
+    per Teilstring zueinander (PA sogar auf PPA-CF). Muss wie materialBase in
+    frontend/src/services/amsUtils.js entscheiden."""
+    words = (t or "").upper().split()
+    while len(words) > 1 and words[0] in _VENDOR_WORDS:
+        words.pop(0)
+    return words[0].rstrip("+") if words else ""
 
 
 def material_mismatch(types: list, ams_map_str: str, ams_raw: dict) -> str:
@@ -196,8 +206,7 @@ def material_mismatch(types: list, ams_map_str: str, ams_raw: dict) -> str:
             bad.append(f"Slot {gids[i]} leer/unbekannt")
             continue
         fb, sb = material_base(ftype), material_base(slot.get("type"))
-        if fb and sb and fb != sb and fb not in (slot.get("type") or "").upper() \
-                and sb not in (ftype or "").upper():
+        if fb and sb and fb != sb:
             bad.append(f"{ftype}→{slot.get('type')}")
     return ", ".join(bad)
 

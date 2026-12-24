@@ -13,6 +13,10 @@
 #
 # Kanal: in der Oberfläche umschalten, oder hier vorgeben:
 #     PRINTLOOM_CHANNEL=beta docker compose up -d
+# Wichtig: Der Umschalter in der Oberfläche ändert diese Datei nicht. Ein späteres
+# „docker compose up -d" nimmt wieder den hier gesetzten Kanal (ohne Angabe :latest)
+# und stuft eine Beta ohne Rückfrage zurück. Wer auf Beta bleiben will, trägt unten
+# beim image statt  ${PRINTLOOM_CHANNEL:-latest}  fest  beta  ein.
 #
 # Selbst bauen statt ziehen (Entwicklung):  docker build -t printloom:dev .
 # und unten  image: printloom:dev  eintragen.

@@ -92,7 +92,8 @@ def test_failed_nach_druckbeginn_wird_nicht_wiederholt(druck):
 
 
 def test_failed_vor_druckbeginn_wird_einmal_wiederholt(druck):
-    druck["reports"] = [_report("FAILED"), _report("FAILED"), _report("FINISH", 100)]
+    druck["reports"] = [_report("FAILED"), _report("FAILED"), _report("RUNNING", 50, 10),
+                        _report("FINISH", 100)]
     _warte(druck)
     assert druck["gesendet"] == [7]
     assert af._farm["bed"] == "printed"

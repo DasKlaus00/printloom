@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { VERSION } from '../version'
+import Sheet from './Sheet'
 import { useLanguage } from '../services/i18n'
 
 /* „Was ist neu" beim ersten Start nach einem Update (Phase 2.6).
@@ -57,32 +58,21 @@ export default function WhatsNew() {
   }
 
   return (
-    <div className="fixed inset-0 z-dialog flex items-center justify-center bg-black/70 p-4" onClick={close}>
-      <div className="w-full max-w-lg max-h-[80vh] overflow-auto rounded-xl border border-surface-700 bg-surface-900 p-5 space-y-4"
-        onClick={e => e.stopPropagation()}>
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <p className="text-lg font-semibold text-surface-100">{tr('Was ist neu')}</p>
-            <p className="text-xs text-surface-500">{tr('Aktualisiert auf Version {0}', VERSION)}</p>
-          </div>
-          <button onClick={close} className="text-surface-600 hover:text-surface-300">✕</button>
-        </div>
-
+    <Sheet title={tr('Was ist neu')} onClose={close}
+      footer={<button onClick={close} className="btn btn-primary" data-autofocus>{tr('Verstanden')}</button>}>
+      <p className="text-sm text-sub mb-3">{tr('Aktualisiert auf Version {0}', VERSION)}</p>
+      <div className="space-y-4">
         {entries.map(e => (
           <div key={e.version} className="space-y-1.5">
-            <p className="text-xs font-mono text-blue-400">v{e.version}</p>
+            <p className="text-sm font-mono font-semibold">v{e.version}</p>
             <ul className="space-y-1 list-disc pl-5">
               {((lang === 'de' ? e.de : e.en) ?? e.de ?? []).map((line, i) => (
-                <li key={i} className="text-[12px] leading-relaxed text-surface-300">{line}</li>
+                <li key={i} className="text-sm leading-relaxed">{line}</li>
               ))}
             </ul>
           </div>
         ))}
-
-        <div className="flex justify-end pt-1">
-          <button onClick={close} className="btn btn-primary text-sm">{tr('Verstanden')}</button>
-        </div>
       </div>
-    </div>
+    </Sheet>
   )
 }

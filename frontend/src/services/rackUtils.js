@@ -1,5 +1,6 @@
 // Shared rack slot utilities — used by AutoFarm and Projekt pages.
 import { tr } from './i18n'
+import { COMPACT_DEFAULT_SLOTS, SLOT_Z_EXTRA } from './hardware'
 
 export function parseSlotKey(key) {
   const parts = String(key ?? '1-1').split('-')
@@ -226,7 +227,7 @@ function compactState(rackData, r, fach, taken) {
 export function compactStoreSlot(rackData, heightMm, taken = new Set()) {
   const span = compactSpan(heightMm, rackData)
   const nr = +rackData?.num_racks || 3
-  const spr = +rackData?.slots_per_rack || 24
+  const spr = +rackData?.slots_per_rack || COMPACT_DEFAULT_SLOTS
   const fach = (h) => spr - h + 1          // Höhe (1 = unten) ↔ Fach (1 = oben)
   for (let r = 1; r <= nr; r++) {
     const st = {}                          // nach Höhe
@@ -252,6 +253,64 @@ export function compactPlateSource(rackData) {
   if (!marks.length) return null
   marks.sort((a, b) => (b[0] - a[0]) || (a[1] - b[1]))
   return marks[0]
+}
+
+/** Wo `count` neu eingelegte leere Platten liegen — wie im Backend
+ *  (rack_logic.compact_fill_order): letztes Regal ab Fach 1 (oben), dann das davor. */
+export function compactPlannedPlates(nr, spr, count) {
+  const out = []
+  for (let r = nr; r >= 1; r--) for (let f = 1; f <= spr && out.length < count; f++) out.push(`${r}-${f}`)
+  return out
+}
+
+/** Fachliste ["3-6", "3-7", …] → zusammenhängende Bereiche, letztes Regal zuerst. */
+export function plateRanges(keys) {
+  const list = (keys ?? []).map(parseSlotKey).sort((a, b) => (b[0] - a[0]) || (a[1] - b[1]))
+  const out = []
+  for (const [rack, f] of list) {
+    const last = out[out.length - 1]
+    if (last && last.rack === rack && last.to === f - 1) last.to = f
+    else out.push({ rack, from: f, to: f })
+  }
+  return out
+}
+
+/** Startwerte für den Setup-Schritt „Regal" (Kompakt). Solange der Schritt noch nie
+ *  gespeichert wurde (compact_configured), sind „oben offen" und die Plattenzahl aus der
+ *  API nur Rückfälle (zu, 0) — dann gelten die Vorgaben. */
+export const COMPACT_PLAN_DEFAULTS = {
+  nr: 3, spr: COMPACT_DEFAULT_SLOTS, pitch: 16, topOpen: true, clearance: 8, plates: 18,
+}
+export function compactPlanFrom(rack) {
+  const d = { ...COMPACT_PLAN_DEFAULTS }
+  if (!isCompact(rack)) return d
+  if (rack.num_racks) d.nr = rack.num_racks
+  if (rack.slots_per_rack) d.spr = rack.slots_per_rack
+  if (rack.slot_height_mm) d.pitch = rack.slot_height_mm
+  if (rack.compact_clearance_mm != null) d.clearance = rack.compact_clearance_mm
+  const marked = (rack.empty_plates ?? []).length
+  if (rack.compact_configured) d.topOpen = !!rack.compact_top_open
+  if (rack.compact_configured || marked) d.plates = marked
+  return d
+}
+
+/** Sollen die leeren Platten neu ab Fach 1 markiert werden? Nur, wenn sich ihre Zahl oder
+ *  die Regalzahl geändert hat. Sonst liegen sie, wo sie gespeichert sind: Nach fünf
+ *  geholten Platten sind Fach 1–5 leer, und dorthin griffe der Arm. `baseNr` = Regalzahl
+ *  beim Öffnen: Nach einem halben Speichern steht im Regal schon die neue. */
+export function compactNeedsRemark(rack, nr, plates, baseNr = rack?.num_racks) {
+  if (!isCompact(rack)) return true
+  return +nr !== +baseNr || +plates !== (rack.empty_plates ?? []).length
+}
+
+/** Fährt der Arm in jedem Regal schon mit diesem Fachabstand? Verglichen wird mit der
+ *  Geometrie, nicht mit dem Regal: Weichen beide ab, plant die Farm anders, als er fährt. */
+export function armPitchMatches(geometry, nr, pitch) {
+  for (let r = 1; r <= nr; r++) {
+    const gap = geometry?.rack_geo?.[String(r)]?.slot_gap ?? geometry?.storage?.slot_gap
+    if (gap == null || !(Math.abs(+gap + SLOT_Z_EXTRA - pitch) < 0.01)) return false
+  }
+  return true
 }
 
 /** Fächer, in die ein eingelagerter Druck hineinragt — nach OBEN, also zu kleineren

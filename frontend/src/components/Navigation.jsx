@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { navGroups } from '../services/pages'
 import { apiError } from '../services/apiError'
+import GlideTabs from './GlideTabs'
 import { useLanguage, setLanguage, availableLanguages } from '../services/i18n'
 import { fileService } from '../services/api'
 
@@ -89,11 +90,9 @@ const icons = {
   ),
 }
 
-/* Gruppen wie in der Prüfplanung: der Alltag oben ohne Überschrift, darunter
-   Aufträge und die Einrichtung. Setup-Assistent bewusst NICHT hier — er sitzt in
-   System (einmalige Einrichtung, kein Alltags-Tab). Direktaufruf über /setup bleibt.
-   „Farm-Layout" war bis v1.1.7 ein eigener Tab mit einer ZWEITEN Stelle für
-   dieselben X-Positionen; die Schienen-Ansicht steckt jetzt im Drucker-Tab. */
+/* Reihenfolge und Gruppen kommen aus services/pages.js. System steht wie jede
+   Verwaltungsseite am unteren Ende. Setup-Assistent bewusst NICHT hier — er sitzt in
+   System (einmalige Einrichtung). Direktaufruf über /setup bleibt. */
 function buildGroups(tr) {
   return navGroups().map(g => ({
     label: g.label ? tr(g.label) : null,
@@ -102,7 +101,7 @@ function buildGroups(tr) {
 }
 
 /* ─── Schnell-Upload ──────────────────────────────────────────────── */
-function QuickUpload() {
+function QuickUpload({ compact }) {
   const { tr } = useLanguage()
   const [dragging,   setDragging]   = useState(false)
   const [uploading,  setUploading]  = useState(false)
@@ -130,24 +129,23 @@ function QuickUpload() {
     setUploading(false)
   }
 
-  // Prüfplanung: .ablage — gestrichelte Fläche, beim Darüberziehen Akzent.
   const zustand = uploading ? 'border-blue-600 bg-blue-950 text-blue-300'
     : err      ? 'border-red-600 bg-red-950 text-red-300'
     : lastFile ? 'border-emerald-600 bg-emerald-950 text-emerald-300'
     : dragging ? 'border-blue-600 bg-blue-900 text-blue-300'
-    :            'border-surface-700 bg-surface-900 text-surface-400 hover:border-surface-600 hover:text-surface-200'
+    :            'border-edge text-sub hover:text-ink hover:bg-paper'
 
   return (
-    <div className="px-3 pb-3">
+    <div className="px-2 pb-2">
       <input ref={inputRef} type="file" accept=".gcode,.3mf" multiple className="hidden"
         onChange={e => { doUpload(e.target.files); e.target.value = '' }} />
-      <div
+      <button type="button"
         onClick={() => !uploading && inputRef.current?.click()}
         onDragOver={e => { e.preventDefault(); setDragging(true) }}
         onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget)) setDragging(false) }}
         onDrop={e => { e.preventDefault(); setDragging(false); doUpload(e.dataTransfer.files) }}
         title={tr('Schnell-Upload')}
-        className={`flex items-center gap-2.5 rounded border-2 border-dashed cursor-pointer select-none transition-colors px-3 py-2.5 ${zustand}`}
+        className={`w-full min-h-[44px] flex items-center rounded border border-dashed select-none transition-colors ${compact ? 'rail:flex-col rail:justify-center rail:gap-1 rail:px-1 rail:py-1.5 rail:text-center gap-2.5 px-3 py-2 text-left' : 'gap-2.5 px-3 py-2 text-left'} ${zustand}`}
       >
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
           className={`flex-none ${uploading ? 'animate-pulse' : ''}`}>
@@ -158,121 +156,108 @@ function QuickUpload() {
           )}
         </svg>
         <span className="min-w-0 leading-tight">
-          <span className="block text-[13px] truncate">
-            {uploading ? tr('Hochladen…') : err ? err : lastFile ? lastFile : dragging ? tr('Hier ablegen') : tr('Schnell-Upload')}
+          <span className={`block ${compact ? 'rail:text-xs text-[13px] rail:max-w-[80px]' : 'text-[13px]'} truncate`}>
+            {uploading ? tr('Hochladen…') : err ? err : lastFile ? lastFile : dragging ? tr('Hier ablegen') : tr('Hochladen')}
           </span>
-          <span className="block text-[11px] opacity-75">
+          <span className={`block text-xs ${compact ? 'rail:hidden' : ''}`}>
             {lastFile ? tr('Hochgeladen') : '.gcode · .3mf'}
           </span>
         </span>
-      </div>
+      </button>
     </div>
   )
 }
 
 /* ─── Sprache ─────────────────────────────────────────────────────── */
 function LanguageToggle() {
-  const { lang } = useLanguage()
+  const { tr, lang } = useLanguage()
   const langs = availableLanguages()
+  // Ab vier Sprachen wird die Zeile zu breit für die Leiste → Auswahlliste.
+  if (langs.length > 3) {
+    return (
+      <select value={lang} onChange={e => setLanguage(e.target.value)} aria-label={tr('Sprache')}>
+        {langs.map(l => <option key={l.code} value={l.code}>{l.name}</option>)}
+      </select>
+    )
+  }
   return (
-    <div className="segmented" role="group" aria-label="Language">
-      {langs.map(l => (
-        <button key={l.code} type="button" onClick={() => setLanguage(l.code)} title={l.name}
-          className={lang === l.code ? 'active' : ''}>
-          {l.short || l.code.toUpperCase()}
-        </button>
-      ))}
-    </div>
+    <GlideTabs label={tr('Sprache')} value={lang} onChange={setLanguage}
+      options={langs.map(l => ({ id: l.code, title: l.name, label: l.short || l.code.toUpperCase() }))} />
   )
 }
 
-/* ─── Seitenleiste ─────────────────────────────────────────────────
-   Wie die Prüfplanung: feste Leiste links, Gruppen mit kleiner Überschrift,
-   aktive Seite mit Akzentstrich links. Einklappbar auf reine Symbole (der
-   Zustand bleibt je Gerät). Auf schmalen Bildschirmen schiebt sie sich über
-   den Inhalt und schließt nach der Auswahl wieder. */
+/* ─── Hauptnavigation ──────────────────────────────────────────────
+   Design 06: links, jeder Bereich mit Symbol UND Text direkt erreichbar.
+     bis 640 px    Schublade über die Taste „Menü“
+     641–1279 px   schmale Leiste, Symbol über Text
+     ab 1280 px    breite Leiste, Symbol neben Text (auf Wunsch schmal)
+   Der aktive Bereich geht in die Papierfläche über. Reicht die Höhe nicht, scrollt
+   die Leiste; kein Bereich entfällt. */
+function Entry({ page, active, compact, onGo, badge }) {
+  return (
+    <button onClick={() => onGo(page.id)} aria-current={active ? 'page' : undefined}
+      className={`relative w-full flex items-center min-h-[46px] border-l-[3px] text-left transition-colors
+        ${compact ? 'rail:flex-col rail:justify-center rail:gap-0.5 rail:px-1 rail:py-1.5 rail:text-center gap-3 px-4' : 'gap-3 px-4'}
+        ${active ? 'border-emerald-600 bg-paper text-ink font-semibold'
+                 : 'border-transparent text-sub hover:bg-tab hover:text-ink'}`}>
+      <span className="flex-none">{icons[page.icon]}</span>
+      <span className={`min-w-0 leading-tight ${compact ? 'rail:text-xs rail:w-full rail:[overflow-wrap:anywhere]' : 'flex-1 truncate'}`}>{page.label}</span>
+      {badge}
+    </button>
+  )
+}
+
 function Navigation({ currentPage, setCurrentPage, updateAvailable, collapsed, onToggleCollapsed, mobileOpen, onCloseMobile }) {
   const { tr } = useLanguage()
   const groups = buildGroups(tr)
+  const bottom = groups.flatMap(g => g.pages).filter(p => p.id === 'system')
   const go = (id) => { setCurrentPage(id); onCloseMobile?.() }
-  // Zugeklappt (Handy) ist die Leiste unsichtbar und damit aus dem Tab-Pfad; geöffnet
+  // Zugeklappt (Handy) ist die Schublade unsichtbar und damit aus dem Tab-Pfad; geöffnet
   // bekommt der erste Eintrag den Fokus, Escape schließt.
   const navRef = useRef(null)
   useEffect(() => {
     if (mobileOpen) navRef.current?.querySelector('button, a')?.focus()
   }, [mobileOpen])
+  const entry = (page) => (
+    <Entry key={page.id} page={page} active={currentPage === page.id} compact={collapsed} onGo={go}
+      badge={page.id === 'system' && updateAvailable
+        ? <span className={`badge badge-amber ${collapsed ? 'rail:text-[11px] rail:px-1' : ''}`}>{tr('Update')}</span> : null} />
+  )
 
   return (
     <>
       {mobileOpen && (
-        <div className="fixed inset-0 top-[47px] z-nav bg-surface-50/30 md:hidden" onClick={onCloseMobile} aria-hidden="true" />
+        <div className="stage-back fixed inset-0 top-[58px] z-nav rail:hidden" onClick={onCloseMobile} aria-hidden="true" />
       )}
-      <nav
-        className={`flex-shrink-0 bg-surface-800 border-r border-surface-700 flex flex-col overflow-hidden
-          transition-[width,transform] duration-150 ease-out
-          fixed md:static top-[47px] bottom-0 left-0 z-nav md:z-auto
-          ${collapsed ? 'md:w-[54px]' : 'md:w-[210px]'} w-[240px]
-          ${mobileOpen ? 'translate-x-0 shadow-lg' : '-translate-x-full md:translate-x-0 invisible md:visible'}`}
-        aria-label={tr('Navigation')}
-        ref={navRef}
+      <nav aria-label={tr('Navigation')} ref={navRef}
         onKeyDown={e => { if (e.key === 'Escape' && mobileOpen) onCloseMobile?.() }}
-      >
-        <div className="flex-1 overflow-y-auto overflow-x-hidden py-2">
+        className={`flex-shrink-0 bg-frame flex flex-col overflow-hidden transition-transform duration-150 ease-out
+          fixed rail:static top-[58px] bottom-0 left-0 z-nav rail:z-auto
+          w-[260px] ${collapsed ? 'rail:w-[92px] quer:w-[100px]' : 'rail:w-[212px]'}
+          ${mobileOpen ? 'translate-x-0 shadow-lg' : '-translate-x-full rail:translate-x-0 invisible rail:visible'}`}>
+        <div className="flex-1 overflow-y-auto overflow-x-hidden pt-1">
           {groups.map((g, gi) => (
-            <div key={gi}>
-              {g.label && (collapsed
-                ? <div className="hidden md:block border-t border-surface-700 mx-2.5 my-1.5" />
-                : null)}
+            <div key={gi} className={gi ? 'mt-3' : ''}>
               {g.label && (
-                <div className={`text-[10px] uppercase tracking-[.06em] text-surface-400 opacity-80 px-[19px] pt-3 pb-1 whitespace-nowrap ${collapsed ? 'md:hidden' : ''}`}>
-                  {g.label}
-                </div>
+                <div className={`text-[13px] text-sub px-[19px] pb-0.5 whitespace-nowrap ${collapsed ? 'rail:hidden' : ''}`}>{g.label}</div>
               )}
-              {g.pages.map(page => {
-                const active = currentPage === page.id
-                return (
-                  <button
-                    key={page.id}
-                    onClick={() => go(page.id)}
-                    title={collapsed ? page.label : undefined}
-                    aria-current={active ? 'page' : undefined}
-                    className={`relative w-full flex items-center gap-3 min-h-[38px] border-l-[3px] whitespace-nowrap text-left transition-colors
-                      ${collapsed ? 'md:pl-[15px] pl-4 pr-4' : 'pl-4 pr-4'}
-                      ${active
-                        ? 'border-blue-600 bg-blue-900 text-surface-100 font-semibold'
-                        : 'border-transparent text-surface-400 hover:bg-surface-900 hover:text-surface-100'}`}
-                  >
-                    <span className="flex-none">{icons[page.icon]}</span>
-                    <span className={`flex-1 truncate ${collapsed ? 'md:hidden' : ''}`}>{page.label}</span>
-                    {page.id === 'system' && updateAvailable && (
-                      <span className={`w-2 h-2 rounded-full bg-amber-500 flex-shrink-0 ${collapsed ? 'md:absolute md:top-2 md:left-8' : ''}`} title={tr('Update verfügbar')} />
-                    )}
-                  </button>
-                )
-              })}
+              {g.pages.filter(p => p.id !== 'system').map(entry)}
             </div>
           ))}
         </div>
-
-        <div className={collapsed ? 'md:hidden' : ''}>
-          <QuickUpload />
-          <div className="px-4 pb-3 flex items-center gap-2">
-            <span className="text-[10px] uppercase tracking-[.06em] text-surface-400">{tr('Sprache')}</span>
-            <LanguageToggle />
-          </div>
+        <div className="border-t border-rule pt-1">
+          {bottom.map(entry)}
+          <div className="pt-1"><QuickUpload compact={collapsed} /></div>
+          <div className={`px-3 pb-2 ${collapsed ? 'rail:hidden' : ''}`}><LanguageToggle /></div>
+          <button onClick={onToggleCollapsed}
+            className="hidden xl:flex w-full items-center gap-3 min-h-[44px] text-[13px] text-sub hover:bg-tab hover:text-ink px-4 text-left">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
+              className={`flex-none ${collapsed ? 'rotate-180' : ''}`} aria-hidden="true">
+              <polyline points="15 18 9 12 15 6"/>
+            </svg>
+            <span>{collapsed ? tr('Breit') : tr('Schmale Leiste')}</span>
+          </button>
         </div>
-
-        <button
-          onClick={onToggleCollapsed}
-          className="hidden md:flex items-center gap-3 border-t border-surface-700 text-surface-400 hover:bg-surface-900 hover:text-surface-100 px-4 py-2.5 whitespace-nowrap text-left"
-          title={collapsed ? tr('Seitenleiste erweitern') : tr('Seitenleiste minimieren')}
-        >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
-            className={`flex-none transition-transform ${collapsed ? 'rotate-180' : ''}`}>
-            <polyline points="15 18 9 12 15 6"/>
-          </svg>
-          <span className={collapsed ? 'hidden' : ''}>{tr('Einklappen')}</span>
-        </button>
       </nav>
     </>
   )

@@ -34,9 +34,9 @@ export default function Toaster() {
   }, [remove])
 
   const tone = {
-    success: 'bg-emerald-950/90 border-emerald-800 text-emerald-200',
-    error:   'bg-red-950/90 border-red-800 text-red-200',
-    info:    'bg-surface-800/95 border-surface-600 text-surface-200',
+    success: 'bg-emerald-950 border-emerald-800 text-emerald-200',
+    error:   'bg-red-950 border-red-800 text-red-200',
+    info:    'bg-paper border-surface-600 text-surface-200',
   }
   return (
     <div role="status" aria-live="polite"
@@ -44,8 +44,9 @@ export default function Toaster() {
       {toasts.map(t => (
         <div key={t.id} role={t.kind === 'error' ? 'alert' : undefined}
           onClick={() => remove(t.id)}
-          className={`pointer-events-auto flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm border shadow-xl shadow-black/30 cursor-pointer animate-[fadeIn_.15s_ease-out] ${tone[t.kind] ?? tone.info}`}>
-          {t.icon && <span className="text-base leading-none" aria-hidden="true">{t.icon}</span>}
+          className={`pointer-events-auto flex items-center gap-2 px-4 py-2.5 rounded text-sm border shadow-lg cursor-pointer animate-[fadeIn_.15s_ease-out] ${tone[t.kind] ?? tone.info}`}>
+          {t.icon ? <span className="text-base leading-none" aria-hidden="true">{t.icon}</span>
+            : t.kind === 'success' && <span className="pulse-once text-base leading-none" aria-hidden="true">✓</span>}
           <span className="flex-1 min-w-0 break-words">{t.message}</span>
         </div>
       ))}

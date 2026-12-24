@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { fmtEur, fmtKwh } from '../services/format'
 import { costBreakdown } from '../services/costs'
-import { PageTitle } from '../components/PageHeader'
+import PageHeader from '../components/PageHeader'
 import { printerService, rackManagerService, autofarmService,
          systemService } from '../services/api'
 import { loadFarmPrinter } from '../services/farmPrinter'
@@ -14,6 +14,13 @@ import HmsErrorText from '../components/HmsErrorText'
 import { ResponsiveDashboardGrid, HOME_PANELS, HOME_LAYOUTS,
          mergeHomeLayouts } from '../components/DashboardGrid'
 import { mergeChange, shouldPersist } from '../services/dashboardLayout'
+import { printerState } from '../services/printerState'
+import { pushToast } from '../services/toast'
+import { apiError } from '../services/apiError'
+import HoldButton from '../components/HoldButton'
+import Odometer from '../components/Odometer'
+import FaultCard from '../components/FaultCard'
+import DeferredBadge from '../components/DeferredBadge'
 
 
 /* Printer utilization over the last 24h. Reconstructs active spans by pairing
@@ -112,7 +119,7 @@ function UsageTimeline({ data }) {
   )
 }
 
-export default function Dashboard() {
+export default function Dashboard({ setCurrentPage } = {}) {
   const { tr } = useLanguage()
   const [farmStatus, setFarmStatus] = useState(null)
   const [rackData,   setRackData]   = useState(null)
@@ -232,8 +239,8 @@ export default function Dashboard() {
   const [resuming, setResuming] = useState(false)
   const resumeFarm = async () => {
     setResuming(true)
-    try { await autofarmService.pause() }   // toggelt Pause aus + Backend löscht den Fehler
-    catch {}
+    try { await autofarmService.pause(false) }   // fortsetzen + Backend löscht den Fehler
+    catch (e) { pushToast(apiError(e), 'error') }
     finally { setResuming(false) }
   }
 
@@ -252,10 +259,11 @@ export default function Dashboard() {
   const pendingJobs = farmRunning ? allJobs.filter(j => j.status === 'pending') : queueJobs
 
   const progress  = curJob?.progress  ?? 0
-  const remaining = curJob?.remaining ?? printer?.remaining_min ?? 0
+  // null = unbekannt (Drucker offline) — nie als 0 zeigen
+  const remaining = curJob?.remaining ?? printer?.remaining_min ?? null
   const fileName  = curJob?.fileName  ?? printer?.subtask_name  ?? null
 
-  const gcodeState = printer?.gcode_state ?? 'IDLE'
+  const gcodeState = printer?.online === false ? 'OFFLINE' : (printer?.gcode_state ?? '')
   const printerActive = ['RUNNING', 'PAUSE'].includes(gcodeState)
   const showProgress  = farmRunning || printerActive
 
@@ -280,13 +288,20 @@ export default function Dashboard() {
   const printingSlots = Object.values(allSlots).filter(s => s.status === 'printing').length
 
   /* ── Status helpers ───────────────────────────────────── */
-  const farmLabel = farmPaused  ? tr('Pausiert')  :
-                    farmRunning ? (seqLabel ?? tr('Farm läuft')) :
-                    tr('Gestoppt')
+  // Ruhende Farm nach einem Fehldruck: Der Fehler ist das, was zählt. Immer ein Wort
+  // neben dem Punkt — ein leeres Schritt-Label darf es nicht verschlucken.
+  const farmFailed = farmRunning && !farmPaused && farmStatus?.idle && gcodeState === 'FAILED'
+  const farmLabel = farmPaused   ? tr('Pausiert') :
+                    !farmRunning ? tr('Gestoppt') :
+                    farmFailed   ? printerState(gcodeState).label :
+                    seqLabel     ? tr(seqLabel) :
+                    farmStatus?.idle ? tr('Wartet auf Jobs…') : tr('Farm läuft')
   const farmColor = farmPaused  ? 'text-amber-400' :
+                    farmFailed  ? 'text-red-400' :
                     farmRunning ? 'text-emerald-400' :
                     'text-surface-600'
   const dotColor  = farmPaused  ? 'bg-amber-400' :
+                    farmFailed  ? 'bg-red-500' :
                     farmRunning ? 'bg-emerald-400 animate-pulse' :
                     'bg-surface-700'
 
@@ -312,15 +327,16 @@ export default function Dashboard() {
     <div className="w-full pb-6">
 
       {/* ── Kopfzeile: Raster anpassen ── */}
-      <div className="flex items-end justify-between gap-2 mb-4">
-        <PageTitle>{tr('Dashboard')}</PageTitle>
-        <button
+      <div className="mb-4">
+        <PageHeader title={tr('Dashboard')} actions={
+          <button
           onClick={() => setEditing(e => !e)}
           className={`btn btn-sm ${editing ? 'btn-primary' : 'btn-ghost'}`}
           title={tr('Dashboard anpassen: Panels verschieben, Größe ändern, ein-/ausblenden')}
         >
           {editing ? tr('✓ Fertig') : tr('✎ Layout')}
         </button>
+        } />
       </div>
 
       {/* ── Bearbeiten-Leiste: Panels ein-/ausblenden ── */}
@@ -388,18 +404,20 @@ export default function Dashboard() {
                 </div>
                 <div className="flex justify-between text-[11px] font-mono text-surface-500 gap-2">
                   <span className="text-surface-300">
-                    {remaining > 0 ? tr('~{0} verbleibend', fmtDur(remaining * 60) ?? '—') : tr('Fast fertig…')}
+                    {remaining == null ? tr('Restzeit unbekannt') : remaining > 0 ? tr('~{0} verbleibend', fmtDur(remaining * 60) ?? '—') : tr('Fast fertig…')}
                   </span>
                   {totalWithOverhead > 0 && (
                     <span className="text-surface-600 text-right">
-                      {tr('{0} wartend · ~{1} gesamt', pendingJobs.length, fmtDur((remaining + totalWithOverhead) * 60) ?? '—')}
+                      {tr('{0} wartend · ~{1} gesamt', pendingJobs.length, remaining == null ? '—' : fmtDur((remaining + totalWithOverhead) * 60) ?? '—')}
                     </span>
                   )}
                 </div>
               </div>
             )}
 
-            {farmError && (
+            <FaultCard status={farmStatus} onReload={async () => setFarmStatus((await autofarmService.getStatus()).data)}
+              setCurrentPage={setCurrentPage} />
+            {farmError && !farmStatus?.error_help && (
               <div className="mt-3 flex items-start gap-2 text-xs text-amber-300 bg-amber-950/30 border border-amber-800/40 rounded-lg px-3 py-2">
                 <span className="shrink-0">⚠</span>
                 <span className="flex-1"><HmsErrorText text={farmError} /></span>
@@ -439,11 +457,7 @@ export default function Dashboard() {
                   gcodeState === 'PAUSE'   ? 'text-amber-400' :
                   'text-surface-500'
                 }`}>
-                  {gcodeState === 'RUNNING' ? tr('Druckt') :
-                   gcodeState === 'PAUSE'   ? tr('Pause') :
-                   gcodeState === 'IDLE'    ? tr('Bereit') :
-                   bambuId                  ? gcodeState :
-                   tr('Nicht konfiguriert')}
+                  {bambuId ? printerState(gcodeState).label : tr('Nicht konfiguriert')}
                 </p>
               </div>
 
@@ -456,7 +470,7 @@ export default function Dashboard() {
                   magCount === 0 ? 'text-red-400' :
                   magCount <= 1  ? 'text-amber-400' :
                   'text-surface-100'
-                }`}>{magCount}</p>
+                }`}><Odometer value={magCount} /></p>
                 <p className="text-[10px] text-surface-600 mt-1">{tr('von {0} Platten', magTotal)}</p>
               </div>
 
@@ -464,7 +478,7 @@ export default function Dashboard() {
                 doneSlots > 0 ? 'border-amber-800/40 bg-amber-950/10' : 'border-surface-700'}`}>
                 <p className="text-[10px] text-surface-600 uppercase tracking-widest mb-1.5">{tr('Regal')}</p>
                 <p className={`text-2xl font-mono font-bold leading-none ${doneSlots > 0 ? 'text-amber-400' : 'text-surface-600'}`}>
-                  {doneSlots}
+                  <Odometer value={doneSlots} />
                 </p>
                 <p className="text-[10px] text-surface-600 mt-1">{tr('fertig / {0} Fächer', nr * spr)}</p>
               </div>
@@ -505,8 +519,9 @@ export default function Dashboard() {
               {pendingJobs.map((j, i) => (
                 <div key={j.id ?? i} className="flex items-center gap-2">
                   <span className="text-[10px] text-surface-700 font-mono w-4 shrink-0">{i+1}.</span>
-                  <span className="text-xs text-surface-400 truncate flex-1">
-                    {(j.fileName ?? j.file_name ?? '—').replace(/\.[^.]+$/, '')}
+                  <span className="text-xs text-surface-400 min-w-0 flex-1">
+                    <span className="block truncate">{(j.fileName ?? j.file_name ?? '—').replace(/\.[^.]+$/, '')}</span>
+                    <DeferredBadge deferred={j.deferred} />
                   </span>
                   {(j.estimatedMinutes ?? 0) > 0 && (
                     <span className="text-[10px] text-surface-600 font-mono shrink-0">
@@ -608,16 +623,17 @@ export default function Dashboard() {
                 <p className="section-label">{tr('Druckstatistiken')}</p>
                 <div className="flex items-center gap-2 shrink-0">
                   {since && <span className="text-[10px] text-surface-700 font-mono">{tr('seit {0}', since)}</span>}
-                  <button
-                    onClick={() => autofarmService.resetStats().then(() => setStats(null)).catch(() => {})}
-                    className="no-drag text-xs text-surface-700 hover:text-red-400 transition-colors"
-                    title={tr('Statistiken zurücksetzen')}
-                  >↺ Reset</button>
+                  <HoldButton
+                    onConfirm={() => autofarmService.resetStats().then(() => setStats(null))}
+                    className="no-drag btn btn-hold btn-sm"
+                    aria-label={tr('Statistiken zurücksetzen')}
+                    hint={tr('Die Druckstatistiken werden gelöscht.')}
+                  >↺ Reset</HoldButton>
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="text-center">
-                  <p className="text-3xl font-bold font-mono text-surface-100">{stats.total_jobs}</p>
+                  <p className="text-3xl font-bold font-mono text-surface-100"><Odometer value={stats.total_jobs} /></p>
                   <p className="text-[10px] text-surface-600 mt-0.5">{tr('Jobs gesamt')}</p>
                 </div>
                 <div className="text-center">

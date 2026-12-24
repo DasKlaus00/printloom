@@ -1,7 +1,11 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { apiError } from '../services/apiError'
 import { controlService } from '../services/api'
 import { useLanguage } from '../services/i18n'
+import { runApply } from '../services/teachApply'
+import { untilStill } from '../services/armStill'
+import HoldButton from './HoldButton'
+import Icon from './Icon'
 
 /* Einmess-Assistent (Phase 2.1)
    ─────────────────────────────
@@ -23,7 +27,7 @@ export default function TeachIn({
   title,                 // z. B. „Fach 1 in Regal 1"
   hint,                  // was man anfahren soll
   axes = ['x', 'y', 'z'],
-  onApply,               // (pos) => void
+  onApply,               // (pos) => void | Promise; Fehler = nicht übernommen
   onApproach,            // optional: () => Promise — „Position anfahren"
   applyLabel,
   onClose,
@@ -34,6 +38,9 @@ export default function TeachIn({
   const [busy, setBusy]   = useState(false)
   const [msg, setMsg]     = useState('')
   const [err, setErr]     = useState(false)
+
+  const alive = useRef(true)
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
 
   const readPos = useCallback(async () => {
     try {
@@ -67,7 +74,14 @@ export default function TeachIn({
     if (!onApproach || busy) return
     setBusy(true); setErr(false); setMsg(tr('Fahre an…'))
     try {
-      await onApproach()
+      const r = await onApproach()
+      // Lange Fahrten laufen nach der Antwort weiter: Erst wenn Klipper steht, darf
+      // justiert und übernommen werden — sonst würde eine Zwischenposition gespeichert.
+      if (r?.data?.running) {
+        setMsg(tr('Arm fährt noch …'))
+        await untilStill(controlService.getKlipperPosition, () => alive.current)
+      }
+      if (!alive.current) return
       setMsg(tr('Angefahren — jetzt mit den Pfeilen genau justieren'))
       setTimeout(readPos, 800)
     } catch (e) {
@@ -77,11 +91,20 @@ export default function TeachIn({
   }
 
   const apply = async () => {
+    if (busy) return
     const p = await readPos()
     if (!p) return
-    onApply?.({ x: p.x, y: p.y, z: p.z })
+    // null = unbekannt, das ist nicht „steht“.
+    if (p.moving !== false) { setErr(true); setMsg(tr(p.moving ? 'Arm fährt noch — warten, bis er steht' : 'Unklar, ob der Arm steht — nicht übernommen')); return }
+    setBusy(true); setErr(false); setMsg('')
+    const res = await runApply(onApply, { x: p.x, y: p.y, z: p.z })
+    setBusy(false)
+    if (!res.ok) {
+      setErr(true)
+      setMsg(tr('Nicht übernommen: {0}', apiError(res.error)))
+      return
+    }
     setMsg(tr('✓ Übernommen: X {0} · Y {1} · Z {2}', p.x, p.y, p.z))
-    setErr(false)
   }
 
   const homed = String(pos?.homed_axes ?? '').toLowerCase()
@@ -91,11 +114,11 @@ export default function TeachIn({
     <div className="rounded-xl border border-blue-800/50 bg-blue-950/10 p-3 space-y-3">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-sm font-medium text-blue-200">{tr('📐 Einmessen')}{title ? ` — ${title}` : ''}</p>
+          <p className="text-sm font-medium text-blue-200"><Icon name="ruler" /> {tr('Einmessen')}{title ? ` — ${title}` : ''}</p>
           {hint && <p className="text-[11px] text-surface-500 mt-0.5">{hint}</p>}
         </div>
         {onClose && (
-          <button onClick={onClose} className="text-surface-600 hover:text-surface-300 text-sm shrink-0">✕</button>
+          <button onClick={onClose} aria-label={tr('Schließen')} className="hit text-surface-600 hover:text-surface-300 text-sm shrink-0">✕</button>
         )}
       </div>
 
@@ -113,7 +136,7 @@ export default function TeachIn({
           </span>
         ))}
         <button onClick={readPos} title={tr('Position neu lesen')}
-          className="ml-auto text-xs text-blue-400 hover:text-blue-300">↻</button>
+          aria-label={tr('Position neu lesen')} className="hit ml-auto text-xs text-blue-400 hover:text-blue-300">↻</button>
       </div>
 
       {/* Schrittweite */}
@@ -121,7 +144,7 @@ export default function TeachIn({
         <span className="text-[11px] text-surface-500 mr-1">{tr('Schritt')}</span>
         {STEPS_MM.map(s => (
           <button key={s} onClick={() => setStep(s)}
-            className={`text-xs px-1.5 py-0.5 rounded border ${
+            aria-pressed={step === s} className={`hit text-xs px-1.5 py-0.5 rounded border ${
               step === s ? 'border-blue-600 bg-blue-950/40 text-blue-300'
                          : 'border-surface-700 text-surface-500 hover:text-surface-300'}`}>
             {s}
@@ -148,8 +171,8 @@ export default function TeachIn({
 
       <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-surface-700">
         {onApproach && (
-          <button onClick={approach} disabled={busy}
-            className="btn btn-ghost btn-sm text-xs disabled:opacity-40">{tr('→ Position anfahren')}</button>
+          <HoldButton onConfirm={approach} disabled={busy}
+            hint={tr('Der OTTOeject-Arm fährt sofort los. Arbeitsbereich vorher prüfen.')}>{tr('→ Position anfahren')}</HoldButton>
         )}
         <button onClick={apply} disabled={busy || !pos}
           className="btn btn-primary btn-sm text-xs disabled:opacity-40">

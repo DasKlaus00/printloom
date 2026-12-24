@@ -1,13 +1,10 @@
-/* Seitenleiste eingeklappt? (seit v1.1.69)
-   Gespeichert wird nur eine ausdrückliche Wahl (Knopf oben links), wie bei der
-   Darstellung (theme.js): '1' eingeklappt, '0' offen. Ohne Wahl richtet sie sich nach
-   dem Platz: unter 1280 px eingeklappt. Bis v1.1.68 war sie ohne Wahl immer offen,
-   und auf einem 1024er-Bildschirm blieben der Seite rund 800 px. */
+/* Leiste schmal (Symbol über Text) oder breit (Symbol neben Text)?
+   Unter 1280 px immer schmal, darüber breit, außer man wählt schmal. Kein Bereich
+   verschwindet dabei: Symbol UND Text stehen in beiden Formen (Design 06). Gespeichert
+   wird nur eine ausdrückliche Wahl. */
 export const NAV_KEY = 'ottomat3d_nav_compact'
 export const NAV_AUTO_MAX = 1279
 
 export function navCompact(stored, width) {
-  if (stored === '1') return true
-  if (stored === '0') return false
-  return width <= NAV_AUTO_MAX
+  return width <= NAV_AUTO_MAX || stored === '1'
 }

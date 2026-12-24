@@ -15,7 +15,7 @@ describe('Seitenkopf', () => {
         const p = path.join(dir, e.name)
         if (e.isDirectory()) walk(p)
         else if (/\.jsx$/.test(e.name) && e.name !== 'PageHeader.jsx'
-                 && fs.readFileSync(p, 'utf8').includes('text-[1.45rem]')) funde.push(e.name)
+                 && fs.readFileSync(p, 'utf8').includes('font-display text-[2rem]')) funde.push(e.name)
       }
     }
     walk(SRC)

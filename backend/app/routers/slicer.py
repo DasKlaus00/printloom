@@ -13,12 +13,13 @@ from __future__ import annotations
 import logging
 import os
 import re
+import struct
 import tempfile
 import zipfile
 import zlib
 from collections import OrderedDict
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -99,20 +100,25 @@ async def _receive(request: Request, dest: Path) -> int:
             raise HTTPException(413, "Datei zu groß")
         out.write(data)
 
-    with open(dest, "wb") as out:
-        async for chunk in request.stream():
-            if not inflate:
-                _write(chunk)
-                continue
-            # In begrenzten Stücken entpacken: ein winziger, präparierter Block darf
-            # nicht erst komplett im Speicher aufgehen, bevor MAX_BYTES greift.
-            data = inflate.decompress(chunk, _CHUNK)
-            while data:
-                _write(data)
-                data = inflate.decompress(inflate.unconsumed_tail, _CHUNK) \
-                    if inflate.unconsumed_tail else b""
-        if inflate:
-            _write(inflate.flush())
+    try:
+        with open(dest, "wb") as out:
+            async for chunk in request.stream():
+                if not inflate:
+                    _write(chunk)
+                    continue
+                # In begrenzten Stücken entpacken: ein winziger, präparierter Block darf
+                # nicht erst komplett im Speicher aufgehen, bevor MAX_BYTES greift.
+                data = inflate.decompress(chunk, _CHUNK)
+                while data:
+                    _write(data)
+                    data = inflate.decompress(inflate.unconsumed_tail, _CHUNK) \
+                        if inflate.unconsumed_tail else b""
+            if inflate:
+                _write(inflate.flush())
+    except zlib.error:
+        raise HTTPException(400, "Datei beschädigt (gzip nicht lesbar)")
+    if inflate and not inflate.eof:
+        raise HTTPException(400, "Datei unvollständig übertragen")
     if total == 0:
         raise HTTPException(400, "Leere Datei")
     return total
@@ -130,7 +136,7 @@ def _analyze(path: str, ftype: str, plate, ams_raw: dict, x_max: Optional[float]
     else:
         try:
             crash = crash_check.scan_file(path, ftype, plate, x_max)
-        except (OSError, zipfile.BadZipFile, ValueError) as e:
+        except (OSError, ValueError) as e:       # ein beschädigtes Archiv meldet _store_upload
             logger.warning(f"Crash check not possible ({os.path.basename(path)}): {e}")
     # Kein G-code gefunden oder Datei unlesbar: „nicht geprüft", nicht „ok". Bis
     # v1.1.54 meldete das Plugin dann „keine Kollisionsgefahr".
@@ -222,28 +228,42 @@ def _hold_reason(checks: list) -> Optional[str]:
     return None
 
 
-async def _store_upload(request: Request, name: str, ftype: str, queue: bool) -> dict:
-    """Datei speichern, prüfen, dann (falls erlaubt) einreihen. Erst prüfen: Bis
-    v1.1.54 wurde vor dem Check eingereiht."""
+# Was zipfile und zlib bei beschädigten oder verschlüsselten Archiven werfen.
+_DAMAGED = (zipfile.BadZipFile, zlib.error, EOFError, struct.error, NotImplementedError, RuntimeError)
+
+
+async def _store_upload(request: Request, name: str, ftype: str, queue: bool,
+                        still_allowed: Callable[[], None] = lambda: None) -> dict:
+    """Datei speichern, prüfen, eintragen, dann (falls erlaubt) einreihen. Scheitert etwas
+    vor dem Eintragen, bleibt nichts liegen (bis v1.1.93 blieb eine beschädigte Datei in der
+    Bibliothek). `still_allowed` wirft, wenn die Erlaubnis inzwischen entzogen ist."""
     from app.routers import autofarm, files
     dest = files.new_upload_path(name)
     try:
         size = await _receive(request, dest)
         await run_in_threadpool(print_file.zip_guard, str(dest))
+        units = await run_in_threadpool(_units, str(dest), ftype)
+        checks = await run_in_threadpool(_analyze_units, str(dest), ftype, units)
+        still_allowed()
+    except _DAMAGED as e:
+        dest.unlink(missing_ok=True)
+        logger.warning(f"Upload not readable: {e}")
+        raise HTTPException(400, "Datei beschädigt oder verschlüsselt — nicht lesbar")
     except ValueError as e:
         dest.unlink(missing_ok=True)
         raise HTTPException(400, str(e))
-    except Exception:
+    except BaseException:                    # auch Abbruch, wenn der Server herunterfährt
         dest.unlink(missing_ok=True)
         raise
     db = SessionLocal()
     try:
         row = files.register_upload(db, dest, name, size)
         file_id, file_name = row.id, row.original_filename
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
     finally:
         db.close()
-    units = await run_in_threadpool(_units, str(dest), ftype)
-    checks = await run_in_threadpool(_analyze_units, str(dest), ftype, units)
     held = _hold_reason(checks) if queue else None
     job_ids = await autofarm.add_library_jobs(file_id, file_name, units) \
         if queue and not held else []

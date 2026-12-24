@@ -1,20 +1,28 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react'
-import { PageTitle } from '../components/PageHeader'
+import PageHeader from '../components/PageHeader'
 import { apiError } from '../services/apiError'
 import { useLanguage, trProblem } from '../services/i18n'
 import { controlService, rackManagerService, deviceService, printerService,
          autofarmService } from '../services/api'
-import { confirmDialog } from '../services/confirm'
+import { askChoice } from '../services/choice'
+import HoldButton from '../components/HoldButton'
+import { grabFromMagazine as takePlate } from '../services/magazineGrab'
+import Switch from '../components/Switch'
+import GlideTabs from '../components/GlideTabs'
 import { useMotionLock } from '../services/motionLock'
 import { saveGeometry } from '../services/geometryClient'
-import { numOrNull, invalidFields } from '../services/geometryDraft'
-import { withConfirmReset, reconcilePrinters, adoptBlock } from '../services/printerBlocks'
+import { numOrNull, invalidFields, mergeOntoLoaded } from '../services/geometryDraft'
+import { withConfirmReset, reconcilePrinters, adoptBlock, setPrinterOverride } from '../services/printerBlocks'
+import { createSerialQueue } from '../services/serialQueue'
 import { findPrinter } from '../services/printers'
 import { PrinterBadge } from '../components/PrinterBadge'
 import TeachIn from '../components/TeachIn'
 import MoonrakerPrinterPanel from '../components/MoonrakerPrinterPanel'
 import FarmRail from '../components/FarmRail'
 import { isFarmPrinter } from '../services/farmPrinter'
+import Icon from '../components/Icon'
+import DryRun from '../components/DryRun'
+import BusyButton from '../components/BusyButton'
 
 /* ── Drucker-Tab ────────────────────────────────────────────────────────────────
    Der ganze Aufbau auf EINER Seite, von oben nach unten: erst die Schiene (was steht
@@ -57,13 +65,14 @@ function NumField({ label, hint, value, onChange }) {
   )
 }
 
-function Toggle({ on, onClick, color = 'bg-blue-600' }) {
-  return (
-    <button type="button" onClick={onClick}
-      className={`relative w-9 h-5 rounded-full transition-colors shrink-0 ${on ? color : 'bg-surface-700'}`}>
-      <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${on ? 'translate-x-4' : 'translate-x-0'}`} />
-    </button>
+/* Drei Zustände: Meldet der Drucker den Wert nicht, gibt es keinen Schalter.
+   Eigene Komponente, damit der Schalter beim Neuzeichnen derselbe bleibt. */
+function TriState({ value, onToggle, disabled, label }) {
+  const { tr } = useLanguage()
+  if (value == null) return (
+    <span className="text-[10px] text-surface-600 w-[52px] text-center shrink-0" title={tr('Drucker hat diesen Wert noch nicht gemeldet')}>—</span>
   )
+  return <Switch on={!!value} disabled={disabled} label={label} onChange={onToggle} />
 }
 
 /* Ausklappbarer Abschnitt — die Seite ist einspaltig und wird sonst zu lang.
@@ -72,7 +81,7 @@ function Section({ id, title, subtitle, badge, open, onToggle, children, tone = 
   const { tr } = useLanguage()
   return (
     <div id={id} className={`card p-3 space-y-2 ${tone}`}>
-      <button onClick={onToggle} className="w-full flex items-center justify-between text-left gap-2">
+      <button onClick={onToggle} className="w-full min-h-[var(--hit-sm)] flex items-center justify-between text-left gap-2">
         <span className="min-w-0">
           <span className="text-sm font-medium text-surface-200 flex items-center gap-2 flex-wrap">
             {title}{badge}
@@ -141,16 +150,6 @@ function StressTest({ open, onToggle, busy }) {
 
   const start = async () => {
     const anzahl = plan?.moves?.length ?? 0
-    const ok = await confirmDialog({
-      title: tr('Stresstest starten?'),
-      message: mitDrucker
-        ? tr('{0} Platte(n) werden aus den Magazinen geholt, jede einzeln auf den Drucker gelegt, wieder heruntergenommen und dann in ein freies Fach gelegt — geschätzt {1}. Das Bett fährt vorher auf Z200; im Drucker darf nichts liegen. Danach sind die Magazine LEER und die Platten liegen verstreut; zurückräumen ist Handarbeit. Der Arm fährt durchgehend: steht jemand in der Anlage oder liegt etwas im Weg, jetzt nicht starten.',
-                  anzahl, dauerText(plan?.seconds, tr))
-        : tr('{0} Platte(n) werden aus den Magazinen geholt und über die freien Fächer verteilt — geschätzt {1}. Danach sind die Magazine LEER und die Platten liegen verstreut; zurückräumen ist Handarbeit. Der Arm fährt durchgehend: steht jemand in der Anlage oder liegt etwas im Weg, jetzt nicht starten.',
-                  anzahl, dauerText(plan?.seconds, tr)),
-      danger: true,
-    })
-    if (!ok) return
     try {
       const r = await autofarmService.stressStart({ include_printer: mitDrucker })
       // Gefahren wird der Wurf, den der Start zurückgibt — nicht der aus der
@@ -167,8 +166,13 @@ function StressTest({ open, onToggle, busy }) {
   }
 
   const anzahl = plan?.moves?.length ?? 0
+  const folge = mitDrucker
+    ? tr('{0} Platte(n) werden aus den Magazinen geholt, jede einzeln auf den Drucker gelegt, wieder heruntergenommen und dann in ein freies Fach gelegt — geschätzt {1}. Das Bett fährt vorher auf Z200; im Drucker darf nichts liegen. Danach sind die Magazine LEER und die Platten liegen verstreut; zurückräumen ist Handarbeit. Der Arm fährt durchgehend: steht jemand in der Anlage oder liegt etwas im Weg, jetzt nicht starten.',
+         anzahl, dauerText(plan?.seconds, tr))
+    : tr('{0} Platte(n) werden aus den Magazinen geholt und über die freien Fächer verteilt — geschätzt {1}. Danach sind die Magazine LEER und die Platten liegen verstreut; zurückräumen ist Handarbeit. Der Arm fährt durchgehend: steht jemand in der Anlage oder liegt etwas im Weg, jetzt nicht starten.',
+         anzahl, dauerText(plan?.seconds, tr))
   return (
-    <Section id="sec-stress" title={tr('🏋 Stresstest (Dauerlauf)')}
+    <Section id="sec-stress" title={<><Icon name="weight" /> {tr('Stresstest (Dauerlauf)')}</>}
       badge={laeuft
         ? <span className="badge badge-blue">{tr('{0}/{1}', state.done ?? 0, state.total ?? 0)}</span>
         : anzahl > 0
@@ -254,16 +258,21 @@ function StressTest({ open, onToggle, busy }) {
       )}
       {msg && <p className="text-[11px] text-amber-400">{msg}</p>}
 
+      {busy && !laeuft && (
+        <p className="text-[11px] text-amber-300">{tr('Start gesperrt: Gerade läuft eine Bewegung.')}</p>
+      )}
+
       <div className="flex items-center gap-2 flex-wrap">
         {laeuft ? (
           <button onClick={stopp} className="btn btn-danger btn-sm text-xs">
             {tr('■ Stoppen')}
           </button>
         ) : (
-          <button onClick={start} disabled={busy || anzahl === 0}
-            className="btn btn-primary btn-sm text-xs disabled:opacity-50">
+          <HoldButton onConfirm={start} disabled={busy || anzahl === 0} hint={folge}
+            targetKey={`stress:${mitDrucker}:${(plan?.moves || []).map(x => `${x.from}-${x.to}`).join()}`}
+            className="btn btn-primary btn-sm">
             {tr('▶ Stresstest starten')}
-          </button>
+          </HoldButton>
         )}
         <button onClick={ladePlan} disabled={laeuft}
           className="btn btn-ghost btn-sm text-xs disabled:opacity-50">{tr('↻ Neu würfeln')}</button>
@@ -305,17 +314,18 @@ function OpCard({ op, icon, title, fields = [], extra, note, busy, gcodeOn, onTe
   return (
     <div className={`card p-3 space-y-2.5 ${showGcode ? 'border-blue-700/50' : ''}`}>
       <div className="flex items-center justify-between gap-2">
-        <p className="text-sm font-medium text-surface-200 min-w-0 truncate">{icon} {title}</p>
+        <p className="text-sm font-medium text-surface-200 min-w-0 truncate"><Icon name={icon} /> {title}</p>
         <div className="flex items-center gap-1.5 shrink-0">
           <SpeedSelect value={speedVal} onChange={v => onSpeed(op, v)} />
           {/* Einmessen statt Zahlen raten: anfahren, mit den Pfeilen justieren,
               „Hierher übernehmen" schreibt die Ist-Position in die Felder. */}
           {onTeach && (
             <button onClick={() => onTeach(op)} disabled={busy} title={tr('Position einmessen')}
-              className="btn btn-ghost btn-sm text-xs disabled:opacity-50">📐</button>
+              aria-label={tr('Position einmessen')}
+              className="btn btn-ghost btn-sm"><Icon name="ruler" /></button>
           )}
-          <button onClick={() => onTest(op, tr('{0}…', title), extra)} disabled={busy}
-            className="btn btn-secondary btn-sm text-xs disabled:opacity-50">{tr('▶ Test')}</button>
+          <HoldButton onConfirm={() => onTest(op, tr('{0}…', title), extra)} disabled={busy} targetKey={op}
+            hint={tr('Der OTTOeject-Arm fährt sofort los. Arbeitsbereich vorher prüfen.')}>{tr('▶ Test')}</HoldButton>
         </div>
       </div>
 
@@ -325,7 +335,8 @@ function OpCard({ op, icon, title, fields = [], extra, note, busy, gcodeOn, onTe
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
             <span className="text-[10px] text-blue-300">{tr('⚙ Eigener G-code — Werte werden ignoriert')}</span>
-            <button onClick={() => onClearGcode(op)} className="text-xs text-surface-500 hover:text-surface-300">{tr('✕ zurück zu Werten')}</button>
+            <HoldButton onConfirm={() => onClearGcode(op)} targetKey={op}
+              hint={tr('Der eigene G-code geht verloren.')}>{tr('✕ zurück zu Werten')}</HoldButton>
           </div>
           <textarea value={gval} onChange={e => onChangeGcode(op, e.target.value)} spellCheck={false} rows={8}
             className="w-full text-[11px] leading-snug font-mono bg-surface-900/70 border border-surface-700/60 rounded-lg p-2 whitespace-pre" />
@@ -347,14 +358,14 @@ function OpCard({ op, icon, title, fields = [], extra, note, busy, gcodeOn, onTe
             </div>
           ) : (note && <p className="text-[10px] text-surface-500">{note}</p>)}
           {fields.length > 0 && note && <p className="text-[10px] text-surface-600">{note}</p>}
-          <button onClick={() => onLoadGcode(op, extra)} className="text-xs text-blue-400 hover:text-blue-300">
+          <button onClick={() => onLoadGcode(op, extra)} className="hit text-xs text-blue-400 hover:text-blue-300">
             {tr('⚙ Eigenen G-code bearbeiten (Feinjustage)')}
           </button>
         </>
       )}
 
       <label className="flex items-center gap-2 cursor-pointer select-none pt-1 border-t border-surface-700">
-        <Toggle on={!!gcodeOn} onClick={() => onToggle(op)} color="bg-emerald-600" />
+        <Switch on={!!gcodeOn} onChange={() => onToggle(op)} label={`${tr('Farm nutzt diese Position (aus → Geräte-Macro)')} — ${title}`} />
         <span className={`text-[11px] ${gcodeOn ? 'text-emerald-300' : 'text-surface-500'}`}>
           {gcodeOn ? tr('Farm nutzt diese Position ✓') : tr('Farm nutzt diese Position (aus → Geräte-Macro)')}
         </span>
@@ -441,14 +452,6 @@ function PrinterSettingsPanel({ deviceId, printerName, canCalibrate }) {
     } finally { setCalibBusy(false) }
   }
 
-  const TriState = ({ value, onToggle, disabled }) => (
-    value == null ? (
-      <span className="text-[10px] text-surface-600 w-9 text-center shrink-0" title={tr('Drucker hat diesen Wert noch nicht gemeldet')}>—</span>
-    ) : (
-      <Toggle on={!!value} onClick={() => !disabled && onToggle(!value)} color="bg-emerald-600" />
-    )
-  )
-
   return (
     <div className="rounded-lg border border-surface-700 bg-surface-900/40 p-3 space-y-2">
       <button onClick={() => setOpen(o => !o)} className="w-full flex items-center justify-between text-left">
@@ -473,14 +476,14 @@ function PrinterSettingsPanel({ deviceId, printerName, canCalibrate }) {
           <div className="space-y-1.5">
             <p className="text-[11px] font-medium text-surface-300">{tr('Erkennung (Kamera / KI)')}</p>
             {XCAM_SETTINGS.map(row => (
-              <div key={row.key} className="flex items-start gap-2">
-                <TriState value={s?.[row.key]} disabled={busy === row.key}
+              <label key={row.key} className="flex items-start gap-2 min-h-[44px] cursor-pointer">
+                <TriState value={s?.[row.key]} disabled={busy === row.key} label={tr(row.label)}
                   onToggle={v => apply(row.key, v)} />
-                <div className="min-w-0">
-                  <p className="text-[11px] text-surface-300">{tr(row.label)}</p>
-                  <p className="text-[10px] text-surface-600">{tr(row.desc)}</p>
-                </div>
-              </div>
+                <span className="min-w-0">
+                  <span className="block text-[11px] text-surface-300">{tr(row.label)}</span>
+                  <span className="block text-[10px] text-surface-600">{tr(row.desc)}</span>
+                </span>
+              </label>
             ))}
           </div>
 
@@ -488,32 +491,28 @@ function PrinterSettingsPanel({ deviceId, printerName, canCalibrate }) {
           <div className="pt-2 border-t border-surface-700 space-y-2">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-[11px] text-surface-400">{tr('Druckgeschwindigkeit')}</span>
-              {SPEED_OPTIONS.map(o => (
-                <button key={o.lvl} onClick={() => apply('speed_level', o.lvl)} disabled={busy === 'speed_level'}
-                  className={`text-xs px-2 py-1 rounded border transition-colors disabled:opacity-50 ${
-                    s?.speed_level === o.lvl ? 'border-blue-600 bg-blue-950/40 text-blue-300'
-                                             : 'border-surface-700 text-surface-500 hover:text-surface-300'}`}>
-                  {tr(o.label)}
-                </button>
-              ))}
+              <GlideTabs label={tr('Druckgeschwindigkeit')} value={s?.speed_level}
+                className={busy === 'speed_level' ? 'opacity-50 pointer-events-none' : ''}
+                options={SPEED_OPTIONS.map(o => ({ id: o.lvl, label: tr(o.label) }))}
+                onChange={lvl => { if (busy !== 'speed_level') apply('speed_level', lvl) }} />
               {s?.speed_level == null && <span className="text-[10px] text-surface-600">{tr('(aktuell unbekannt)')}</span>}
             </div>
-            <div className="flex items-start gap-2">
-              <TriState value={s?.auto_recovery} disabled={busy === 'auto_recovery'}
+            <label className="flex items-start gap-2 min-h-[44px] cursor-pointer">
+              <TriState value={s?.auto_recovery} disabled={busy === 'auto_recovery'} label={tr('Auto-Recovery bei Schrittverlust')}
                 onToggle={v => apply('auto_recovery', v)} />
-              <div>
-                <p className="text-[11px] text-surface-300">{tr('Auto-Recovery bei Schrittverlust')}</p>
-                <p className="text-[10px] text-surface-600">{tr('Druckt nach einem Schrittverlust weiter statt abzubrechen.')}</p>
-              </div>
-            </div>
-            <div className="flex items-start gap-2">
-              <TriState value={s?.chamber_light} disabled={busy === 'chamber_light'}
+              <span>
+                <span className="block text-[11px] text-surface-300">{tr('Auto-Recovery bei Schrittverlust')}</span>
+                <span className="block text-[10px] text-surface-600">{tr('Druckt nach einem Schrittverlust weiter statt abzubrechen.')}</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 min-h-[44px] cursor-pointer">
+              <TriState value={s?.chamber_light} disabled={busy === 'chamber_light'} label={tr('Kammerlicht')}
                 onToggle={v => apply('chamber_light', v)} />
-              <div>
-                <p className="text-[11px] text-surface-300">{tr('Kammerlicht')}</p>
-                <p className="text-[10px] text-surface-600">{tr('Beleuchtung im Bauraum (wird für die Kamera automatisch eingeschaltet).')}</p>
-              </div>
-            </div>
+              <span>
+                <span className="block text-[11px] text-surface-300">{tr('Kammerlicht')}</span>
+                <span className="block text-[10px] text-surface-600">{tr('Beleuchtung im Bauraum (wird für die Kamera automatisch eingeschaltet).')}</span>
+              </span>
+            </label>
             {(s?.nozzle_diameter || s?.nozzle_type) && (
               <p className="text-[10px] text-surface-600 font-mono">
                 {tr('Düse')}: {s.nozzle_type || '?'} · {s.nozzle_diameter || '?'} mm
@@ -538,10 +537,10 @@ function PrinterSettingsPanel({ deviceId, printerName, canCalibrate }) {
                   </label>
                 ))}
               </div>
-              <button onClick={runCalibration} disabled={calibBusy || !calib.length}
-                className="btn btn-secondary btn-sm text-xs disabled:opacity-50">
+              <HoldButton onConfirm={runCalibration} disabled={calibBusy || !calib.length} targetKey={`calib:${calib.join()}`}
+                hint={tr('Der Drucker startet die Kalibrierung und bewegt sich.')}>
                 {calibBusy ? tr('Starte…') : tr('▶ Kalibrierung starten')}
-              </button>
+              </HoldButton>
             </div>
           )}
           {canCalibrate === false && (
@@ -554,7 +553,7 @@ function PrinterSettingsPanel({ deviceId, printerName, canCalibrate }) {
             <p className={`text-[11px] font-mono ${msg.err ? 'text-red-400' : 'text-emerald-400'}`}>{msg.text}</p>
           )}
           <div className="flex items-center gap-2">
-            <button onClick={load} className="text-xs text-blue-400 hover:text-blue-300">{tr('⟳ Zustand neu lesen')}</button>
+            <button onClick={load} className="hit text-xs text-blue-400 hover:text-blue-300">{tr('⟳ Zustand neu lesen')}</button>
             <span className="text-[10px] text-surface-600">
               {tr('„—" = der Drucker hat den Wert noch nicht gemeldet. Nicht jedes Modell unterstützt jede Option.')}
             </span>
@@ -572,20 +571,20 @@ function BedControls({ dev, busy, onGcode }) {
   const [z, setZ] = useState(200)
   return (
     <div className="flex items-center gap-2 flex-wrap rounded-lg border border-surface-700 bg-surface-900/40 p-2.5">
-      <span className="text-[11px] text-surface-400">{tr('🖨 Druckbett')}</span>
+      <span className="text-[11px] text-surface-400"><Icon name="printer" /> {tr('Druckbett')}</span>
       <label className="flex items-center gap-1">
         <span className="text-[10px] text-surface-500">Z</span>
         <input type="number" step="10" value={z} onChange={e => setZ(e.target.value)}
           disabled={busy} className="w-16 font-mono text-[11px] h-8 py-0 px-2" />
       </label>
-      <button onClick={() => onGcode(dev.id, `G90\nG1 Z${Math.round(num(z, 200))} F3000`,
+      <HoldButton onConfirm={() => onGcode(dev.id, `G90
+G1 Z${Math.round(num(z, 200))} F3000`,
                                      tr('Drucker-Bett → Z{0}', Math.round(num(z, 200))))}
-        disabled={busy} className="btn btn-secondary btn-sm text-xs disabled:opacity-50">{tr('▶ Bett fahren')}</button>
+        disabled={busy} targetKey={`bed:${dev.id}:${z}`} hint={tr('Das Bett des Druckers fährt.')}>{tr('▶ Bett fahren')}</HoldButton>
       <button onClick={() => setZ(200)} title={tr('Auf Ladeposition Z200 setzen')}
-        className="text-xs text-blue-400 hover:text-blue-300">{tr('= Z200')}</button>
-      <button onClick={() => onGcode(dev.id, 'G28', tr('Drucker-Bett homen'))} disabled={busy}
-        title={tr('G28 an den Drucker — referenziert die Achsen neu')}
-        className="btn btn-secondary btn-sm text-xs disabled:opacity-50">{tr('⌂ Bett homen')}</button>
+        className="hit text-xs text-blue-400 hover:text-blue-300">{tr('= Z200')}</button>
+      <HoldButton onConfirm={() => onGcode(dev.id, 'G28', tr('Drucker-Bett homen'))} disabled={busy} targetKey={`bedhome:${dev.id}`}
+        hint={tr('G28 an den Drucker — referenziert die Achsen neu')}>{tr('⌂ Bett homen')}</HoldButton>
       <span className="text-[10px] text-surface-600">{tr('Z200 = Ladeposition für den Platten-Wechsel. Drucker muss idle sein.')}</span>
     </div>
   )
@@ -696,7 +695,7 @@ function PrinterSection({ p, index, dev, open, onToggle, onPatch,
       )}
       <div className="flex items-center gap-2 flex-wrap">
         <label className="flex items-center gap-2 cursor-pointer select-none">
-          <Toggle on={!!p.enclosed} onClick={() => onPatch({ enclosed: !p.enclosed })} />
+          <Switch on={!!p.enclosed} onChange={v => onPatch({ enclosed: v })} label={tr('Geschlossen (mit Tür)')} />
           <span className="text-[11px] text-surface-400">{tr('Geschlossen (mit Tür)')}</span>
         </label>
         {p.enclosed && !hasDoor && (
@@ -704,21 +703,20 @@ function PrinterSection({ p, index, dev, open, onToggle, onPatch,
              Tür 104/103). Das ist ein Anfang zum Einmessen, kein fertiger Wert. */
           <button onClick={() => onPatch({ door: { open: { x: r1(num(p.eject?.x) - 321), y: 319, z: 105, d: 370 },
                                                    close: { x: r1(num(p.eject?.x) - 322), y: 322, z: 105, d: 375 } } })}
-            className="text-xs text-blue-400 hover:text-blue-300">{tr('+ Tür-Positionen anlegen')}</button>
+            className="hit text-xs text-blue-400 hover:text-blue-300">{tr('+ Tür-Positionen anlegen')}</button>
         )}
         {hasDoor && (
-          <button onClick={() => onPatch({ door: null })}
-            className="text-xs text-surface-500 hover:text-red-400">{tr('Tür-Positionen entfernen')}</button>
+          <HoldButton onConfirm={() => onPatch({ door: null })}
+            hint={tr('Die eingemessenen Tür-Positionen gehen verloren.')}>{tr('Tür-Positionen entfernen')}</HoldButton>
         )}
         {model?.preset && (
-          <button onClick={() => onPatch({ __preset: model.preset })}
-            title={tr('Y/Z und Tür-Form der Modell-Vorlage übernehmen; die eingemessene X bleibt')}
-            className="text-xs text-blue-400 hover:text-blue-300">{tr('⤓ Werte aus Modell-Vorlage')}</button>
+          <HoldButton onConfirm={() => onPatch({ __preset: model.preset })} targetKey={p.id}
+            hint={tr('Überschreibt die eingemessenen Y/Z- und Tür-Werte; die eingemessene X bleibt.')}>{tr('⤓ Werte aus Modell-Vorlage')}</HoldButton>
         )}
       </div>
       {p.model && !model?.preset && (
         <p className="text-[10px] text-surface-500">
-          {tr('Für dieses Modell gibt es keine fertige Vorlage — die Positionen einmessen (📐 an jeder Karte).')}
+          {tr('Für dieses Modell gibt es keine fertige Vorlage — die Positionen einmessen (Lineal-Taste an jeder Karte).')}
         </p>
       )}
       {dev == null && (
@@ -730,16 +728,16 @@ function PrinterSection({ p, index, dev, open, onToggle, onPatch,
       {/* Positionen */}
       <div className="grid gap-3 md:grid-cols-2">
         {hasDoor && (
-          <OpCard op="open_door" icon="🚪" title={tr('Tür öffnen')} {...opProps('open_door')}
+          <OpCard op="open_door" icon="door" title={tr('Tür öffnen')} {...opProps('open_door')}
             note={tr('X/Y/Z = ERSTER Fahrpunkt der Bewegung. Der Rest der Türbewegung folgt daraus (Pin = Bogenradius).')}
             fields={doorFields('open')} />
         )}
         {hasDoor && (
-          <OpCard op="close_door" icon="🚪" title={tr('Tür schließen')} {...opProps('close_door')}
+          <OpCard op="close_door" icon="door" title={tr('Tür schließen')} {...opProps('close_door')}
             note={tr('X/Y/Z = ERSTER Fahrpunkt (dort greift der Arm die OFFENE Tür — Bogen-Seite). Die Schließform folgt automatisch (Pin = Bogenradius).')}
             fields={doorFields('close')} />
         )}
-        <OpCard op="move_to_printer" icon="➡" title={tr('Vor Drucker fahren')} {...opProps('move_to_printer')}
+        <OpCard op="move_to_printer" icon="arrowRight" title={tr('Vor Drucker fahren')} {...opProps('move_to_printer')}
           onTeach={onTeach}
           teachNode={teachOp === `${p.id}:move` && (
             <TeachIn title={tr('Anfahr-Position')} axes={['x', 'y', 'z']}
@@ -753,7 +751,7 @@ function PrinterSection({ p, index, dev, open, onToggle, onPatch,
             value: (p.move || p.eject || {})[ax],
             onChange: v => onPatch({ move: { ...(p.move || p.eject || {}), [ax]: v } }),
           }))} />
-        <OpCard op="eject" icon="⬆" title={tr('Platte auswerfen')} {...opProps('eject')}
+        <OpCard op="eject" icon="arrowUp" title={tr('Platte auswerfen')} {...opProps('eject')}
           onTeach={onTeach}
           teachNode={teachOp === `${p.id}:eject` && (
             <TeachIn title={tr('Auswurf-Start')} axes={['x', 'y', 'z']}
@@ -762,7 +760,7 @@ function PrinterSection({ p, index, dev, open, onToggle, onPatch,
               onApply={pos => onTeachApply('eject', pos)} onClose={onTeachClose} />
           )}
           fields={xyz('eject')} />
-        <OpCard op="place" icon="⬇" title={tr('Platte einlegen (Place)')} {...opProps('place')}
+        <OpCard op="place" icon="arrowDown" title={tr('Platte einlegen (Place)')} {...opProps('place')}
           onTeach={onTeach}
           teachNode={teachOp === `${p.id}:load` && (
             <TeachIn title={tr('Einlege-Position')} axes={['x', 'y', 'z']}
@@ -852,8 +850,8 @@ function RackSection({ nr, geo, open, onToggle, onPatch, printers, slots, magazi
       {/* Einmessen + Test */}
       <div className="flex items-center justify-between pt-1 border-t border-surface-700">
         <span className="text-[11px] text-surface-500">{tr('Einmessen & Test')}</span>
-        <button onClick={onTeach} className="text-xs text-blue-400 hover:text-blue-300">
-          {teachOn ? tr('✕ Einmessen schließen') : tr('📐 Regal einmessen')}
+        <button onClick={onTeach} className="hit text-xs text-blue-400 hover:text-blue-300">
+          {teachOn ? tr('✕ Einmessen schließen') : <><Icon name="ruler" /> {tr('Regal einmessen')}</>}
         </button>
       </div>
       {teachOn && (
@@ -868,20 +866,21 @@ function RackSection({ nr, geo, open, onToggle, onPatch, printers, slots, magazi
           <input type="number" min={1} max={magazineSlot || slots} value={slot}
             onChange={e => setSlot(+e.target.value)} className="w-16 text-sm font-mono mt-0.5" />
         </label>
-        <button onClick={() => onTest('approach', tr('R{0} Fach {1} anfahren…', nr, slot), { rack: nr, slot })}
-          disabled={busy} className="btn btn-ghost btn-sm text-xs disabled:opacity-50">{tr('→ Anfahren')}</button>
-        <button onClick={() => onTest('grab', tr('Greifen…'), { rack: nr, slot })}
-          disabled={busy} className="btn btn-secondary btn-sm text-xs disabled:opacity-50">{tr('▶ Greifen testen')}</button>
-        <button onClick={() => onTest('store', tr('Ablegen…'), { rack: nr, slot })}
-          disabled={busy} className="btn btn-secondary btn-sm text-xs disabled:opacity-50">{tr('▶ Ablegen testen')}</button>
+        <HoldButton onConfirm={() => onTest('approach', tr('R{0} Fach {1} anfahren…', nr, slot), { rack: nr, slot })}
+          disabled={busy} targetKey={`approach:${nr}:${slot}`} hint={tr('Der OTTOeject-Arm fährt sofort los. Arbeitsbereich vorher prüfen.')}>{tr('→ Anfahren')}</HoldButton>
+        <HoldButton onConfirm={() => onTest('grab', tr('Greifen…'), { rack: nr, slot })}
+          disabled={busy} targetKey={`grab:${nr}:${slot}`} hint={tr('Der OTTOeject-Arm fährt sofort los. Arbeitsbereich vorher prüfen.')}>{tr('▶ Greifen testen')}</HoldButton>
+        <HoldButton onConfirm={() => onTest('store', tr('Ablegen…'), { rack: nr, slot })}
+          disabled={busy} targetKey={`store:${nr}:${slot}`} hint={tr('Der OTTOeject-Arm fährt sofort los. Arbeitsbereich vorher prüfen.')}>{tr('▶ Ablegen testen')}</HoldButton>
         {magazineSlot > 0 && (
-          <button onClick={onMagazine} disabled={busy || magazineCount <= 0}
-            className="btn btn-secondary btn-sm text-xs disabled:opacity-50 flex items-center gap-1.5"
+          <HoldButton onConfirm={onMagazine} disabled={busy || magazineCount <= 0} targetKey={`mag:${nr}`}
             title={magazineCount <= 0 ? tr('Magazin leer — Bestand unter Auto Farm → Regal setzen')
+                                      : tr('Platte aus Magazin R{0} holen (NOLIFT, Fach {1})', nr, magazineSlot)}
+            hint={magazineCount <= 0 ? tr('Magazin leer — Bestand unter Auto Farm → Regal setzen')
                                       : tr('Platte aus Magazin R{0} holen (NOLIFT, Fach {1})', nr, magazineSlot)}>
             <span>{tr('▶ Magazin')}</span>
             <span className={`font-mono text-[10px] px-1.5 py-0.5 rounded ${magazineCount > 0 ? 'bg-emerald-950/60 text-emerald-300' : 'bg-red-950/60 text-red-400'}`}>{magazineCount}</span>
-          </button>
+          </HoldButton>
         )}
       </div>
       <p className="text-[10px] text-surface-600">
@@ -892,7 +891,7 @@ function RackSection({ nr, geo, open, onToggle, onPatch, printers, slots, magazi
   )
 }
 
-export default function Drucker() {
+export default function Drucker({ setCurrentPage } = {}) {
   const { tr } = useLanguage()
 
   // ── Zustand: ein Block je Drucker, ein Block je Regal (Backend liefert beides
@@ -952,6 +951,7 @@ export default function Drucker() {
   const [draftErrors, setDraftErrors] = useState([])
   // Offene Rückfrage „verwaiste Positionen übernehmen?" (sperrt den Autosave).
   const [adoptAsk, setAdoptAsk] = useState(null)
+  const [adoptOpen, setAdoptOpen] = useState(false)   // Auswahl gerade offen
   const declinedAdopt = useRef(new Set())
   const armBusy = jog.busy || !!lock.arm
   const blocked = (reason) => { setJog({ busy: false, msg: reason, err: true }); return true }
@@ -1045,26 +1045,32 @@ export default function Drucker() {
     const { printers: next, adopt } = reconcilePrinters(printers, devices, seedPrinter,
                                                         { declined: declinedAdopt.current })
     if (next !== printers) setPrinters(next)
-    if (adopt.length) setAdoptAsk(adopt[0])
+    if (adopt.length) { setAdoptAsk(adopt[0]); setAdoptOpen(true) }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [devices, printers, devicesReady, adoptAsk])
 
   useEffect(() => {
-    if (!adoptAsk) return
+    if (!adoptAsk || !adoptOpen) return
     let vorbei = false
-    confirmDialog({
-      title: tr('Positionen übernehmen?'),
-      message: tr('Positionen von „{0}“ für „{1}“ übernehmen? Sie gehörten zu einem Gerät, das es nicht mehr gibt. „Abbrechen“ legt neue Positionen an, die eingemessen werden müssen.', adoptAsk.blockName, adoptAsk.deviceName),
-      confirmLabel: tr('Übernehmen'), danger: false,
-    }).then(ok => {
+    askChoice({
+      title: tr('Positionen eines früheren Geräts'),
+      message: tr('Zu „{0}“ gibt es Positionen, deren Gerät es nicht mehr gibt. Sie können für „{1}“ weiterverwendet werden.', adoptAsk.blockName, adoptAsk.deviceName),
+      options: [
+        { id: 'adopt', label: tr('Positionen von „{0}“ übernehmen', adoptAsk.blockName) },
+        { id: 'new', label: tr('Neue Positionen anlegen'), note: tr('Sie müssen danach eingemessen werden.') },
+      ],
+    }).then(choice => {
       if (vorbei) return
-      if (ok) setPrinters(ps => adoptBlock(ps, adoptAsk))
+      setAdoptOpen(false)
+      // Schließen ohne Wahl ist keine Antwort: nichts ändern, Speichern bleibt gesperrt.
+      if (choice !== 'adopt' && choice !== 'new') return
+      if (choice === 'adopt') setPrinters(ps => adoptBlock(ps, adoptAsk))
       else declinedAdopt.current.add(adoptAsk.deviceId)
       setAdoptAsk(null)
     })
     return () => { vorbei = true }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [adoptAsk])
+  }, [adoptAsk, adoptOpen])
 
   // Angezeigt (und gespeichert) wird ein Block je Gerät; ohne jedes Gerät genau einer,
   // damit sich die Anlage auch vor dem Anlegen des Druckers einmessen lässt.
@@ -1086,7 +1092,8 @@ export default function Drucker() {
   }, [shownPrinters, devicesReady])
 
   // ── Geometrie: EINE Quelle für Live-G-code UND (opt-in) die Farm ──
-  const geometry = useMemo(() => ({
+  const [loadedGeo, setLoadedGeo] = useState(null)
+  const geometry = useMemo(() => mergeOntoLoaded(loadedGeo, {
     printer_id: shownPrinters[0]?.preset || '',
     printer_name: shownPrinters[0]?.name || '',
     enclosed: !!shownPrinters[0]?.enclosed,
@@ -1137,7 +1144,7 @@ export default function Drucker() {
   }), [shownPrinters, rackGeo, rackList, storage, yPullback, useGcode, gcodeOverride,
        speedFactor, speedFactors, clampPush, gripper, magLift, magStoreZ, magRelease, magYClear,
        magStoreX, magYTravel, magYRetr, magMagLift, magMagClear, magYMin, magYBack,
-       limits, rackXTrim])
+       limits, rackXTrim, loadedGeo])
 
   // Persistenz: gespeicherte Geometrie beim Laden übernehmen (einmal), Änderungen debounced speichern
   const isMagnet = gripper === 'magnet'
@@ -1150,11 +1157,13 @@ export default function Drucker() {
   const rackPush = isMagnet ? 0 : num(clampPush, 30)
 
   const hydrated = useRef(false)
+  const saveQueue = useRef(createSerialQueue())
   useEffect(() => {
     controlService.getGeometry().then(r => {
       geomRev.current = r?.data?.revision
       const g = r?.data?.geometry
       if (!g) return
+      setLoadedGeo(g)   // Basis: Felder, die dieser Tab nicht führt, bleiben erhalten
       // Das Backend liefert die volle Form (ein Block je Drucker/Regal, absolute
       // Werte) — die Umrechnung des Alt-Modells passiert dort, an genau einer Stelle.
       setPrinters(Array.isArray(g.printers) && g.printers.length ? g.printers : [])
@@ -1203,16 +1212,18 @@ export default function Drucker() {
     setDraftErrors(bad)
     if (bad.length) return
     const t = setTimeout(() => {
-      saveGeometry(geometry, geomRev.current, 'drucker')
+      // Nacheinander: Ein PUT während eines laufenden trüge die alte Revision und
+      // bekäme 409 gegen die eigene Änderung.
+      saveQueue.current.run(() => saveGeometry(geometry, geomRev.current, 'drucker')
         .then(r => { geomRev.current = r?.data?.revision; setCheck(r?.data?.check || null) })
         .catch(e => {
           // 409: an anderer Stelle (Setup, Kalibrierung, anderer Tab) gespeichert. Nicht
           // überschreiben, sondern Bescheid geben (bis v1.1.51 schrieb der Tab still
           // seine alte Kopie zurück). Andere Fehler ebenfalls sichtbar (vorher .catch(() => {})).
-          if (e?.response?.status === 409) setGeomStale(true)
+          if (e?.response?.status === 409) { saveQueue.current.clear(); setGeomStale(true) }
           else setJog({ busy: false, err: true,
                         msg: tr('Geometrie nicht gespeichert: {0}', apiError(e)) })
-        })
+        }))
     }, 600)
     return () => clearTimeout(t)
   }, [geometry, printers.length, rackReady, devicesReady, geomStale, adoptAsk])  // eslint-disable-line react-hooks/exhaustive-deps
@@ -1230,6 +1241,7 @@ export default function Drucker() {
       const d = r?.data || {}
       setRackCfg({
         num_racks: d.num_racks ?? 3, slots_per_rack: d.slots_per_rack ?? 6, magazine_slot: d.magazine_slot ?? 7,
+        rack_type: d.rack_type,
         magazine_counts: Array.isArray(d.magazine_counts) ? d.magazine_counts : [],
       })
       setRackReady(true)
@@ -1266,7 +1278,7 @@ export default function Drucker() {
     try {
       const r = await controlService.runOp({ op, geometry: geomOverride || geometry, ...extra })
       if (r?.data?.script) setLastScript(r.data.script)
-      setJog({ busy: false, msg: tr('✓ {0}', label), err: false })
+      setJog({ busy: false, msg: r?.data?.running ? tr('{0} — fährt noch', label) : tr('✓ {0}', label), err: false })
     } catch (e) {
       const detail = apiError(e, tr('Fehler'))
       setJog({ busy: false, msg: detail, err: true })
@@ -1282,13 +1294,10 @@ export default function Drucker() {
     if (lock.arm && blocked(lock.arm)) return
     setJog({ busy: true, msg: tr('Magazin R{0} — Platte holen…', r), err: false })
     try {
-      const res = await controlService.runOp({ op: 'grab_magazine', geometry, rack: r })
-      if (res?.data?.script) setLastScript(res.data.script)
-      const t = await rackManagerService.takeFromMagazine(r).catch(() => null)
-      if (Array.isArray(t?.data?.magazine_counts)) {
-        setRackCfg(c => ({ ...c, magazine_counts: t.data.magazine_counts }))
-      }
-      setJog({ busy: false, msg: tr('✓ Magazin R{0}', r), err: false })
+      const res = await takePlate(r, tr('Magazin R{0}', r), geometry)
+      if (res.script) setLastScript(res.script)
+      if (res.counts) setRackCfg(c => ({ ...c, magazine_counts: res.counts }))
+      setJog({ busy: false, msg: res.msg, err: !res.ok })
     } catch (e) {
       const detail = apiError(e, tr('Fehler'))
       setJog({ busy: false, msg: detail, err: true })
@@ -1317,8 +1326,9 @@ export default function Drucker() {
     if (lock.printer && blocked(lock.printer)) return
     setJog({ busy: true, msg: label, err: false })
     try {
-      await printerService.sendGcode(deviceId, gcode)
-      setJog({ busy: false, msg: tr('✓ {0}', label), err: false })
+      const r = await printerService.sendGcode(deviceId, gcode)
+      // „running“: die Bewegung läuft noch — kein Haken, bevor sie fertig ist.
+      setJog({ busy: false, msg: r?.data?.running ? tr('{0} — fährt noch', label) : tr('✓ {0}', label), err: false })
     } catch (e) {
       const detail = apiError(e, tr('Fehler'))
       setJog({ busy: false, msg: detail, err: true })
@@ -1357,13 +1367,9 @@ export default function Drucker() {
       .then(r => setPrinterGcode(pid, op, r?.data?.script || ''))
       .catch(() => setPrinterGcode(pid, op, ''))
   }
-  const setPrinterGcode = (pid, op, text) => setPrinters(ps => ps.map(
-    p => p.id === pid ? { ...p, gcode_override: { ...(p.gcode_override || {}), [op]: text } } : p))
-  const clearPrinterGcode = (pid, op) => setPrinters(ps => ps.map(p => {
-    if (p.id !== pid) return p
-    const n = { ...(p.gcode_override || {}) }; delete n[op]
-    return { ...p, gcode_override: n }
-  }))
+  // Beides nimmt die U1-Bestätigung zurück (services/printerBlocks).
+  const setPrinterGcode = (pid, op, text) => setPrinters(ps => setPrinterOverride(ps, pid, op, text))
+  const clearPrinterGcode = (pid, op) => setPrinters(ps => setPrinterOverride(ps, pid, op, null))
   // Regal-Operationen als VORLAGE MIT PLATZHALTERN laden ({rack_x}, {slot_z+25} …).
   // Die konkrete Vorschau eines Fachs wäre als Startpunkt unbrauchbar: ein daraus
   // bearbeiteter G-code führe jedes Regal und jedes Fach an dieselbe Stelle. So
@@ -1391,12 +1397,17 @@ export default function Drucker() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <PageTitle className="mb-1">{tr('Drucker & Regale')}</PageTitle>
-        <p className="text-sm text-surface-500 mt-0.5">
-          {tr('Der ganze Aufbau auf einer Seite: was steht wo auf der Schiene, und welche Position fährt der Arm dort an.')}
-        </p>
-      </div>
+      <PageHeader title={tr('Drucker & Regale')}
+        subtitle={tr('Der ganze Aufbau auf einer Seite: was steht wo auf der Schiene, und welche Position fährt der Arm dort an.')} />
+
+      {adoptAsk && !adoptOpen && (
+        <div role="status" className="rounded-lg border border-amber-800/50 bg-amber-950/30 px-3 py-2 flex items-center gap-3 flex-wrap">
+          <p className="text-[12px] text-amber-300 flex-1 min-w-0">
+            {tr('Noch nicht entschieden, ob frühere Positionen übernommen werden. Änderungen auf dieser Seite werden bis dahin nicht gespeichert.')}
+          </p>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAdoptOpen(true)}>{tr('Auswahl öffnen')}</button>
+        </div>
+      )}
 
       {/* ── Einleitung: wozu dieser Tab da ist ── */}
       <div className="card p-3 space-y-2">
@@ -1405,7 +1416,7 @@ export default function Drucker() {
         </p>
         <ol className="text-[11px] text-surface-500 space-y-1 list-decimal list-inside">
           <li>{tr('Referenzfahrt — danach kennt der Arm seinen Nullpunkt (rechts).')}</li>
-          <li>{tr('Abschnitt aufklappen, mit 📐 einmessen oder Werte eintippen, mit „▶ Test" prüfen.')}</li>
+          <li>{tr('Abschnitt aufklappen, mit der Lineal-Taste einmessen oder Werte eintippen, mit „▶ Test“ prüfen.')}</li>
           <li>{tr('Erst wenn eine Bewegung sauber läuft: „Farm nutzt diese Position" einschalten.')}</li>
         </ol>
         <p className="text-[11px] text-amber-300 rounded-lg border border-amber-800/50 bg-amber-950/30 px-3 py-2">
@@ -1450,12 +1461,12 @@ export default function Drucker() {
           </p>
         )}
         <div className="flex items-center gap-2 flex-wrap">
-          <button onClick={homeOtto} disabled={armBusy}
-            className="btn btn-secondary btn-sm text-xs disabled:opacity-50">{tr('⌂ Referenzfahrt')}</button>
+          <HoldButton onConfirm={homeOtto} disabled={armBusy}
+            hint={tr('Der OTTOeject-Arm fährt sofort los. Arbeitsbereich vorher prüfen.')}>{tr('⌂ Referenzfahrt')}</HoldButton>
           <span className="text-[11px] text-surface-400 ml-2">{tr('Geschwindigkeit (global)')}</span>
           {SPEEDS.map(v => (
             <button key={v} onClick={() => applySpeed(v)} disabled={armBusy}
-              className={`text-xs px-2 py-1 rounded border transition-colors disabled:opacity-50 ${(+speedFactor || 100) === v ? 'border-blue-600 bg-blue-950/40 text-blue-300' : 'border-surface-700 text-surface-500 hover:text-surface-300'}`}>{v}%</button>
+              className={`hit text-xs px-2 rounded border transition-colors disabled:opacity-50 ${(+speedFactor || 100) === v ? 'border-blue-600 bg-blue-950/40 text-blue-300' : 'border-surface-700 text-surface-500 hover:text-surface-300'}`}>{v}%</button>
           ))}
           <span className="text-[10px] text-surface-600">{tr('M220-Fallback · pro Operation eigene Geschwindigkeit einstellbar')}</span>
           <span className="text-[10px] text-surface-500 ml-auto">
@@ -1466,21 +1477,21 @@ export default function Drucker() {
         </div>
         <div className="flex items-center gap-2 pt-1 border-t border-surface-700">
           <input type="text" value={gcodeLine} onChange={e => setGcodeLine(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter') sendGcodeLine() }}
             placeholder={tr('G-code direkt an den OTTOeject — z. B. G1 X100 F6000')}
             className="flex-1 font-mono text-[11px] h-8 py-0 px-2" disabled={armBusy} />
-          <button onClick={sendGcodeLine} disabled={armBusy || !gcodeLine.trim()}
-            className="btn btn-secondary btn-sm text-xs disabled:opacity-50 shrink-0">{tr('▶ Senden')}</button>
+          <HoldButton onConfirm={sendGcodeLine} disabled={armBusy || !gcodeLine.trim()} targetKey={gcodeLine}
+            className="btn btn-hold btn-sm shrink-0"
+            hint={tr('Die Zeile geht direkt an den OTTOeject und wird sofort ausgeführt.')}>{tr('▶ Senden')}</HoldButton>
         </div>
         <p className="text-[10px] text-surface-600">
-          {tr('Wird 1:1 an Klipper geschickt (Enter = Senden). Vorher homen; RACK=-Nummern werden automatisch in die Geräte-Zählung übersetzt.')}
+          {tr('Wird 1:1 an Klipper geschickt. Vorher homen; RACK=-Nummern werden automatisch in die Geräte-Zählung übersetzt.')}
         </p>
         {jog.msg && (
           <p className={`text-[11px] font-mono ${jog.err ? 'text-red-400' : jog.busy ? 'text-amber-400' : 'text-emerald-400'}`}>{jog.msg}</p>
         )}
         {lastScript && (
           <div className="pt-1">
-            <button onClick={() => setShowScript(s => !s)} className="text-xs text-blue-400 hover:text-blue-300">
+            <button onClick={() => setShowScript(s => !s)} className="hit text-xs text-blue-400 hover:text-blue-300">
               {showScript ? tr('▾ Gesendeten G-code ausblenden') : tr('▸ Gesendeten G-code der letzten Aktion')}
             </button>
             {showScript && (
@@ -1527,11 +1538,11 @@ export default function Drucker() {
       ))}
 
       {/* ── Regale ── */}
-      <div className="flex items-center justify-between px-1 pt-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 pt-1">
         <p className="section-label">{tr('Regale')}</p>
         <span className="text-[10px] text-surface-600">
           {tr('{0} Regale · {1} Fächer · Magazin-Fach {2} — Anzahl in Konfiguration → Allgemein → Regal-Konfiguration',
-              numRacks, rackCfg.slots_per_rack, magazineSlot || '—')}
+              numRacks, rackCfg.slots_per_rack, magazineSlot || tr('keins'))}
         </span>
       </div>
       {rackList.map(nr => (
@@ -1548,7 +1559,7 @@ export default function Drucker() {
       ))}
 
       {/* ── Gemeinsame Werte: gelten für den GREIFER, nicht für ein einzelnes Modul ── */}
-      <Section id="sec-common" title={tr('🔧 Greifer & Platte (für alle Module)')}
+      <Section id="sec-common" title={<><Icon name="wrench" /> {tr('Greifer & Platte (für alle Module)')}</>}
         subtitle={isMagnet
           ? tr('Magnet · Anheben {0} mm · Ablegen +{1}/−{2} mm · Platte {3} mm', num(magLift, 15), num(magStoreZ, 35), num(magRelease, 5), plate)
           : tr('Andruck-Weg {0} mm · Platte {1} mm', num(clampPush, 30), plate)}
@@ -1612,21 +1623,23 @@ export default function Drucker() {
           {RACK_OPS.map(op => (
             <div key={op} className="space-y-1.5">
               <div className="flex items-center gap-2 flex-wrap">
-                <Toggle on={!!useGcode[op]} color="bg-emerald-600"
-                  onClick={() => setUseGcode(m => ({ ...m, [op]: !m[op] }))} />
-                <span className={`text-[11px] ${useGcode[op] ? 'text-emerald-300' : 'text-surface-500'}`}>
+                <label className="flex items-center gap-2 min-h-[44px] cursor-pointer">
+                  <Switch on={!!useGcode[op]} onChange={() => setUseGcode(m => ({ ...m, [op]: !m[op] }))}
+                    label={op === 'grab' ? tr('Farm: Greifen als App-G-code') : tr('Farm: Ablegen als App-G-code')} />
+                  <span className={`text-[11px] ${useGcode[op] ? 'text-emerald-300' : 'text-surface-500'}`}>
                   {op === 'grab' ? tr('Farm: Greifen als App-G-code') : tr('Farm: Ablegen als App-G-code')}
-                </span>
+                  </span>
+                </label>
                 <SpeedSelect value={speedFactors[op] ?? ''} onChange={v => setSpeedFactors(m => {
                   const n = { ...m }; if (v === '' || v == null) delete n[op]; else n[op] = +v; return n
                 })} />
                 {typeof gcodeOverride[op] === 'string' ? (
-                  <button onClick={() => setGcodeOverride(m => { const n = { ...m }; delete n[op]; return n })}
-                    className="text-xs text-surface-500 hover:text-surface-300">{tr('✕ zurück zu Werten')}</button>
+                  <HoldButton onConfirm={() => setGcodeOverride(m => { const n = { ...m }; delete n[op]; return n })} targetKey={op}
+                    hint={tr('Der eigene G-code geht verloren.')}>{tr('✕ zurück zu Werten')}</HoldButton>
                 ) : (
                   <button onClick={() => loadRackGcode(op)}
                     title={tr('Lädt die eingebaute Bewegung als Vorlage — mit Platzhaltern, damit sie für jedes Regal und Fach gilt')}
-                    className="text-xs text-blue-400 hover:text-blue-300">{tr('⚙ Eigenen G-code bearbeiten (Feinjustage)')}</button>
+                    className="hit text-xs text-blue-400 hover:text-blue-300">{tr('⚙ Eigenen G-code bearbeiten (Feinjustage)')}</button>
                 )}
               </div>
               {typeof gcodeOverride[op] === 'string' && (
@@ -1646,7 +1659,7 @@ export default function Drucker() {
 
       {/* ── Plausibilität & Achsgrenzen ── */}
       <Section id="sec-check" title={<>
-          {tr('🛡 Plausibilität & Achsgrenzen')}
+          <Icon name="shield" /> {tr('Plausibilität & Achsgrenzen')}
           {check && (check.errors?.length
             ? <span className="badge badge-red">{tr('{0} Fehler', check.errors.length)}</span>
             : check.warnings?.length
@@ -1675,13 +1688,11 @@ export default function Drucker() {
                 className="w-24 text-sm font-mono mt-0.5" />
             </label>
           ))}
-          <button onClick={fetchLimits} disabled={limitsBusy}
-            className="btn btn-secondary btn-sm text-xs disabled:opacity-50">
-            {limitsBusy ? tr('Lese…') : tr('⤓ Grenzen vom Gerät holen')}
-          </button>
+          <BusyButton busy={limitsBusy} busyLabel={tr('Lese…')} onClick={fetchLimits} disabled={limitsBusy}
+            className="btn btn-secondary btn-sm text-xs disabled:opacity-50">{tr('⤓ Grenzen vom Gerät holen')}</BusyButton>
           {Object.keys(limits).length > 0 && (
-            <button onClick={() => { setLimits({}); setLimitsMsg('') }}
-              className="btn btn-ghost btn-sm text-xs">{tr('Leeren')}</button>
+            <HoldButton onConfirm={() => { setLimits({}); setLimitsMsg('') }}
+              hint={tr('Ohne Achsgrenzen prüft Printloom Fahrten nicht mehr auf das obere Ende.')}>{tr('Leeren')}</HoldButton>
           )}
         </div>
         {limitsMsg && <p className="text-[11px] font-mono text-surface-400">{limitsMsg}</p>}
@@ -1705,7 +1716,13 @@ export default function Drucker() {
       </Section>
 
       {/* ── Dauerlauf: die eingestellte Geometrie unter Last ── */}
-      <StressTest open={openSec === 'stress'} onToggle={() => toggleSec('stress')} busy={jog.busy} />
+      {rackCfg.rack_type === 'compact' ? (
+        <Section id="sec-stress" title={tr('Trockenlauf')} open={openSec === 'stress'} onToggle={() => toggleSec('stress')}>
+          <DryRun setCurrentPage={setCurrentPage} />
+        </Section>
+      ) : (
+        <StressTest open={openSec === 'stress'} onToggle={() => toggleSec('stress')} busy={jog.busy} />
+      )}
 
       <p className="text-[10px] text-surface-600 px-1">
         {tr('Printloom speichert diese Werte und sendet den G-code direkt (nur OTTOEJECT_HOME bleibt Geräte-Macro). Für die Auto-Farm wirken sie erst, wenn „Farm nutzt diese Position" für die jeweilige Operation aktiv ist — sonst fährt die Farm weiter die Geräte-Macros.')}

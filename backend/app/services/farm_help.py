@@ -1,0 +1,169 @@
+"""Fehlerklasse → was los ist, der Handgriff und die erlaubten Knöpfe.
+
+Rein (keine Dateien, keine Geräte): Welche Lage vorliegt, gibt der Aufrufer als
+`context` mit. Die Klasse setzt die Stelle, die die Farm anhält (autofarm._halt) —
+sie wird nie aus dem Fehlertext geraten. Titel und Handgriff sind feste Sätze ohne
+Platzhalter, damit die Oberfläche sie übersetzen kann.
+"""
+from __future__ import annotations
+
+from typing import Optional
+
+# Feste Kennungen; POST /autofarm/recovery-action nimmt nur angebotene davon an.
+ACTIONS = ("resume", "confirm_gripper_empty", "confirm_bed_empty", "confirm_both_empty",
+           "return_plate", "refill_magazine", "open_rack", "open_ams", "open_files",
+           "open_drucker", "skip_job", "stop")
+
+_RESUME_STOP = ("resume", "stop")
+
+# Klasse → (Titel, Handgriff, Aktionen in Anzeige-Reihenfolge)
+CLASSES = {
+    "hms": (
+        "Drucker meldet einen Fehler",
+        "Die Meldung am Drucker beheben, dann fortsetzen.",
+        _RESUME_STOP),
+    "print_failed": (
+        "Druck fehlgeschlagen",
+        "Drucker und Platte prüfen. Fortsetzen sendet die Datei erneut.",
+        _RESUME_STOP),
+    "eject_failed": (
+        "Auswurf misslungen",
+        "Die Platte von Hand aus Drucker und Greifer nehmen, dann fortsetzen.",
+        ("confirm_both_empty", "confirm_gripper_empty", "confirm_bed_empty") + _RESUME_STOP),
+    "connection_lost": (
+        "Verbindung zum Drucker verloren",
+        "Strom und Netzwerk des Druckers prüfen, dann fortsetzen.",
+        ("open_drucker",) + _RESUME_STOP),
+    "progress_stall": (
+        "Kein Druckfortschritt",
+        "Düse und Filament prüfen, dann fortsetzen.",
+        _RESUME_STOP),
+    "no_slot": (
+        "Regal voll",
+        "Fertige Platten aus dem Regal nehmen. Die Farm macht dann von selbst weiter.",
+        ("open_rack",) + _RESUME_STOP),
+    "ams_unmatched": (
+        "Filament passt nicht zur Datei",
+        "Passende Spule einlegen oder die Zuordnung ändern, dann fortsetzen.",
+        ("open_ams", "resume", "skip_job", "stop")),
+    "move_timeout": (
+        "Bewegung des OTTOeject hängt",
+        "OTTOeject prüfen und eine Platte von Hand abnehmen, dann fortsetzen.",
+        ("confirm_both_empty", "confirm_gripper_empty", "confirm_bed_empty") + _RESUME_STOP),
+    "crash_risk": (
+        "Kollisionsgefahr durch die Druckdatei",
+        "Datei prüfen. Fortsetzen druckt sie trotzdem.",
+        ("open_files", "resume", "skip_job", "stop")),
+    "gripper_unknown": (
+        "Greifer-Inhalt unbekannt",
+        "Am Greifer nachsehen und eine Platte abnehmen, dann bestätigen und fortsetzen.",
+        ("confirm_gripper_empty", "confirm_both_empty") + _RESUME_STOP),
+    "gripper_full": (
+        "Im Greifer hängt eine Platte",
+        "Die Platte zurücklegen lassen oder von Hand abnehmen und bestätigen.",
+        ("return_plate", "confirm_gripper_empty", "confirm_both_empty") + _RESUME_STOP),
+    "gripper_empty": (
+        "Keine Platte im Greifer",
+        "Es wird nichts eingelegt. Greifer und Drucker prüfen, Platten abnehmen, dann fortsetzen: "
+        "Der Job beginnt neu.",
+        ("open_drucker", "confirm_bed_empty") + _RESUME_STOP),
+    "bed_unknown": (
+        "Druckbett nicht als leer bekannt",
+        "Die Platte aus dem Drucker nehmen, dann bestätigen und fortsetzen.",
+        ("confirm_bed_empty", "confirm_both_empty", "return_plate") + _RESUME_STOP),
+    "magazine_empty": (
+        "Keine leeren Platten mehr",
+        "Leere Platten einlegen und den Bestand im Regal eintragen, dann fortsetzen.",
+        ("refill_magazine", "open_rack") + _RESUME_STOP),
+    "too_tall": (
+        "Druck ist zu hoch für das Regal",
+        "Den Druck von Hand aus dem Drucker nehmen, dann bestätigen und fortsetzen.",
+        ("confirm_bed_empty", "open_files") + _RESUME_STOP),
+    "file_broken": (
+        "Datendatei oder Regal-Daten unlesbar",
+        "Unter System → Datenspeicher und im Regal prüfen, dann fortsetzen.",
+        ("open_rack",) + _RESUME_STOP),
+    "printer_busy": (
+        "Drucker ist nicht frei",
+        "Am Drucker prüfen, ob noch ein Druck läuft oder ein Fehler ansteht, dann fortsetzen.",
+        ("open_drucker", "return_plate", "confirm_gripper_empty", "confirm_bed_empty",
+         "confirm_both_empty") + _RESUME_STOP),
+    "print_not_started": (
+        "Druckstart nicht bestätigt",
+        "Am Drucker nachsehen: Ist der Druck fertig, fortsetzen. Wurde nicht gedruckt, die Farm stoppen.",
+        _RESUME_STOP),
+    "all_deferred": (
+        "Alle Jobs warten",
+        "Passende Spule einlegen oder Fächer räumen. Die Farm prüft alle 30 Sekunden neu.",
+        ("open_ams", "open_rack") + _RESUME_STOP),
+    "confirmed": (
+        "Bestätigt",
+        "Der Stand ist eingetragen. Jetzt fortsetzen.",
+        _RESUME_STOP),
+    "internal_error": (
+        "Unerwarteter Fehler in der Farm",
+        "Arm, Drucker und Regal prüfen, dann die Farm neu starten.",
+        ()),
+}
+
+# Klassen, bei denen der Handgriff nichts mit Platte, Arm oder Druckbild zu tun hat. Überall
+# sonst ist „Fortsetzen“ die Bestätigung, dass jemand nachgesehen hat (die Farm bucht danach
+# z. B. den Greifer leer): Das darf nur ein Mensch. Neue Klassen gelten als gesperrt.
+NO_LOOK = frozenset({"no_slot", "ams_unmatched", "all_deferred", "magazine_empty"})
+
+# Wenn der Greifer eine leere Platte hält, die der Arm nicht zurücklegen darf.
+NOTE_MAGAZINE = ("Der Arm legt nicht auf den Magazin-Stapel zurück: Die leere Platte von Hand vom "
+                 "Greifer nehmen, auf den Stapel legen, den Bestand im Regal eintragen und bestätigen.")
+NOTE_MANUAL = ("Zurücklegen ist hier nicht möglich: Die leere Platte von Hand vom Greifer nehmen, "
+               "ins Regal legen und dort als leere Platte markieren, dann bestätigen.")
+
+_MOVES = ("confirm_gripper_empty", "confirm_bed_empty", "confirm_both_empty", "return_plate")
+
+
+def after_confirm(cls: Optional[str], holding: str, bed: str) -> Optional[str]:
+    """Ist der Handgriff bestätigt, darf die Karte ihn nicht weiter verlangen."""
+    if cls in ("gripper_unknown", "gripper_full") and holding == "none":
+        return "confirmed"
+    if cls in ("bed_unknown", "too_tall") and bed == "empty":
+        return "confirmed"
+    return cls
+
+
+def help_for(cls: Optional[str], context: Optional[dict] = None) -> Optional[dict]:
+    """→ {class, title, fix, note, actions} oder None ohne bekannte Klasse.
+
+    context: running, paused, holding, bed, can_return, note, returning. Fehlende
+    Angaben gelten als „nicht erfüllt": Dann gibt es den Knopf nicht."""
+    entry = CLASSES.get(cls or "")
+    if not entry:
+        return None
+    title, fix, actions = entry
+    ctx = context or {}
+    running, paused = bool(ctx.get("running")), bool(ctx.get("paused"))
+    holding, bed = ctx.get("holding"), ctx.get("bed")
+    gripper = holding not in (None, "", "none")
+    plate_on_bed = bed not in (None, "", "empty")
+    out = []
+    for a in actions:
+        if ctx.get("returning") and a != "stop":
+            continue                                   # der Arm fährt gerade
+        if a in ("resume", "skip_job") and not (running and paused):
+            continue
+        if a == "stop" and not running:
+            continue
+        if a in _MOVES and running and not paused:
+            continue                                   # die Farm kann gerade fahren
+        if a == "confirm_gripper_empty" and not gripper:
+            continue
+        if a == "confirm_bed_empty" and not plate_on_bed:
+            continue
+        if a == "confirm_both_empty" and not (gripper and plate_on_bed):
+            continue
+        if a == "return_plate" and not ctx.get("can_return"):
+            continue
+        # Überspringen nur, wenn nirgends eine Platte liegt.
+        if a == "skip_job" and (holding != "none" or bed != "empty"):
+            continue
+        out.append(a)
+    note = ctx.get("note") if "return_plate" in actions else None
+    return {"class": cls, "title": title, "fix": fix, "note": note, "actions": out}

@@ -980,15 +980,18 @@ def height_gcode(file_path: str) -> dict:
     in_end_gcode = False
 
     move_re = re.compile(r'^G[01]\s[^\n]*\bZ([\d.]+)', re.IGNORECASE)
+    # Nur Angaben zur GESAMTHÖHE. „;HEIGHT:" fehlt mit Absicht: Das ist die Schichtmarke
+    # (Höhe einer Schicht) — damit galt jeder solche Druck als rund 0,3 mm hoch.
     comment_patterns = [
         re.compile(r';\s*max_layer_z\s*[=:]\s*([\d.]+)',     re.IGNORECASE),
+        re.compile(r';\s*max_z_height\s*[=:]\s*([\d.]+)',     re.IGNORECASE),
         re.compile(r';\s*maxz\s*[=:]\s*([\d.]+)',            re.IGNORECASE),
         re.compile(r';\s*object\s*height\s*[=:]\s*([\d.]+)', re.IGNORECASE),
         re.compile(r';\s*total\s*height\s*[=:]\s*([\d.]+)',  re.IGNORECASE),
-        re.compile(r';\s*HEIGHT\s*[=:]\s*([\d.]+)',           re.IGNORECASE),
         re.compile(r';\s*print\s*height\s*[=:]\s*([\d.]+)',  re.IGNORECASE),
     ]
-    layer_re = re.compile(r';\s*(?:LAYER_COUNT|total_layer_num)\s*[=:]\s*(\d+)', re.IGNORECASE)
+    layer_re = re.compile(r';\s*(?:LAYER_COUNT|total_layer_num|total layer number)\s*[=:]\s*(\d+)',
+                          re.IGNORECASE)
     lh_re = re.compile(r';\s*layer_height\s*[=:]\s*([\d.]+)', re.IGNORECASE)
     flh_re = re.compile(r';\s*(?:initial_layer_height|first_layer_height)\s*[=:]\s*([\d.]+)', re.IGNORECASE)
     end_gcode_re = re.compile(r';\s*(end[_\s]?(gcode|print|code)|custom\s+end\s+gcode|endgcode)',
@@ -1047,17 +1050,15 @@ def object_height(file_path: str, file_type: str, plate=None, margin_pct: float 
     """Höhe eines Drucks für die Fachwahl, mit Sicherheitszuschlag.
 
     → {max_z_mm, layer_count, layer_height_mm, source, computed_height_mm}.
-    `computed_height_mm` = Schichtzahl × Schichthöhe (sonst max. Z) × (1 + Zuschlag);
+    `computed_height_mm` = größerer Wert aus Schichtzahl × Schichthöhe und max. Z
+    × (1 + Zuschlag). Das Größere zählt: Bei variabler Schichthöhe liegt die Rechnung
+    mit der nominalen Höhe zu tief, und der Druck stieße an die Platte darüber.
     0, wenn nichts ermittelbar ist. Stand bis v1.1.34 zweimal ausgeschrieben im
     Code — in der Regalverwaltung und beim Einreihen in die Farm."""
     result = height_3mf(file_path, plate) if file_type == ".3mf" else height_gcode(file_path)
     lc, lh, mz = result.get("layer_count", 0), result.get("layer_height_mm", 0.0), result.get("max_z_mm", 0.0)
-    if lc > 0 and lh > 0:
-        computed = with_margin(lc * lh, margin_pct)
-    elif mz > 0:
-        computed = with_margin(mz, margin_pct)
-    else:
-        computed = 0.0
+    raw = max(lc * lh if lc > 0 and lh > 0 else 0.0, mz)
+    computed = with_margin(raw, margin_pct) if raw > 0 else 0.0
     return {**result, "computed_height_mm": computed}
 
 

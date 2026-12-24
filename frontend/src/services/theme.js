@@ -1,5 +1,4 @@
-// Darstellung umschalten: Hell, Dunkel oder dem System folgen — wie in der
-// Prüfplanung. Jedes Thema tauscht nur die Farb-Variablen aus index.css; am
+// Darstellung umschalten: Hell, Dunkel oder dem System folgen. Jedes Thema tauscht nur die Farb-Variablen aus index.css; am
 // <html> steht immer das AUFGELÖSTE Thema (light | dark), damit das CSS nichts
 // über „auto" wissen muss.
 //
@@ -14,8 +13,8 @@
 // zusammen ändern.
 
 export const THEMES = [
-  { id: 'light', label: 'Hell',   barColor: '#ffffff' },
-  { id: 'dark',  label: 'Dunkel', barColor: '#1d2228' },
+  { id: 'light', label: 'Hell',   barColor: '#dfdfd8' },
+  { id: 'dark',  label: 'Dunkel', barColor: '#191e1a' },
   { id: 'auto',  label: 'System', barColor: null },
 ]
 
@@ -52,7 +51,7 @@ function paint(id) {
   root.setAttribute('data-theme', resolved)
   // Statusleisten-Farbe (Mobil/PWA) mitziehen.
   const meta = document.querySelector('meta[name="theme-color"]')
-  if (meta) meta.setAttribute('content', THEMES.find(x => x.id === resolved)?.barColor || '#ffffff')
+  if (meta) meta.setAttribute('content', THEMES.find(x => x.id === resolved)?.barColor || '#dfdfd8')
   window.dispatchEvent(new CustomEvent('printloom:themeChanged', { detail: resolved }))
 }
 

@@ -9,10 +9,15 @@ import { fileService, folderService, printerService, filamentService, autofarmSe
 import { loadFarmPrinter } from '../services/farmPrinter'
 import { useAutoRefresh, usePageActive } from '../services/useAutoRefresh'
 import { useLanguage, locale } from '../services/i18n'
-import { confirmDialog } from '../services/confirm'
+import HoldButton from '../components/HoldButton'
+import Sheet from '../components/Sheet'
+import Switch from '../components/Switch'
 import { useMotionLock } from '../services/motionLock'
 import { colorLabel } from '../services/colorNames'
-import { amsAutoMap } from '../services/amsUtils'
+import { amsAutoMap, materialBase } from '../services/amsUtils'
+import { createRollbackSaver } from '../services/rollbackSaver'
+import Icon from '../components/Icon'
+import BusyButton from '../components/BusyButton'
 
 /* Hochgeladen-am: Datum + Uhrzeit in der Zeitzone des Betrachters.
    Der Server schickt UTC mit Kennzeichnung (…Z) — new Date() rechnet damit
@@ -28,7 +33,7 @@ function UploadedAt({ iso }) {
   return (
     <span className="text-[10px] text-surface-600 font-mono whitespace-nowrap"
           title={tr('Hochgeladen am {0} um {1} Uhr', datum, zeit)}>
-      🕒 {datum} {zeit}
+      <Icon name="clock" size={11} /> {datum} {zeit}
     </span>
   )
 }
@@ -179,8 +184,6 @@ function AmsInfoPanel({ fileId, fileType }) {
 }
 
 
-const _matBase = (t) => (t || '').toUpperCase().trim().split(/\s+/)[0]
-
 /* Zeigt die Filamente aus dem Druck (Material + Farbe) und lässt PRO DATEI manuell
    einen AKTIVEN AMS-Slot je Filament wählen. Gespeichert (pro Datei) und beim Druck
    verwendet. Wählt der Nutzer ein anderes MATERIAL, gibt es eine Warnung (PETG≠PLA),
@@ -191,6 +194,13 @@ function FileFilaments({ fileId, amsSlots }) {
   const [map,  setMap]  = useState([])      // gids je Filament
   const [open, setOpen] = useState(false)
   const [manual, setManual] = useState(false)
+  const [saveErr, setSaveErr] = useState('')
+  const saver = useRef(null)
+  if (!saver.current) saver.current = createRollbackSaver({
+    send: (v) => autofarmService.setFileAms(fileId, v.value),
+    show: (v) => { setMap(v.map); setManual(v.manual) },
+    fail: (e) => setSaveErr(apiError(e)),
+  })
 
   useEffect(() => {
     if (!open || fils !== null) return
@@ -198,30 +208,27 @@ function FileFilaments({ fileId, amsSlots }) {
       const f = r.data.filaments ?? []
       setFils(f)
       const saved = String(r.data.ams_map || '').split(',').map(x => parseInt(x, 10)).filter(n => !isNaN(n))
-      if (saved.length === f.length && f.length) { setMap(saved); setManual(true) }
-      else {
-        const auto = amsAutoMap(f, amsSlots)
-        setMap(auto.map(a => a.slot?.gid ?? amsSlots[0]?.gid ?? 0))
-        setManual(false)
-      }
+      const own = saved.length === f.length && f.length > 0
+      const shown = own ? saved : amsAutoMap(f, amsSlots).map(a => a.slot?.gid ?? amsSlots[0]?.gid ?? 0)
+      setMap(shown); setManual(own)
+      saver.current.load({ value: own ? saved.join(',') : '', map: shown, manual: own })
     }).catch(() => setFils([]))
   }, [open, fileId, fils, amsSlots])
 
   const save = (next) => {
-    setMap(next); setManual(true)
-    autofarmService.setFileAms(fileId, next.join(',')).catch(() => {})
+    setSaveErr('')
+    saver.current.save({ value: next.join(','), map: next, manual: true })
   }
   const resetAuto = () => {
-    setManual(false)
-    autofarmService.setFileAms(fileId, '').catch(() => {})
-    const auto = amsAutoMap(fils ?? [], amsSlots)
-    setMap(auto.map(a => a.slot?.gid ?? amsSlots[0]?.gid ?? 0))
+    setSaveErr('')
+    const auto = amsAutoMap(fils ?? [], amsSlots).map(a => a.slot?.gid ?? amsSlots[0]?.gid ?? 0)
+    saver.current.save({ value: '', map: auto, manual: false })
   }
 
   return (
     <div className="mt-1.5">
       <button onClick={() => setOpen(o => !o)}
-        className="flex items-center gap-1.5 text-xs text-surface-500 hover:text-blue-400 transition-colors">
+        className="hit gap-1.5 text-xs text-surface-500 hover:text-blue-400 transition-colors">
         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><circle cx="12" cy="12" r="9"/></svg>
         {tr('Filamente & AMS-Zuordnung')}{manual ? ` · ${tr('manuell')}` : ''}
         <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
@@ -236,7 +243,7 @@ function FileFilaments({ fileId, amsSlots }) {
           )}
           {(fils ?? []).map((f, i) => {
             const slot = amsSlots.find(s => s.gid === map[i])
-            const mism = slot && _matBase(f.type) && _matBase(slot.type) && _matBase(f.type) !== _matBase(slot.type)
+            const mism = slot && materialBase(f.type) && materialBase(slot.type) && materialBase(f.type) !== materialBase(slot.type)
             return (
               <div key={i} className="flex items-center gap-1.5 text-[10px]">
                 <ColorDot hex={f.color} size="w-3.5 h-3.5" />
@@ -257,6 +264,9 @@ function FileFilaments({ fileId, amsSlots }) {
               </div>
             )
           })}
+          {saveErr && (
+            <p className="text-[10px] text-red-400" role="alert">{tr('AMS-Zuordnung nicht gespeichert: {0}', saveErr)}</p>
+          )}
           {fils && fils.length > 0 && amsSlots.length > 0 && (
             <div className="flex items-center gap-3 pt-0.5">
               <span className="text-[10px] text-surface-600">{manual ? tr('Manuell — wird beim Druck verwendet') : tr('Automatisch (Material + Farbe)')}</span>
@@ -282,11 +292,11 @@ function ColHeader({ label, width, sortable, sortActive, sortDir, onSort, values
     return () => document.removeEventListener('mousedown', h)
   }, [])
   const filtered = values && activeValue && activeValue !== 'all'
-  const item = "block w-full text-left px-2 py-1 text-[11px] rounded hover:bg-surface-700/60 truncate"
+  const item = "block w-full min-h-[var(--hit-sm)] text-left px-2 py-1 text-[11px] rounded hover:bg-surface-700/60 truncate"
   return (
     <div ref={ref} className="relative shrink-0" style={width ? { width } : undefined}>
       <button onClick={() => setOpen(o => !o)}
-        className={`w-full flex items-center gap-1 px-2 py-1.5 text-xs font-semibold rounded transition-colors ${
+        className={`w-full min-h-[var(--hit-sm)] flex items-center gap-1 px-2 py-1.5 text-xs font-semibold rounded transition-colors ${
           filtered || sortActive ? 'text-blue-300 bg-blue-950/30' : 'text-surface-200 hover:bg-surface-700/50'}`}
         title={tr('Sortieren / filtern')}>
         <span className="truncate">{label}</span>
@@ -341,7 +351,7 @@ function PlateList({ file, onQueuePlate, onSendPlate, bambuId, enqueuing, sendin
           <span className="text-blue-300 w-36 shrink-0 truncate" title={tr('Platte {0}', p.plate) + (p.name ? ` — ${p.name}` : '')}>
             {p.name || tr('Platte {0}', p.plate)}
           </span>
-          <span className="font-mono text-surface-400 w-16 shrink-0" title={tr('Druckzeit dieser Platte')}>⏱ {fmtDur(p.time_seconds) ?? '—'}</span>
+          <span className="font-mono text-surface-400 w-16 shrink-0" title={tr('Druckzeit dieser Platte')}><Icon name="clock" size={11} /> {fmtDur(p.time_seconds) ?? '—'}</span>
           <span className="font-mono text-surface-400 w-20 shrink-0" title={tr('Objekthöhe dieser Platte')}>↕ {p.max_z_mm ? `${p.max_z_mm} mm` : '—'}</span>
           {p.filament_g != null && p.filament_g !== '' && (
             <span className="font-mono text-surface-600 w-16 shrink-0 hidden sm:inline">{p.filament_g} g</span>
@@ -350,9 +360,10 @@ function PlateList({ file, onQueuePlate, onSendPlate, bambuId, enqueuing, sendin
           <button onClick={() => onQueuePlate(file, p.plate, plates.length, p.name || null)} disabled={enqueuing}
             className="btn btn-ghost btn-sm text-xs disabled:opacity-50"
             title={tr('Nur diese Platte in die Auto-Farm-Queue legen')}>{tr('+ Queue')}</button>
-          <button onClick={() => onSendPlate(file, p.plate)} disabled={!bambuId || sending === file.id || !!printLock}
-            className="btn btn-ghost btn-sm text-xs text-cyan-400 disabled:opacity-50"
-            title={printLock || (bambuId ? tr('Nur diese Platte sofort drucken') : tr('Kein Drucker für die Farm konfiguriert'))}>{tr('▶ Drucken')}</button>
+          <HoldButton onConfirm={() => onSendPlate(file, p.plate)} disabled={!bambuId || sending === file.id || !!printLock}
+            targetKey={`${file.id}:${p.plate}`} className="btn btn-primary btn-sm"
+            hint={tr('„{0}“ geht sofort an den Drucker, ohne Warteschlange. Das Druckbett muss leer sein.',
+                     `${file.original_filename || ''} · ${tr('Platte {0}', p.plate)}`)}>{tr('▶ Drucken')}</HoldButton>
         </div>
       ))}
     </div>
@@ -387,12 +398,9 @@ function CrashWarning({ fileId, plate = null }) {
         className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-red-600 text-white text-xs font-bold hover:bg-red-500 shrink-0 animate-pulse"
         title={tr('Mögliche Kollision mit dem OTTOeject-Arm — klicken für Details')}>!</button>
       {open && (
-        <div className="fixed inset-0 z-dialog flex items-center justify-center bg-black/60 p-4" onClick={() => setOpen(false)}>
-          <div className="max-w-lg w-full bg-surface-900 border border-red-800/70 rounded-xl p-5 space-y-3 shadow-2xl" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-red-600 text-white text-sm font-bold">!</span>
-              <p className="text-sm font-semibold text-red-300">{tr('Wahrscheinliche Kollision mit dem OTTOeject-Arm')}</p>
-            </div>
+        <Sheet title={tr('Wahrscheinliche Kollision mit dem OTTOeject-Arm')} onClose={() => setOpen(false)}
+          footer={<button onClick={() => setOpen(false)} className="btn btn-secondary btn-sm">{tr('Verstanden')}</button>}>
+          <div className="space-y-3">
             <p className="text-xs text-surface-300 leading-relaxed">
               {tr('Oberhalb von {0} mm Höhe ragt der Druck bei Z={1} mm auf X={2} mm in die seitliche Randzone (0–{3} mm bzw. {4}–{5} mm). Dort fährt der OTTOeject-Arm beim Auswerfen und Einlagern entlang — beim Druck dieser Datei kommt es sehr wahrscheinlich zu einem Crash.',
                 zlim, info.hit_z_mm, info.hit_x_mm, margin, Math.round(xmax - margin), Math.round(xmax))}
@@ -401,11 +409,8 @@ function CrashWarning({ fileId, plate = null }) {
               {tr('Geprüft wird der gesamte G-code (inkl. Verfahrwege): oberhalb von {0} mm Höhe darf kein X-Wert unter {1} mm oder über {2} mm liegen. Verschiebe das Objekt zur Bettmitte oder halte in der Randzone unter {0} mm Höhe.',
                 zlim, margin, Math.round(xmax - margin))}
             </p>
-            <div className="flex justify-end">
-              <button onClick={() => setOpen(false)} className="btn btn-secondary btn-sm">{tr('Verstanden')}</button>
-            </div>
           </div>
-        </div>
+        </Sheet>
       )}
     </>
   )
@@ -436,8 +441,10 @@ function FileRow({ file, meta, folderOptions, folderById, searching, selected, o
     <div className={`px-3 py-2.5 rounded-xl border transition-colors group ${selected ? 'bg-blue-950/20 border-blue-800/50' : 'bg-surface-900 border-surface-700/60 hover:border-surface-600'}`}>
       <div className="flex items-start gap-2.5">
         {isPrintable && (
-          <input type="checkbox" checked={selected} onChange={onToggleSelect}
-            className="mt-1.5 w-4 h-4 p-0 shrink-0 cursor-pointer accent-blue-600" title={tr('Für Queue auswählen')} />
+          <label className="hit -m-2 shrink-0 cursor-pointer" title={tr('Für Queue auswählen')}>
+            <input type="checkbox" checked={selected} onChange={onToggleSelect} aria-label={tr('Für Queue auswählen')}
+              className="w-4 h-4 p-0 cursor-pointer accent-blue-600" />
+          </label>
         )}
         {file.file_type === '.3mf' && <ThumbnailPreview fileId={file.id} />}
         <span className={`badge ${extColor[file.file_type] ?? 'badge-gray'} flex-shrink-0 mt-1`}>{file.file_type}</span>
@@ -457,7 +464,7 @@ function FileRow({ file, meta, folderOptions, folderById, searching, selected, o
             <span className="flex items-center gap-1">
               <input type="color" value={colorVal}
                 onChange={e => { colorF.set(e.target.value); colorF.commit(); onSaveField(file.id, { color: e.target.value }) }}
-                className="w-7 h-7 p-0.5 cursor-pointer shrink-0" title={tr('Farbe')} />
+                className="w-11 h-[var(--hit-sm)] p-0.5 cursor-pointer shrink-0" title={tr('Farbe')} />
               <input value={colorF.value} onChange={e => colorF.set(e.target.value)} onBlur={() => save(colorF, 'color', file.color)}
                 placeholder={tr('#Farbe')} className={`${fld} font-mono w-20`} />
             </span>
@@ -465,7 +472,7 @@ function FileRow({ file, meta, folderOptions, folderById, searching, selected, o
               placeholder={tr('Tags (Komma)')} className={`${fld} flex-1 min-w-[8rem]`} title={tr('Tags')} />
             <select value={file.folder_id ?? ''} onChange={e => onMoveFolder(file.id, e.target.value === '' ? null : Number(e.target.value))}
               className={`${fld} w-36`} title={tr('Ordner')}>
-              <option value="">{tr('📁 Wurzel')}</option>
+              <option value="">{tr('Wurzel')}</option>
               {folderOptions.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
             </select>
           </div>
@@ -482,11 +489,11 @@ function FileRow({ file, meta, folderOptions, folderById, searching, selected, o
                   showPlates ? 'border-blue-600 bg-blue-950/50 text-blue-200'
                              : 'border-blue-800/50 bg-blue-950/30 text-blue-300 hover:border-blue-600'}`}
                 title={tr('Diese Datei enthält {0} Platten — aufklappen für Einzeldruck', meta.plate_count)}>
-                🗂 {tr('{0} Platten', meta.plate_count)} {showPlates ? '▴' : '▾'}
+                <Icon name="layers" size={12} /> {tr('{0} Platten', meta.plate_count)} {showPlates ? '▴' : '▾'}
               </button>
             )}
             {searching && file.folder_id != null && folderById[file.folder_id] && (
-              <span className="text-[10px] text-surface-600">📁 {folderById[file.folder_id].name}</span>
+              <span className="text-[10px] text-surface-600"><Icon name="folder" size={11} /> {folderById[file.folder_id].name}</span>
             )}
           </div>
           {isPrintable && <FileFilaments fileId={file.id} amsSlots={amsSlots} />}
@@ -502,18 +509,20 @@ function FileRow({ file, meta, folderOptions, folderById, searching, selected, o
               className="btn btn-primary btn-sm" title={tr('In die Auto-Farm-Queue legen')}>{tr('+ Queue')}</button>
           )}
           {isPrintable && (
-            <button onClick={() => onSend(file)} disabled={sending === file.id || !bambuId || !!printLock}
-              className="btn btn-cyan btn-sm" title={printLock || (bambuId ? tr('Sofort an Drucker senden (ohne Queue)') : tr('Kein Drucker für die Farm konfiguriert'))}>
+            <HoldButton onConfirm={() => onSend(file)} disabled={sending === file.id || !bambuId || !!printLock}
+              targetKey={`${file.id}:all`} className="btn btn-primary btn-sm"
+              hint={tr('„{0}“ geht sofort an den Drucker, ohne Warteschlange. Das Druckbett muss leer sein.', file.original_filename || '')}>
               {sending === file.id ? tr('Sende…') : tr('Drucken')}
-            </button>
+            </HoldButton>
           )}
-          <button onClick={() => onDelete(file.id, file.original_filename)}
-            className="btn-icon opacity-0 group-hover:opacity-100 transition-opacity" title={tr('Löschen')}>
+          <HoldButton compact onConfirm={() => onDelete(file.id)} targetKey={file.id} aria-label={tr('Löschen')}
+            hint={tr('„{0}“ wird gelöscht.', file.original_filename)}
+            className="btn-icon opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
               <path d="M10 11v6"/><path d="M14 11v6"/>
             </svg>
-          </button>
+          </HoldButton>
         </div>
       </div>
     </div>
@@ -755,7 +764,6 @@ function FileLibrary() {
   }
 
   const deleteFolder = async (folder) => {
-    if (!(await confirmDialog({ title: tr('Ordner löschen'), message: tr('Ordner „{0}" löschen? Inhalt wandert eine Ebene nach oben.', folder.name), confirmLabel: tr('Löschen') }))) return
     try {
       await folderService.remove(folder.id)
       await Promise.all([loadFolders(), loadFiles()])
@@ -823,8 +831,7 @@ function FileLibrary() {
       showFeedback(r.data.created ? tr('Beispiel-Teil geladen') : tr('Beispiel-Teil ist bereits vorhanden'))
     } catch { showFeedback(tr('Beispiel-Teil konnte nicht geladen werden'), false) }
   }
-  const handleDelete = async (id, name) => {
-    if (!(await confirmDialog({ title: tr('Datei löschen'), message: tr('"{0}" löschen?', name), confirmLabel: tr('Löschen') }))) return
+  const handleDelete = async (id) => {
     setFiles(prev => prev.filter(f => f.id !== id))   // optimistic — no reload jump
     try { await fileService.deleteFile(id); loadFolders() }
     catch { showFeedback(tr('Löschen fehlgeschlagen'), false); loadFiles() }
@@ -834,11 +841,6 @@ function FileLibrary() {
   const handleBulkDelete = async () => {
     const ids = [...selected]
     if (!ids.length) return
-    if (!(await confirmDialog({
-      title: tr('Dateien löschen'),
-      message: tr('{0} ausgewählte Datei(en) löschen? Das kann nicht rückgängig gemacht werden.', ids.length),
-      confirmLabel: tr('Löschen'),
-    }))) return
     setFiles(prev => prev.filter(f => !selected.has(f.id)))   // optimistic — kein Reload-Sprung
     setSelected(new Set())
     const results = await Promise.allSettled(ids.map(id => fileService.deleteFile(id)))
@@ -851,14 +853,8 @@ function FileLibrary() {
   const handleSend = async (file, plate = null) => {
     if (!bambuId) return showFeedback(tr('Kein Bambu Lab Gerät konfiguriert'), false)
     if (printLock) return showFeedback(printLock, false)
-    // Direktdruck geht an der Warteschlange und am Farm-Check vorbei. Bis v1.1.43
-    // startete ein Klick sofort, auch auf ein belegtes Druckbett.
-    if (!(await confirmDialog({
-      title: tr('Jetzt drucken?'),
-      message: tr('„{0}“ geht sofort an den Drucker, ohne Warteschlange. Ist das Druckbett leer?',
-                  plate != null ? `${file.original_filename || ''} · ${tr('Platte {0}', plate)}` : (file.original_filename || '')),
-      confirmLabel: tr('Drucken'),
-    }))) return
+    // Direktdruck geht an der Warteschlange und am Farm-Check vorbei — darum hängt er
+    // an einer Haltetaste, deren Hinweis das leere Druckbett nennt.
     setSending(file.id)
     try {
       const r = await printerService.sendFile(bambuId, file.id, useAms, null, plate)
@@ -968,7 +964,7 @@ function FileLibrary() {
         </div>
         {/* 2.6 — Beispiel-Teil zum Ausprobieren (ohne echten Druck) */}
         <div className="mt-2 text-right">
-          <button onClick={loadDemo} className="text-xs text-surface-500 hover:text-blue-400 transition-colors">
+          <button onClick={loadDemo} className="hit text-xs text-surface-500 hover:text-blue-400 transition-colors">
             {tr('+ Beispiel-Teil laden')}
           </button>
         </div>
@@ -980,14 +976,14 @@ function FileLibrary() {
         <div className="flex items-center justify-between mb-3 gap-3 flex-wrap">
           <div className="flex items-center gap-1 text-sm min-w-0 flex-wrap">
             <button onClick={() => { setCurrentFolder(null); setSearch('') }}
-              className={`px-1.5 py-0.5 rounded hover:bg-surface-700/50 transition-colors ${currentFolder == null && !searching ? 'text-surface-200 font-medium' : 'text-surface-500'}`}>
-              {tr('📁 Alle')}
+              className={`hit gap-1 px-1.5 rounded hover:bg-surface-700/50 transition-colors ${currentFolder == null && !searching ? 'text-surface-200 font-medium' : 'text-surface-500'}`}>
+              <Icon name="folder" /> {tr('Alle')}
             </button>
             {breadcrumb.map(b => (
               <span key={b.id} className="flex items-center gap-1 min-w-0">
                 <span className="text-surface-700">/</span>
                 <button onClick={() => { setCurrentFolder(b.id); setSearch('') }}
-                  className={`px-1.5 py-0.5 rounded hover:bg-surface-700/50 transition-colors truncate ${b.id === currentFolder ? 'text-surface-200 font-medium' : 'text-surface-500'}`}>
+                  className={`hit px-1.5 py-0.5 rounded hover:bg-surface-700/50 transition-colors truncate ${b.id === currentFolder ? 'text-surface-200 font-medium' : 'text-surface-500'}`}>
                   {b.name}
                 </button>
               </span>
@@ -995,12 +991,9 @@ function FileLibrary() {
             {searching && <span className="text-surface-500 ml-1">{tr('· Suche „{0}"', search)}</span>}
           </div>
           <div className="flex items-center gap-3">
-            <label className="flex items-center gap-2 cursor-pointer select-none">
+            <label className="flex items-center gap-2 min-h-[44px] cursor-pointer select-none">
               <span className="text-xs text-surface-400">AMS</span>
-              <button onClick={() => toggleAms(!useAms)}
-                className={`relative w-9 h-5 rounded-full transition-colors ${useAms ? 'bg-blue-600' : 'bg-surface-700'}`}>
-                <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${useAms ? 'translate-x-4' : 'translate-x-0'}`} />
-              </button>
+              <Switch on={useAms} onChange={toggleAms} label="AMS" />
             </label>
             <div className="w-52">
               <input type="text" placeholder={tr('Alle Ordner durchsuchen…')} value={search} onChange={e => setSearch(e.target.value)} />
@@ -1019,6 +1012,12 @@ function FileLibrary() {
           </div>
         )}
 
+        {/* Warum „Drucken“ gesperrt ist, steht sichtbar da — ein Hinweis beim Überfahren
+            fehlt auf dem Tablet. */}
+        {(printLock || !bambuId) && !loading && files.length > 0 && (
+          <p className="text-[11px] text-amber-300 mb-3">{printLock || tr('Kein Drucker für die Farm konfiguriert')}</p>
+        )}
+
         {/* Bulk queue bar */}
         {selectedFiles.length > 0 && (
           <div className="flex items-center gap-3 flex-wrap mb-4 px-3 py-2 rounded-xl bg-blue-950/30 border border-blue-800/50">
@@ -1026,17 +1025,17 @@ function FileLibrary() {
             <div className="flex items-center gap-1">
               <span className="text-[11px] text-surface-400">{tr('Menge je Datei')}</span>
               <button onClick={() => setQty(c => Math.max(1, c - 1))}
-                className="w-5 h-6 flex items-center justify-center border border-surface-700 rounded text-surface-400 hover:text-surface-100 text-xs">−</button>
+                className="btn btn-ghost btn-sm !px-2">−</button>
               <span className="text-[11px] font-mono text-surface-200 w-5 text-center">{qty}</span>
               <button onClick={() => setQty(c => Math.min(50, c + 1))}
-                className="w-5 h-6 flex items-center justify-center border border-surface-700 rounded text-surface-400 hover:text-surface-100 text-xs">+</button>
+                className="btn btn-ghost btn-sm !px-2">+</button>
             </div>
-            <button onClick={() => enqueueFiles(selectedFiles, qty)} disabled={enqueuing}
-              className="btn btn-primary btn-sm">{enqueuing ? tr('Füge hinzu…') : tr('In Queue ({0})', selectedFiles.length * qty)}</button>
-            <button onClick={handleBulkDelete} disabled={enqueuing}
-              className="btn btn-danger btn-sm" title={tr('Ausgewählte Dateien löschen')}>
+            <BusyButton busy={enqueuing} busyLabel={tr('Füge hinzu…')} onClick={() => enqueueFiles(selectedFiles, qty)} disabled={enqueuing}
+              className="btn btn-primary btn-sm">{tr('In Queue ({0})', selectedFiles.length * qty)}</BusyButton>
+            <HoldButton onConfirm={handleBulkDelete} disabled={enqueuing} targetKey={[...selected].sort().join(',')}
+              hint={tr('{0} ausgewählte Datei(en) werden gelöscht. Das kann nicht rückgängig gemacht werden.', selected.size)}>
               {tr('Löschen ({0})', selectedFiles.length)}
-            </button>
+            </HoldButton>
             <button onClick={() => setSelected(new Set())} className="btn btn-ghost btn-sm">{tr('Auswahl aufheben')}</button>
             {/* Gesamtkalkulation der Auswahl */}
             <div className="flex items-center gap-3 ml-auto text-[12px]">
@@ -1075,7 +1074,7 @@ function FileLibrary() {
         {loading ? (
           <div className="space-y-2" aria-busy="true">
             {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="flex items-center gap-3 px-4 py-3 rounded-xl bg-surface-900 border border-surface-700/40 animate-pulse">
+              <div key={i} className="flex items-center gap-3 px-4 py-3 rounded-xl border border-surface-700/40 skeleton">
                 <div className="w-5 h-5 rounded bg-surface-800 shrink-0" />
                 <div className="flex-1 min-w-0 space-y-2">
                   <div className="h-3 rounded bg-surface-800" style={{ width: `${55 + (i * 11) % 35}%` }} />
@@ -1086,7 +1085,7 @@ function FileLibrary() {
             ))}
           </div>
         ) : (
-          <div className="space-y-2">
+          <div className="space-y-2 handoff">
 
             {/* Folders */}
             {!searching && subfolders.map(folder => (
@@ -1117,12 +1116,13 @@ function FileLibrary() {
                     <path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>
                   </svg>
                 </button>
-                <button onClick={(e) => { e.stopPropagation(); deleteFolder(folder) }}
-                  className="btn-icon opacity-0 group-hover:opacity-100 transition-opacity" title={tr('Ordner löschen')}>
+                <HoldButton compact onConfirm={() => deleteFolder(folder)} targetKey={folder.id} aria-label={tr('Ordner löschen')}
+                  hint={tr('Der Ordner „{0}“ wird gelöscht. Der Inhalt wandert eine Ebene nach oben.', folder.name)}
+                  className="btn-icon opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
                   </svg>
-                </button>
+                </HoldButton>
               </div>
             ))}
 

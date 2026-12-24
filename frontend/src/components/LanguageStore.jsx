@@ -1,11 +1,12 @@
 import React, { useMemo, useRef, useState } from 'react'
 import { apiError } from '../services/apiError'
 import { systemService, onlineService } from '../services/api'
-import { confirmDialog } from '../services/confirm'
+import Sheet from './Sheet'
 import { useLanguage, activePacks, customPacks, customOverridesFor, setLanguage, setPackActive,
          getTranslationTemplate, loadLangPacks } from '../services/i18n'
 import { PACKS, SOURCE } from '../services/lang/catalog'
 import { requestableLanguages, languageName } from '../services/lang/requestable'
+import HoldButton from './HoldButton'
 
 const REQUESTED_KEY = 'printloom_lang_requested'   // nur Anzeige „schon angefragt“ in diesem Browser
 const readRequested = () => { try { return JSON.parse(localStorage.getItem(REQUESTED_KEY) || '[]') } catch { return [] } }
@@ -27,6 +28,7 @@ export default function LanguageStore() {
   const fileRef = useRef()
   const [wish, setWish]           = useState('')
   const [requested, setRequested] = useState(readRequested)
+  const [ask, setAsk]             = useState(null)   // { host, wish } — Blatt vor dem Senden
   const choices = useMemo(() => requestableLanguages(locale), [locale])
 
   /* Sprachwunsch (seit v1.1.93): erst sagen, was wohin geht, dann senden. Vorhandene
@@ -34,7 +36,7 @@ export default function LanguageStore() {
   const sendWish = async () => {
     if (!wish) return
     setStatus(null)
-    // Der Dialog nennt den Server, an den das Backend WIRKLICH sendet. Ist der nicht
+    // Das Blatt nennt den Server, an den das Backend WIRKLICH sendet. Ist der nicht
     // lesbar, wird nicht gesendet (kein geratener Name — Sicherheitsprüfung 26.11.).
     let host = ''
     try { host = new URL((await onlineService.getSettings()).data?.server_url || '').hostname }
@@ -43,16 +45,17 @@ export default function LanguageStore() {
       setStatus({ ok: false, msg: tr('Online-Einstellungen nicht lesbar — Anfrage nicht gesendet') })
       return
     }
-    const ok = await confirmDialog({
-      title: tr('Sprache anfragen?'),
-      message: tr('Printloom sendet an {0} nur den Sprachcode „{1}“ und die Printloom-Version — keine Geräte-, Datei- oder Nutzerdaten. Die Website sieht dabei die öffentliche IP-Adresse deines Anschlusses (nur zum Begrenzen der Anfragen, nicht gespeichert). Die Anfrage ist auf der Website nicht öffentlich sichtbar.', host, wish),
-      confirmLabel: tr('Anfrage senden'),
-    })
-    if (!ok) return
+    setAsk({ host, wish })
+  }
+
+  // Gesendet wird genau die Sprache, die im Blatt stand.
+  const sendRequest = async () => {
+    const { wish: code } = ask
+    setAsk(null)
     setBusy('wish')
     try {
-      const r = await onlineService.requestLanguage(wish)
-      const next = [...new Set([...requested, wish])]
+      const r = await onlineService.requestLanguage(code)
+      const next = [...new Set([...requested, code])]
       try { localStorage.setItem(REQUESTED_KEY, JSON.stringify(next)) } catch (e) { console.warn('localStorage:', e?.message || e) }
       setRequested(next)
       setStatus({ ok: true, msg: r.data?.already_sent
@@ -166,8 +169,8 @@ export default function LanguageStore() {
               {corrections > 0 && (
                 <div className="flex items-center gap-2">
                   <p className="text-[11px] text-surface-400 flex-1">{tr('+ eigene Korrekturen: {0} Texte', corrections)}</p>
-                  <button type="button" className="btn btn-ghost btn-sm" disabled={!!busy}
-                    onClick={() => removeCorrections(p.code)}>{tr('Entfernen')}</button>
+                  <HoldButton onConfirm={() => removeCorrections(p.code)} disabled={!!busy} targetKey={p.code}
+                    hint={tr('Die eigenen Korrekturen zu „{0}“ werden gelöscht.', p.name)}>{tr('Entfernen')}</HoldButton>
                 </div>
               )}
               <div className="flex flex-wrap gap-2">
@@ -204,8 +207,8 @@ export default function LanguageStore() {
               <button type="button" className="btn btn-ghost btn-sm" disabled={!!busy}
                 onClick={() => setLanguage(c.code)}>{tr('Verwenden')}</button>
             )}
-            <button type="button" className="btn btn-ghost btn-sm" disabled={!!busy}
-              onClick={() => removeCustom(c.code)}>{tr('Entfernen')}</button>
+            <HoldButton onConfirm={() => removeCustom(c.code)} disabled={!!busy} targetKey={c.code}
+              hint={tr('Das Sprachpaket „{0}“ wird gelöscht.', c.name)}>{tr('Entfernen')}</HoldButton>
           </div>
         ))}
         <div className="flex flex-wrap items-center gap-2">
@@ -245,6 +248,16 @@ export default function LanguageStore() {
                     : 'text-red-400 border-red-900/50 bg-red-950/20'}`}>
           {status.msg}
         </div>
+      )}
+
+      {/* Pflichtangaben, bevor Daten nach außen gehen. */}
+      {ask && (
+        <Sheet title={tr('Sprache anfragen')} onClose={() => setAsk(null)}
+          footer={<button type="button" onClick={sendRequest} className="btn btn-primary">{tr('Anfrage senden')}</button>}>
+          <p className="text-sm text-ink leading-relaxed">
+            {tr('Printloom sendet an {0} nur den Sprachcode „{1}“ und die Printloom-Version — keine Geräte-, Datei- oder Nutzerdaten. Die Website sieht dabei die öffentliche IP-Adresse deines Anschlusses (nur zum Begrenzen der Anfragen, nicht gespeichert). Die Anfrage ist auf der Website nicht öffentlich sichtbar.', ask.host, ask.wish)}
+          </p>
+        </Sheet>
       )}
     </div>
   )

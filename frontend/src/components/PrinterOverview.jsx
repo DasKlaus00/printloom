@@ -3,6 +3,7 @@ import { apiError } from '../services/apiError'
 import { autofarmService } from '../services/api'
 import { useLanguage } from '../services/i18n'
 import { usePageActive } from '../services/useAutoRefresh'
+import Icon from './Icon'
 
 /* Drucker-Übersicht + Arm-Status (Phase 4.7)
    ──────────────────────────────────────────
@@ -57,7 +58,7 @@ export default function PrinterOverview() {
           arm.busy ? 'border-blue-800/60 bg-blue-950/30 text-blue-300'
                    : 'border-surface-700/50 bg-surface-800/30 text-surface-500'}`}
           title={tr('Der OTTOeject kann immer nur an EINER Station sein')}>
-          {arm.busy ? tr('🦾 Arm: {0}', arm.holder || '—') : tr('🦾 Arm frei')}
+          <Icon name="arm" size={12} /> {arm.busy ? tr('Arm: {0}', arm.holder || '—') : tr('Arm frei')}
           {arm.waiting?.length ? ` · ${tr('{0} wartet', arm.waiting.length)}` : ''}
         </span>
       </div>

@@ -80,7 +80,7 @@ def read_json_checked(path: str, default: Any = None, expect: type = dict) -> An
     with _lock_for(path):
         try:
             data = _read_unlocked(path, default)
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, RecursionError) as e:
             raise BrokenFile(path, str(e)[:160])
     if os.path.exists(path) and expect is not None and not isinstance(data, expect):
         raise BrokenFile(path, f"{type(data).__name__} statt {expect.__name__}")

@@ -76,7 +76,9 @@ def test_einspielen_ueberschreibt_keine_belegten_faecher(ablage):
 def test_ohne_regal_datei_wird_es_frei_angelegt_mit_hinweis(ablage):
     r = _run(system.import_backup({**KOPF, "rack_slots": rack_store.default_data()}))
     assert any("Regal neu angelegt" in n for n in r["notes"])
-    assert all(s["status"] == "free" for s in rack_store.load()["slots"].values())
+    d = rack_store.load()
+    assert all(s["status"] == "free" for s in d["slots"].values())
+    assert d["magazine_counts"] == [0] * d["num_racks"]      # wie gemeldet, nicht die Vorgabe 4
 
 
 def test_einspielen_prueft_die_form_der_abschnitte(ablage):

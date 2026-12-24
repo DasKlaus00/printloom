@@ -271,11 +271,11 @@ def free_slots_for_empty_plate(data: dict) -> list:
 
 
 # ── Kompakt-Regal (seit v1.1.80) ─────────────────────────────────────────────
-# Dichte Halterung (~16 mm von Fach zu Fach, ~24 Fächer je Regal), KEIN Magazin.
+# Dichte Halterung (~16 mm von Fach zu Fach, 23 Fächer je Regal), KEIN Magazin.
 # FACH 1 IST OBEN (seit v1.1.81), die Nummern zählen nach unten — anders als beim
 # Original-Regal (Fach 1 unten, Magazin oben). Gerechnet wird intern mit der HÖHE
 # (1 = unterstes Fach, _height/_fach), damit „darüber/darunter" eindeutig bleibt.
-# Abläufe nach Alex (18.11.2026):
+# Abläufe (18.11.2026):
 #
 #   LEERE PLATTEN liegen im LETZTEN Regal (bei drei Regalen Regal 3) ab Fach 1, also
 #     von oben ("bei 18 Platten die ersten 18 Plätze"); reicht es nicht, geht es im
@@ -298,6 +298,11 @@ def free_slots_for_empty_plate(data: dict) -> list:
 
 COMPACT = "compact"
 DEFAULT_COMPACT_PITCH_MM = 16.0
+# 23 statt 24 (bis v1.1.93): Der OTTOeject fährt in Z 365 mm. 24 Fächer à 16 mm brauchen
+# samt Hub und Absenken 378 mm, das unterste Fach wäre nie erreichbar. Nur die Vorgabe:
+# Es gilt immer die gespeicherte Fachzahl (rack_store.load liefert sie immer mit); hier
+# ist sie der Rückfall für Daten ohne Fachzahl. Gegenstück: hardware.js COMPACT_DEFAULT_SLOTS.
+DEFAULT_COMPACT_SLOTS = 23
 DEFAULT_COMPACT_CLEARANCE_MM = 8.0
 
 
@@ -342,6 +347,28 @@ def compact_span(height_mm, data) -> int:
     return max(1, math.ceil(round((h + compact_clearance(data)) / compact_pitch(data), 6)))
 
 
+def compact_covered(data: dict) -> dict:
+    """Fächer, in die ein Druck von unten hineinragt: {Fach-ID: (Druck-Fach, Höhe)}.
+    Dort liegt keine leere Platte, sonst griffe der Arm in den Druck. Höhe None =
+    unbekannt: Wie weit der Druck reicht, weiß niemand, also gelten alle Fächer
+    darüber als betroffen (unbekannt ist nicht flach)."""
+    out = {}
+    for key, s in ((data or {}).get("slots") or {}).items():
+        if not isinstance(s, dict):
+            continue
+        height = s.get("object_height_mm")
+        if not height and s.get("status") not in ("done", "printing", "occupied"):
+            continue
+        try:
+            r, fach = (int(x) for x in str(key).split("-"))
+        except ValueError:
+            continue
+        top = max(1, fach - compact_span(height, data) + 1) if height else 1
+        for above in range(top, fach):
+            out.setdefault(f"{r}-{above}", (str(key), height or None))
+    return out
+
+
 def _compact_state(data: dict, rack: int, slot: int, taken) -> str:
     """'free' | 'empty' (leere Platte) | 'stored' (Druck, reserviert oder gesperrt)."""
     key = f"{rack}-{slot}"
@@ -368,7 +395,7 @@ _fach = _height
 def _compact_target(data: dict, rack: int, span: int, taken) -> int | None:
     """Ablagefach (Fachnummer, 1 = oben) in EINEM Regal oder None. Gerechnet wird
     mit der Höhe s (1 = unten), siehe Abschnittskopf."""
-    spr = int((data or {}).get("slots_per_rack", 24) or 24)
+    spr = int((data or {}).get("slots_per_rack") or DEFAULT_COMPACT_SLOTS)
     states = {s: _compact_state(data, rack, _fach(s, spr), taken) for s in range(1, spr + 1)}
     stored = [s for s, st in states.items() if st == "stored"]
     if stored:
@@ -409,7 +436,7 @@ def compact_storable(height_mm, data: dict) -> dict:
     span = compact_span(height_mm, data)
     if compact_top_open(data):
         return {"ok": True, "slots_needed": span, "max_height_mm": None}
-    spr = int((data or {}).get("slots_per_rack", 24) or 24)
+    spr = int((data or {}).get("slots_per_rack") or DEFAULT_COMPACT_SLOTS)
     max_h = spr * compact_pitch(data) - compact_clearance(data)
     return {"ok": float(height_mm or 0) <= max_h, "slots_needed": span,
             "max_height_mm": round(max_h, 1)}
@@ -426,8 +453,8 @@ def compact_plate_source(data: dict) -> tuple | None:
 
 def compact_fill_order(data: dict) -> list:
     """Wo leere Platten eingelegt werden, in dieser Reihenfolge: letztes Regal ab
-    Fach 1 (oben) nach unten, dann das Regal davor (bei 24 Fächern und 18 Platten:
-    Regal 3, Fächer 1–18, die unteren sechs bleiben frei)."""
+    Fach 1 (oben) nach unten, dann das Regal davor (bei 23 Fächern und 18 Platten:
+    Regal 3, Fächer 1–18, die unteren fünf bleiben frei)."""
     nr = int((data or {}).get("num_racks", 3) or 3)
-    spr = int((data or {}).get("slots_per_rack", 24) or 24)
+    spr = int((data or {}).get("slots_per_rack") or DEFAULT_COMPACT_SLOTS)
     return [(r, s) for r in range(nr, 0, -1) for s in range(1, spr + 1)]

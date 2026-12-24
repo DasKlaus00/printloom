@@ -51,7 +51,9 @@ def _migrate(data: dict) -> dict:
 
 
 def _load() -> dict:
-    return _migrate(storage.read_json(PROJECT_PATH, {"projects": []}))
+    # Streng: Fast jeder Aufruf speichert danach wieder. Mit der Vorgabe statt einer
+    # kaputten Datei wären beim nächsten Speichern alle Projekte weg.
+    return _migrate(storage.read_json_checked(PROJECT_PATH, {"projects": []}, expect=dict))
 
 
 def _save(data: dict):

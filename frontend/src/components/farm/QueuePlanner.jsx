@@ -3,6 +3,7 @@ import { autofarmService } from '../../services/api'
 import { fmtDur, jobPrintSec, ensureMeta, getCachedMeta, CHANGEOVER_SEC } from '../../services/useQueueEta'
 import { gateStart } from '../../services/operatingHours'
 import { locale } from '../../services/i18n'
+import Icon from '../Icon'
 
 /* Aus pages/AutoFarm.jsx verschoben (v1.1.79), wortgleich. */
 
@@ -66,7 +67,7 @@ export default function QueuePlanner({ jobs, tr }) {
   }
   const srcMeta = {
     live:   { sym: '●', cls: 'text-blue-400',    title: tr('Live-Restzeit') },
-    hist:   { sym: '📊', cls: 'text-emerald-400', title: tr('aus echter Historie') },
+    hist:   { sym: <Icon name="chart" size={11} />, cls: 'text-emerald-400', title: tr('aus echter Historie') },
     slicer: { sym: '~', cls: 'text-surface-500',  title: tr('Slicer-Schätzung') },
     none:   { sym: '?', cls: 'text-amber-500',    title: tr('keine Zeitangabe') },
   }
@@ -103,7 +104,7 @@ export default function QueuePlanner({ jobs, tr }) {
         </span>
       </div>
       {waiting && (
-        <p className="text-[10px] text-blue-400/80 text-right">{tr('🕒 inkl. Wartezeit bis zur nächsten Betriebszeit')}</p>
+        <p className="text-[10px] text-blue-400/80 text-right"><Icon name="clock" /> {tr('inkl. Wartezeit bis zur nächsten Betriebszeit')}</p>
       )}
     </div>
   )

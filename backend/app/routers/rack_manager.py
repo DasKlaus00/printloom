@@ -64,6 +64,9 @@ def get_all():
         "rack_type":          data.get("rack_type") or "standard",
         "compact_clearance_mm": rack_logic.compact_clearance(data),
         "compact_top_open":   rack_logic.compact_top_open(data),
+        # Schon im Schritt „Regal" gespeichert? Vorher sind die Werte oben nur Rückfälle,
+        # und der Assistent zeigt seine eigenen Vorgaben.
+        "compact_configured": rack_logic.is_compact(data) and "compact_top_open" in data,
         "slots":              data["slots"],
         "statuses":           STATUSES,
     }
@@ -75,8 +78,7 @@ def compact_empty_plates(body: dict = None):
     Reihenfolge markieren (letztes Regal von unten, dann das davor). Nicht während
     Farm oder Stresstest: Die Farm greift gerade nach genau diesen Marken."""
     from app.routers import autofarm
-    if autofarm._farm.get("running") or autofarm._stress.get("running"):
-        raise HTTPException(409, "Auto Farm oder Stresstest läuft — leere Platten erst nach dem Stopp eintragen")
+    autofarm.ensure_idle("Auto Farm oder Stresstest läuft — leere Platten erst nach dem Stopp eintragen")
     try:
         with rack_store.edit() as data:
             marked = rack_store.place_empty_plates(data, (body or {}).get("count"))
@@ -93,8 +95,7 @@ def update_config(body: dict):
                 "rack_type", "compact_clearance_mm", "compact_top_open"}
     if struktur & set(body or {}):
         from app.routers import autofarm
-        if autofarm._farm.get("running") or autofarm._stress.get("running"):
-            raise HTTPException(409, "Auto Farm oder Stresstest läuft — Regal-Aufbau erst nach dem Stopp ändern")
+        autofarm.ensure_idle("Auto Farm oder Stresstest läuft — Regal-Aufbau erst nach dem Stopp ändern")
     try:
         with rack_store.edit() as data:
             rack_store.apply_config(data, body)
@@ -151,6 +152,20 @@ def take_from_magazine(body: dict = None):
             "magazine_count": sum(counts)}
 
 
+@router.put("/magazine/{rack}")
+def set_magazine(rack: int, body: dict):
+    """Bestand EINES Magazins setzen. Body: {"count": N}. Über PUT /config schickte die
+    Oberfläche alle Regale aus ihrer Kopie zurück: Hatte die Farm inzwischen eine Platte
+    entnommen, stand sie wieder im Zähler."""
+    try:
+        with rack_store.edit() as data:
+            counts = rack_store.set_magazine_count(data, rack, (body or {}).get("count"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"success": True, "rack": rack, "magazine_counts": counts,
+            "magazine_count": sum(counts)}
+
+
 def _refill_one(data: dict, slot_id: str):
     """Eine aus dem Regal genommene Platte wandert oben ins Magazin ihres Regals.
     AUFRUFEN, NACHDEM das Fach auf frei steht. Gedeckelt auf den Sollwert dieses
@@ -193,6 +208,13 @@ def update_slot(slot_id: str, body: dict):
             if want and slot.get("status", "free") != "free":
                 raise HTTPException(400, f"Fach {slot_id} ist nicht frei — dort liegt keine "
                                          f"leere Platte")
+            if want and rack_logic.is_compact(data):
+                below = rack_logic.compact_covered(data).get(slot_id)
+                if below:
+                    grund = ("dessen Höhe unbekannt ist" if below[1] is None
+                             else f"der {below[1]:g} mm hoch ist")
+                    raise HTTPException(400, f"Fach {slot_id}: Darunter liegt in Fach {below[0]} "
+                                             f"ein Druck, {grund} — dort liegt keine leere Platte")
             slot["empty_plate"] = want
         # Eine Platte aus dem Regal nehmen räumt das Fach ganz — sonst bleibt die alte
         # Objekthöhe stehen und erzeugt eine „Geister"-Platte über dem leeren Fach.
@@ -206,6 +228,9 @@ def update_slot(slot_id: str, body: dict):
                     slot["empty_plate"] = True
             else:
                 _refill_one(data, slot_id)
+        # Entsperrt: Der Sperrgrund gilt nicht mehr.
+        if slot.get("status") == "free" and old_status == "locked" and "note" not in body:
+            slot["note"] = ""
         # Ein Fach, in dem etwas liegt/gedruckt wird, hält keine leere Platte mehr.
         if slot.get("status") in _PLATE_PRESENT or slot.get("status") == "locked":
             slot["empty_plate"] = False
@@ -216,8 +241,10 @@ def update_slot(slot_id: str, body: dict):
 def clear_slots(body: dict = None):
     """Mehrere Fächer in EINEM Schritt räumen.
     Body: {"slot_ids": [...]} oder {"status": "done"} (Standard) für alle Fächer in
-    diesem Zustand."""
+    diesem Zustand. "only_status" zu slot_ids: Fächer, die inzwischen einen anderen
+    Zustand haben (Farm hat neu belegt), bleiben unberührt."""
     body = body or {}
+    only = body.get("only_status")
     with rack_store.edit() as data:
         slots = data["slots"]
         ids = body.get("slot_ids")
@@ -231,6 +258,8 @@ def clear_slots(body: dict = None):
             if k not in slots:
                 continue
             prev = slots[k].get("status")
+            if only and prev != only:
+                continue
             slots[k].update({"status": "free", "file_id": None,
                              "file_name": None, "object_height_mm": None})
             cleared += 1

@@ -1,17 +1,23 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
+import { pushToast } from '../services/toast'
 import { fmtDur } from '../services/format'
 import ColorDot from '../components/ColorDot'
 import PageHeader from '../components/PageHeader'
+import GlideTabs from '../components/GlideTabs'
 import { apiError } from '../services/apiError'
-import { printerState } from '../services/printerState'
+import { printerState, finishStep } from '../services/printerState'
 import { amsClimate } from '../services/amsUtils'
-import { controlService, printerService, deviceSettingsService, klipperConfigService } from '../services/api'
+import { controlService, printerService, deviceSettingsService, klipperConfigService, rackManagerService } from '../services/api'
+import { isCompact } from '../services/rackUtils'
+import { grabFromMagazine } from '../services/magazineGrab'
 import { useLanguage, locale } from '../services/i18n'
+import HoldButton from '../components/HoldButton'
 import EmergencyStop from '../components/EmergencyStop'
 import MoonrakerPrinterPanel from '../components/MoonrakerPrinterPanel'
 import { loadFarmPrinter } from '../services/farmPrinter'
 import { useFarmStatusStream } from '../services/useFarmStatusStream'
 import { usePageActive, useAutoRefresh } from '../services/useAutoRefresh'
+import Icon from '../components/Icon'
 
 /* ── Drucker-Profile ───────────────────────────────────────── */
 const PRINTER_PROFILES = [
@@ -56,7 +62,7 @@ function TempGauge({ label, current, target }) {
         </span>
       </div>
       <p className={`text-xl font-bold font-mono leading-none ${current > 50 ? 'text-orange-300' : 'text-surface-300'}`}>
-        {current}°<span className="text-sm text-surface-500">C</span>
+        {current ?? '—'}°<span className="text-sm text-surface-500">C</span>
       </p>
       <div className="w-full bg-surface-800 rounded-full h-1 overflow-hidden">
         <div className={`h-1 rounded-full bg-gradient-to-r ${color} transition-all`} style={{ width: `${pct}%` }} />
@@ -96,7 +102,7 @@ function AmsPanel({ units, activeSlot, deviceId }) {
         <button onClick={unload} disabled={busy || !deviceId}
           className="btn btn-ghost btn-sm text-xs disabled:opacity-40"
           title={tr('Aktuelles Filament aus dem Extruder zurück ins AMS entladen')}>
-          {tr('⬇ Entladen')}
+          <Icon name="arrowDown" /> {tr('Entladen')}
         </button>
       </div>
       <div className="space-y-3">
@@ -130,7 +136,7 @@ function AmsPanel({ units, activeSlot, deviceId }) {
                       {!empty && !isActive && (
                         <button onClick={() => loadSlot(gid)} disabled={busy || !deviceId}
                           className="w-5 h-5 flex items-center justify-center rounded border border-surface-700 text-xs text-surface-400 hover:text-emerald-300 hover:border-emerald-700 disabled:opacity-30 transition-colors"
-                          title={tr('Dieses Filament in den Extruder laden')}>⬆</button>
+                          title={tr('Dieses Filament in den Extruder laden')}><Icon name="arrowUp" /></button>
                       )}
                     </div>
                   </div>
@@ -306,11 +312,7 @@ export default function Steuerung() {
   const [macroRunning, setMacroRunning] = useState(null)
 
   /* Feedback */
-  const [feedback, setFeedback] = useState(null)
-  const showFeedback = useCallback((msg, ok = true) => {
-    setFeedback({ msg, ok })
-    setTimeout(() => setFeedback(null), 5000)
-  }, [])
+  const showFeedback = useCallback((msg, ok = true) => pushToast(msg, ok ? 'success' : 'error'), [])
 
   const activePrinter = PRINTER_PROFILES.find(p => p.id === activePrId) ?? PRINTER_PROFILES[0]
   const busy = executing !== null || macroRunning !== null || jogBusy
@@ -340,10 +342,9 @@ export default function Steuerung() {
     try {
       const r = await printerService.getStatus(deviceId)
       const newState = r.data.gcode_state
-      if (newState === 'FINISH' && prevStateRef.current && prevStateRef.current !== 'FINISH') {
-        printerService.takeSnapshot(deviceId).catch(() => {})
-      }
-      prevStateRef.current = newState
+      const step = finishStep(prevStateRef.current, newState)
+      if (step.finished) printerService.takeSnapshot(deviceId).catch(() => {})
+      prevStateRef.current = step.prev
       setStatus(r.data)
       setLastUpdated(new Date())
     } catch {
@@ -364,6 +365,22 @@ export default function Steuerung() {
   useEffect(() => { if (bambuDevice) fetchStatus(bambuDevice.id) }, [bambuDevice, fetchStatus])
   // OTTOeject-Position beim (Wieder-)Aktivwerden auffrischen — kein F5 nötig.
   useAutoRefresh(fetchPos, 0)
+
+  // Regal-Bauart: Die alten Fach-Makros passen nur zum Standard-Regal. null = noch
+  // unbekannt, dann bleiben sie gesperrt.
+  const [rack, setRack] = useState(null)
+  const loadRack = useCallback(() => rackManagerService.getAll()
+    .then(r => setRack(r.data))
+    .catch(e => { setRack(null); console.warn('Regal nicht geladen:', e?.message || e) }), [])
+  useAutoRefresh(loadRack, 0)
+  useEffect(() => {
+    window.addEventListener('printloom:rackConfigSaved', loadRack)
+    return () => window.removeEventListener('printloom:rackConfigSaved', loadRack)
+  }, [loadRack])
+  const compact = isCompact(rack)
+  const slotBlocked = busy || !rack
+  const hasMagazine = (rack?.magazine_slot || 0) > 0
+  const magazineEmpty = hasMagazine && !((rack?.magazine_counts?.[0] ?? 0) > 0)
 
   useEffect(() => {
     // pageActive: versteckte Seite pollt nicht (App hält Seiten gemountet).
@@ -448,6 +465,20 @@ export default function Steuerung() {
     } finally { setMacroRunning(null) }
   }
 
+  // Ein Geräte-Makro fürs Magazin gibt es nicht: Printlooms eigene Bewegung fährt es
+  // an (eingemessene Positionen) und bucht die Platte vom Bestand ab.
+  const grabMagazine = async () => {
+    const label = tr('Aus Magazin holen')
+    setMacroRunning('grab_magazine')
+    try {
+      const r = await grabFromMagazine(1, label)
+      showFeedback(r.msg, r.ok)
+      loadRack()
+    } catch (e) {
+      showFeedback(apiError(e), false)
+    } finally { setMacroRunning(null) }
+  }
+
   const sendKlipperGcode = async (gc, label) => {
     setJogBusy(true)
     try {
@@ -466,16 +497,20 @@ export default function Steuerung() {
     sendKlipperGcode(`G90\nG1 Z${v} F1000`, `Z → ${v} mm`)
   }
 
+  // Jede Fahrt braucht Halten; nur die kleinen Pfeil-Schritte zum Justieren nicht.
+  const armHint = tr('Der OTTOeject-Arm fährt sofort los. Arbeitsbereich vorher prüfen.')
+  const bedHint = tr('Der Drucker fährt sofort los. Druckbett vorher prüfen.')
+
   const slotBtns = (prefix, slots = [1,2,3,4,5,6]) => slots.map(n => (
-    <button key={n} onClick={() => macro(`${prefix}_${n}`)} disabled={busy}
-      className="btn btn-ghost btn-sm font-mono">{n}</button>
+    <HoldButton key={n} onConfirm={() => macro(`${prefix}_${n}`)} disabled={slotBlocked} hint={armHint}>{n}</HoldButton>
   ))
 
   /* Drucker-Statuswerte */
   const meta       = printerState(status?.gcode_state ?? status?.status)
-  const progress   = status?.progress?.progress ?? 0
-  const layer      = status?.progress?.layer ?? 0
-  const totalLayer = status?.progress?.total_layers ?? 0
+  // null = unbekannt (Drucker offline) — nie als 0 zeigen
+  const progress   = status?.progress?.progress ?? null
+  const layer      = status?.progress?.layer ?? null
+  const totalLayer = status?.progress?.total_layers ?? null
   const remMin     = status?.remaining_min ?? 0
   const fileName   = status?.subtask_name ?? ''
   const isRunning  = status?.gcode_state === 'RUNNING' || status?.is_printing
@@ -484,30 +519,16 @@ export default function Steuerung() {
 
   const tempWarnings = []
   if (isRunning && status) {
-    const n  = status.nozzle_temp       ?? 0
-    const nt = status.nozzle_target_temp ?? 0
-    const b  = status.bed_temp          ?? 0
-    const bt = status.bed_target_temp   ?? 0
-    if (nt > 0 && Math.abs(n - nt) > tempThreshold)
+    const { nozzle_temp: n, nozzle_target_temp: nt, bed_temp: b, bed_target_temp: bt } = status
+    if (n != null && nt > 0 && Math.abs(n - nt) > tempThreshold)
       tempWarnings.push(tr('Düse: {0}°C (Ziel {1}°C)', n, nt))
-    if (bt > 0 && Math.abs(b - bt) > tempThreshold)
+    if (b != null && bt > 0 && Math.abs(b - bt) > tempThreshold)
       tempWarnings.push(tr('Bett: {0}°C (Ziel {1}°C)', b, bt))
   }
 
   return (
     <div className="space-y-4">
       <PageHeader title={tr('Steuerung')} />
-
-      {/* Feedback */}
-      {feedback && (
-        <div className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm border ${
-          feedback.ok ? 'bg-emerald-950/40 border-emerald-800 text-emerald-300'
-                      : 'bg-red-950/40 border-red-800 text-red-300'
-        }`}>
-          <span className={`dot ${feedback.ok ? 'dot-green' : 'dot-red'}`} />
-          {feedback.msg}
-        </div>
-      )}
 
       {/* Notaus (derselbe Baustein wie in der Kopfzeile, große Form) */}
       <EmergencyStop />
@@ -573,13 +594,13 @@ export default function Steuerung() {
               <div className="mt-3 space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-surface-500">{tr('Fortschritt')}</span>
-                  <span className="font-mono font-semibold text-blue-300">{progress}%</span>
+                  <span className="font-mono font-semibold text-blue-300">{progress == null ? '—' : `${progress}%`}</span>
                 </div>
                 <div className="w-full bg-surface-900 rounded-full h-2.5 overflow-hidden">
-                  <div className="h-2.5 rounded-full bg-gradient-to-r from-blue-700 to-blue-400 transition-all" style={{ width: `${progress}%` }} />
+                  <div className="h-2.5 rounded-full bg-gradient-to-r from-blue-700 to-blue-400 transition-all" style={{ width: `${progress ?? 0}%` }} />
                 </div>
                 <div className="flex justify-between text-[10px] text-surface-500 font-mono">
-                  <span>{tr('Schicht {0} / {1}', layer, totalLayer)}</span>
+                  <span>{tr('Schicht {0} / {1}', layer ?? '—', totalLayer ?? '—')}</span>
                   {remMin > 0 && <span>{tr('{0} verbleibend', fmtDur(remMin * 60))}</span>}
                 </div>
               </div>
@@ -597,7 +618,7 @@ export default function Steuerung() {
                   className={`btn btn-sm ${liveCam ? 'btn-primary' : 'btn-ghost'}`}
                   title={tr('Eingebaute X1C-Kamera (LAN-Liveview muss am Drucker aktiv sein)')}
                 >
-                  {liveCam ? tr('⏹ Live stoppen') : tr('📷 Live (X1C)')}
+                  {liveCam ? <><Icon name="stop" /> {tr('Live stoppen')}</> : <><Icon name="camera" /> {tr('Live (X1C)')}</>}
                 </button>
                 <button onClick={() => setEditWebcam(v => !v)} className="btn btn-ghost btn-sm">
                   {editWebcam ? tr('Abbrechen') : tr('URL ändern')}
@@ -611,7 +632,7 @@ export default function Steuerung() {
                   className="w-full font-mono text-sm" />
                 <button onClick={saveWebcam} className="btn btn-primary btn-sm">{tr('Speichern')}</button>
                 <p className="text-[10px] text-surface-600">
-                  {tr('Externe Kamera (MJPEG/HTTP). Für die eingebaute X1C-Kamera einfach „📷 Live (X1C)".')}
+                  {tr('Externe Kamera (MJPEG/HTTP). Für die eingebaute X1C-Kamera einfach „Live (X1C)“.')}
                 </p>
               </div>
             ) : liveCam && bambuDevice ? (
@@ -656,7 +677,7 @@ export default function Steuerung() {
               <div className="flex flex-col items-center justify-center py-8 text-surface-600 rounded-xl border-2 border-dashed border-surface-700 gap-2">
                 <p className="text-sm">{tr('Keine Kamera aktiv')}</p>
                 <div className="flex gap-2">
-                  <button onClick={() => { setLiveCamErr(false); setCamKey(k => k + 1); setLiveCam(true) }} disabled={!bambuDevice} className="btn btn-primary btn-sm">{tr('📷 X1C Live starten')}</button>
+                  <button onClick={connectLiveCam} disabled={!bambuDevice} className="btn btn-primary btn-sm"><Icon name="camera" /> {tr('X1C Live starten')}</button>
                   <button onClick={() => setEditWebcam(true)} className="btn btn-ghost btn-sm">{tr('Externe URL')}</button>
                 </div>
               </div>
@@ -665,8 +686,8 @@ export default function Steuerung() {
 
           {/* Temperaturen */}
           <div className="grid grid-cols-2 gap-3">
-            <TempGauge label={tr('Düsentemperatur')} current={status?.nozzle_temp ?? 0} target={status?.nozzle_target_temp ?? 0} />
-            <TempGauge label={tr('Betttemperatur')}  current={status?.bed_temp ?? 0}    target={status?.bed_target_temp ?? 0}    />
+            <TempGauge label={tr('Düsentemperatur')} current={status?.nozzle_temp ?? null} target={status?.nozzle_target_temp ?? null} />
+            <TempGauge label={tr('Betttemperatur')}  current={status?.bed_temp ?? null}    target={status?.bed_target_temp ?? null}    />
           </div>
 
           {/* AMS */}
@@ -681,9 +702,9 @@ export default function Steuerung() {
               </select>
             </div>
             <div className="grid grid-cols-3 gap-2">
-              <button onClick={() => gcode('G28', 'Home All')}    disabled={busy || !bambuDevice} className="btn btn-ghost btn-sm">Home All</button>
-              <button onClick={() => gcode('G28 Z', 'Home Z')}    disabled={busy || !bambuDevice} className="btn btn-ghost btn-sm">Home Z</button>
-              <button onClick={() => gcode('G28 X Y', 'Home XY')} disabled={busy || !bambuDevice} className="btn btn-ghost btn-sm">Home XY</button>
+              <HoldButton onConfirm={() => gcode('G28', 'Home All')} disabled={busy || !bambuDevice} hint={bedHint}>Home All</HoldButton>
+              <HoldButton onConfirm={() => gcode('G28 Z', 'Home Z')} disabled={busy || !bambuDevice} hint={bedHint}>Home Z</HoldButton>
+              <HoldButton onConfirm={() => gcode('G28 X Y', 'Home XY')} disabled={busy || !bambuDevice} hint={bedHint}>Home XY</HoldButton>
             </div>
             <div className="grid grid-cols-4 gap-2">
               {[{l:'Z +10',c:'G91\nG1 Z10 F600\nG90'},{l:'Z +1',c:'G91\nG1 Z1 F600\nG90'},{l:'Z -1',c:'G91\nG1 Z-1 F600\nG90'},{l:'Z -10',c:'G91\nG1 Z-10 F600\nG90'}].map(({l,c}) => (
@@ -692,13 +713,13 @@ export default function Steuerung() {
             </div>
             {activePrinter.hasDoor && (
               <div className="grid grid-cols-2 gap-2">
-                <button onClick={() => macro(activePrinter.open)}  disabled={busy} className="btn btn-ghost btn-sm">{tr('Tür öffnen')}</button>
-                <button onClick={() => macro(activePrinter.close)} disabled={busy} className="btn btn-ghost btn-sm">{tr('Tür schließen')}</button>
+                <HoldButton onConfirm={() => macro(activePrinter.open)} disabled={busy} hint={armHint}>{tr('Tür öffnen')}</HoldButton>
+                <HoldButton onConfirm={() => macro(activePrinter.close)} disabled={busy} hint={armHint}>{tr('Tür schließen')}</HoldButton>
               </div>
             )}
             <div className="grid grid-cols-2 gap-2">
-              <button onClick={() => macro(activePrinter.eject)} disabled={busy} className="btn btn-ghost btn-sm">{tr('Auswerfen')}</button>
-              <button onClick={() => macro(activePrinter.load)}  disabled={busy} className="btn btn-ghost btn-sm">{tr('Einlegen')}</button>
+              <HoldButton onConfirm={() => macro(activePrinter.eject)} disabled={busy} hint={armHint}>{tr('Auswerfen')}</HoldButton>
+              <HoldButton onConfirm={() => macro(activePrinter.load)} disabled={busy} hint={armHint}>{tr('Einlegen')}</HoldButton>
             </div>
           </div>
           </>)}
@@ -711,21 +732,29 @@ export default function Steuerung() {
           <div className="card space-y-3">
             <p className="section-label">OTTOeject</p>
             <div className="grid grid-cols-3 gap-2">
-              <button onClick={() => runMacro('OTTOEJECT_HOME', 'Home')}                      disabled={busy} className="btn btn-primary btn-sm">Home</button>
-              <button onClick={() => runMacro('PARK_OTTOEJECT', 'Park')}                      disabled={busy} className="btn btn-ghost btn-sm">Park</button>
-              <button onClick={() => runMacro('TEST_STORAGE_RACK_CONFIGURATION', 'Test Rack')} disabled={busy} className="btn btn-ghost btn-sm text-xs">Test Rack</button>
+              <HoldButton onConfirm={() => runMacro('OTTOEJECT_HOME', 'Home')} disabled={busy} hint={armHint}>Home</HoldButton>
+              <HoldButton onConfirm={() => runMacro('PARK_OTTOEJECT', 'Park')} disabled={busy} hint={armHint}>Park</HoldButton>
+              {!compact && (
+                <HoldButton onConfirm={() => runMacro('TEST_STORAGE_RACK_CONFIGURATION', 'Test Rack')} disabled={slotBlocked} hint={armHint}>Test Rack</HoldButton>
+              )}
             </div>
+            {!rack && <p className="text-[10px] text-amber-400">{tr('Regal-Aufbau nicht geladen — Fach-Makros gesperrt.')}</p>}
+            {compact ? (
+              <p className="text-[11px] text-surface-500">{tr('Kompakt-Regal: Die alten Fach-Makros passen nicht dazu. Regal-Bewegungen im Tab „Drucker & Regale“ testen.')}</p>
+            ) : (<>
             <div>
-              {/* Holen NUR aus dem Magazin (Fach 7) — Vorrat an leeren Platten.
+              {/* Holen NUR aus dem Magazin — Vorrat an leeren Platten.
                   Aus den Lager-Fächern (1–6) wird nie geholt, dort liegen fertige Drucke. */}
-              <p className="text-[10px] text-surface-500 mb-1.5">{tr('Holen aus Magazin (Fach 7)')}</p>
-              <div className="flex gap-1.5 flex-wrap">{slotBtns('GRAB_FROM_SLOT', [7])}</div>
+              <p className="text-[10px] text-surface-500 mb-1.5">{tr('Holen aus dem Magazin (Regal 1)')}</p>
+              <HoldButton onConfirm={grabMagazine} disabled={slotBlocked || !hasMagazine || magazineEmpty} hint={armHint}>{tr('Aus Magazin holen')}</HoldButton>
+              {magazineEmpty && <p className="text-[11px] text-amber-400 mt-1">{tr('Magazin leer — Bestand im Regal eintragen')}</p>}
             </div>
             <div>
               {/* Einlagern NUR in die Lager-Fächer (1–6), nie ins Magazin. */}
               <p className="text-[10px] text-surface-500 mb-1.5">{tr('Einlagern in Fach')}</p>
               <div className="flex gap-1.5 flex-wrap">{slotBtns('STORE_TO_SLOT')}</div>
             </div>
+            </>)}
             {executing && (
               <div className="flex items-center gap-2 text-xs text-surface-400">
                 <span className="dot dot-blue animate-pulse" />
@@ -748,13 +777,8 @@ export default function Steuerung() {
             <PositionDisplay pos={pos} loading={posLoading} />
             <div>
               <p className="text-[10px] text-surface-500 mb-1.5">{tr('Schrittweite (mm)')}</p>
-              <div className="flex gap-1">
-                {[0.1, 0.5, 1, 5, 10].map(s => (
-                  <button key={s} onClick={() => setJogStep(s)} className={`flex-1 text-xs py-1 rounded border font-mono transition-colors ${
-                    jogStep === s ? 'bg-blue-600 border-blue-500 text-white' : 'bg-surface-800 border-surface-700 text-surface-400 hover:border-surface-500'
-                  }`}>{s}</button>
-                ))}
-              </div>
+              <GlideTabs label={tr('Schrittweite (mm)')} value={jogStep} onChange={setJogStep} className="!flex w-full [&>button]:flex-1 font-mono"
+                options={[0.1, 0.5, 1, 5, 10].map(s => ({ id: s, label: String(s) }))} />
             </div>
             <div className="grid grid-cols-2 gap-2">
               <button onClick={() => jogZ(jogStep)}  disabled={busy} className="btn btn-ghost btn-sm">Z +{jogStep}</button>
@@ -763,25 +787,24 @@ export default function Steuerung() {
             <div className="flex gap-2">
               <input type="number" step="0.1" placeholder={tr('Z Zielwert mm')} value={targetZ}
                 onChange={e => setTargetZ(e.target.value)}
-                onKeyDown={e => e.key === 'Enter' && moveToZ()}
                 className="flex-1 text-xs font-mono" />
-              <button onClick={moveToZ} disabled={busy || !targetZ} className="btn btn-ghost btn-sm">{tr('Fahren')}</button>
+              <HoldButton onConfirm={moveToZ} disabled={busy || !targetZ} hint={armHint}>{tr('Fahren')}</HoldButton>
             </div>
           </div>
 
-          {/* Einzel-Fach Operationen */}
-          <div className="card">
+          {/* Einzel-Fach Operationen (nur Standard-Regal) */}
+          {!compact && <div className="card">
             <p className="section-label mb-2">{tr('Einzel-Fach')}</p>
             <div className="space-y-1.5">
-              {/* Magazin (Fach 7): nur Holen — Vorrat an leeren Platten. */}
+              {/* Magazin: nur Holen — Vorrat an leeren Platten. */}
               <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-surface-900 border border-blue-900/40">
                 <span className="text-xs text-surface-400 w-16 shrink-0">{tr('Magazin')}</span>
-                <button onClick={() => runMacro('GRAB_FROM_SLOT_7', tr('Aus Magazin holen'))} disabled={busy} className="btn btn-ghost btn-sm text-xs">{tr('Holen')}</button>
+                <HoldButton onConfirm={grabMagazine} disabled={slotBlocked || !hasMagazine || magazineEmpty} hint={armHint}>{tr('Holen')}</HoldButton>
                 {/* → Dr./← Dr. sind Bambu-Macros (Positionen im OTTOeject) — beim U1 nicht. */}
                 {!moonDevice && (
                 <div className="flex gap-1 ml-auto">
-                  <button onClick={() => runMacro(activePrinter.load,  tr('In Drucker'))}  disabled={busy} className="btn btn-ghost btn-sm text-xs">→ Dr.</button>
-                  <button onClick={() => runMacro(activePrinter.eject, tr('Aus Drucker'))} disabled={busy} className="btn btn-ghost btn-sm text-xs">← Dr.</button>
+                  <HoldButton onConfirm={() => runMacro(activePrinter.load,  tr('In Drucker'))} disabled={busy} hint={armHint}>→ Dr.</HoldButton>
+                  <HoldButton onConfirm={() => runMacro(activePrinter.eject, tr('Aus Drucker'))} disabled={busy} hint={armHint}>← Dr.</HoldButton>
                 </div>
                 )}
               </div>
@@ -789,17 +812,17 @@ export default function Steuerung() {
               {[1,2,3,4,5,6].map(slot => (
                 <div key={slot} className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-surface-900 border border-surface-700/50">
                   <span className="text-xs text-surface-400 w-16 shrink-0">{tr('Fach {0}', slot)}</span>
-                  <button onClick={() => runMacro(`STORE_TO_SLOT_${slot}`, tr('Fach {0} einlagern', slot))} disabled={busy} className="btn btn-ghost btn-sm text-xs">{tr('Einlagern')}</button>
+                  <HoldButton onConfirm={() => runMacro(`STORE_TO_SLOT_${slot}`, tr('Fach {0} einlagern', slot))} disabled={slotBlocked} hint={armHint}>{tr('Einlagern')}</HoldButton>
                   {!moonDevice && (
                   <div className="flex gap-1 ml-auto">
-                    <button onClick={() => runMacro(activePrinter.load,  tr('In Drucker'))}  disabled={busy} className="btn btn-ghost btn-sm text-xs">→ Dr.</button>
-                    <button onClick={() => runMacro(activePrinter.eject, tr('Aus Drucker'))} disabled={busy} className="btn btn-ghost btn-sm text-xs">← Dr.</button>
+                    <HoldButton onConfirm={() => runMacro(activePrinter.load,  tr('In Drucker'))} disabled={busy} hint={armHint}>→ Dr.</HoldButton>
+                    <HoldButton onConfirm={() => runMacro(activePrinter.eject, tr('Aus Drucker'))} disabled={busy} hint={armHint}>← Dr.</HoldButton>
                   </div>
                   )}
                 </div>
               ))}
             </div>
-          </div>
+          </div>}
 
           {/* Klipper Konfigurationsdateien */}
           <KlipperConfigViewer />

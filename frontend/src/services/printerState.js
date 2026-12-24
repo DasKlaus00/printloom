@@ -23,3 +23,10 @@ export function printerState(s) {
   if (m) return { ...m, label: tr(m.label) }
   return { label: tr('Unbekannt ({0})', String(s).toUpperCase()), dot: 'dot-amber', color: 'text-amber-300' }
 }
+
+/* Wechsel nach FINISH erkennen (für den Schnappschuss). OFFLINE ist kein Zustand des
+   Drucks: Der letzte bekannte bleibt, sonst löste jeder Aussetzer erneut aus. */
+export function finishStep(prev, next) {
+  if (!next || next === 'OFFLINE') return { prev, finished: false }
+  return { prev: next, finished: next === 'FINISH' && !!prev && prev !== 'FINISH' }
+}

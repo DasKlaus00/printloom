@@ -1,10 +1,12 @@
 import React, { useState, useCallback } from 'react'
+import HoldButton from './HoldButton'
 import { apiError } from '../services/apiError'
 import { controlService } from '../services/api'
 import { patchGeometry as patchGeometryRev } from '../services/geometryClient'
 import { useLanguage } from '../services/i18n'
 import { SLOT_Z_EXTRA } from '../services/hardware'
 import TeachIn from './TeachIn'
+import { magazineGap } from '../services/teachApply'
 
 /* Geführte Erstkalibrierung (Abschluss des Setup-Assistenten)
    ───────────────────────────────────────────────────────────
@@ -67,10 +69,9 @@ export default function FirstCalibration({ numRacks = 1, magazineSlot = 7, onDon
       // für den neuen Stand (geometryClient), nie für eine alte Kopie.
       const r = await patchGeometryRev(fn, 'kalibrierung')
       if (!r) throw new Error(tr('Geometrie nicht lesbar'))
-      return true
     } catch (e) {
       setErr(apiError(e, tr('Fehler')))
-      return false
+      throw e   // TeachIn darf dann nicht „Übernommen“ melden
     } finally { setBusy(false) }
   }, [tr])
 
@@ -92,34 +93,34 @@ export default function FirstCalibration({ numRacks = 1, magazineSlot = 7, onDon
 
   // ── ① Anker: Regal 1, Fach 1 ──────────────────────────────────────────────
   const applyRack1 = async (pos) => {
-    const okay = await patchGeometry(g => {
+    await patchGeometry(g => {
       const rg = { ...(g.rack_geo || {}) }
       rg['1'] = { ...(rg['1'] || {}), x: num(pos.x), y_engage: num(pos.y), first_z: num(pos.z) }
       return { ...g, rack_geo: rg }
     })
-    if (okay) finish('rack1', 'ok')
+    finish('rack1', 'ok')
   }
 
   // ── ② Magazin: aus zwei Höhen folgt der Fach-Abstand ──────────────────────
   const applyMagazine = async (pos) => {
-    const okay = await patchGeometry(g => {
+    await patchGeometry(g => {
       const rg = { ...(g.rack_geo || {}) }
       const r1 = rg['1'] || {}
       const firstZ = num(r1.first_z, num(g.storage?.first_z_flat, 7))
       // z(mag) = first_z + (mag−1)·(slot_gap + 30)  →  nach slot_gap auflösen
-      const steps = Math.max(1, mag - 1)
-      const gap = Math.round(((num(pos.z) - firstZ) / steps - SLOT_Z_EXTRA) * 100) / 100
-      if (!(gap > 0)) return g          // unplausibel → Wert nicht anfassen
+      const gap = magazineGap(pos.z, firstZ, mag, SLOT_Z_EXTRA)
+      // unplausibel → nichts speichern und das auch sagen
+      if (gap == null) throw new Error(tr('Gemessene Höhe ergibt keinen Fach-Abstand über 0 — Regal 1, Fach 1 und die Magazin-Position prüfen.'))
       for (const k of Object.keys(rg)) rg[k] = { ...rg[k], slot_gap: gap }
       rg['1'] = { ...(rg['1'] || {}), slot_gap: gap }
       return { ...g, rack_geo: rg, storage: { ...(g.storage || {}), slot_gap: gap } }
     })
-    if (okay) finish('magazine', 'ok')
+    finish('magazine', 'ok')
   }
 
   // ── ③ Letztes Regal: nur X; Zwischenregale gleichmäßig verteilen ──────────
   const applyLastRack = async (pos) => {
-    const okay = await patchGeometry(g => {
+    await patchGeometry(g => {
       const rg = { ...(g.rack_geo || {}) }
       const x1 = num(rg['1']?.x, num(g.storage?.x_unclamp, 43))
       const xn = num(pos.x)
@@ -132,17 +133,17 @@ export default function FirstCalibration({ numRacks = 1, magazineSlot = 7, onDon
       }
       return { ...g, rack_geo: rg }
     })
-    if (okay) finish('lastRack', 'ok')
+    finish('lastRack', 'ok')
   }
 
   // ── ④ Drucker: Auswurf und Einlegen ───────────────────────────────────────
   const applyPrinter = (key, id) => async (pos) => {
-    const okay = await patchGeometry(g => {
+    await patchGeometry(g => {
       const list = Array.isArray(g.printers) && g.printers.length ? [...g.printers] : [{}]
       list[0] = { ...list[0], [key]: { x: num(pos.x), y: num(pos.y), z: num(pos.z) } }
       return { ...g, printers: list }
     })
-    if (okay) finish(id, 'ok')
+    finish(id, 'ok')
   }
 
   const approachSlot = (rack, slot) => () =>
@@ -197,10 +198,10 @@ export default function FirstCalibration({ numRacks = 1, magazineSlot = 7, onDon
         homing === 'ok'  ? 'border-emerald-800/60 bg-emerald-950/20'
         : homing === 'err' ? 'border-red-800/60 bg-red-950/20'
         : 'border-amber-800/60 bg-amber-950/20'}`}>
-        <button type="button" onClick={runHome} disabled={homing === 'run'}
-          className="btn btn-secondary btn-sm shrink-0 disabled:opacity-50">
+        <HoldButton onConfirm={runHome} disabled={homing === 'run'} className="btn btn-hold btn-sm shrink-0"
+          hint={tr('Der OTTOeject-Arm fährt sofort los. Arbeitsbereich vorher prüfen.')}>
           {homing === 'run' ? tr('Fährt…') : tr('⌂ OTTOeject homen')}
-        </button>
+        </HoldButton>
         <span className={`text-[10px] leading-snug ${
           homing === 'ok' ? 'text-emerald-300' : homing === 'err' ? 'text-red-300' : 'text-amber-300'}`}>
           {homing === 'ok'  ? tr('✓ Referenzfahrt gemacht — jetzt kannst du anfahren und justieren.')
@@ -220,7 +221,7 @@ export default function FirstCalibration({ numRacks = 1, magazineSlot = 7, onDon
                 <span className={`w-5 h-5 rounded-full border shrink-0 flex items-center justify-center text-[10px] font-mono ${
                   state === 'ok'   ? 'bg-emerald-600 border-emerald-500 text-white'
                   : state === 'skip' ? 'border-surface-700 text-surface-600'
-                  : isOpen           ? 'bg-blue-600 border-blue-500 text-white'
+                  : isOpen           ? 'bg-select text-ink border-edge'
                   : 'border-surface-700 text-surface-600'}`}>
                   {state === 'ok' ? '✓' : state === 'skip' ? '–' : i + 1}
                 </span>
@@ -249,7 +250,7 @@ export default function FirstCalibration({ numRacks = 1, magazineSlot = 7, onDon
       {busy && <p className="text-[11px] text-surface-600">{tr('Speichere…')}</p>}
 
       <p className="text-[10px] text-surface-600">
-        {tr('Übersprungene Stationen behalten die Werte der Drucker-Vorlage. Nachholen kannst du sie jederzeit im Drucker-Tab über 📐.')}
+        {tr('Übersprungene Stationen behalten die Werte der Drucker-Vorlage. Nachholen kannst du sie jederzeit im Drucker-Tab über .')}
       </p>
       {onDone && (
         <div className="flex justify-end">

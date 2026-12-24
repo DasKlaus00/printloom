@@ -20,7 +20,8 @@ bewirkte sie nichts mehr und wird beim Import übergangen.
 import re
 from typing import Optional
 
-from app.services import farm_settings, rack_store, storage
+from app.services import (farm_settings, geometry_store, ottoeject_motion, rack_logic,
+                          rack_store, storage)
 from app.services.sequence_steps import sanitize_step as _sanitize_step
 
 SCHEMA = "om4d-profile/1"
@@ -29,7 +30,15 @@ SCHEMA = "om4d-profile/1"
 # gibt — fehlte bis v1.1.34, ein Profil ließ also offen, wie gegriffen wird.
 _RACK_CONFIG_KEYS = ("num_racks", "slots_per_rack", "slot_height_mm", "slot_tolerance_mm",
                      "slot_stacked_pct", "stack_rack", "stack_slot", "magazine_slot",
-                     "magazine_defaults", "max_plates", "height_margin_pct")
+                     "magazine_defaults", "max_plates", "height_margin_pct",
+                     # Bauart: fehlte bis v1.1.93. Ein Profil vom Standard-Regal setzte ein
+                     # Kompakt-Regal auf 50 mm je Fach, und die Farm plante für einen
+                     # 40-mm-Druck ein Fach statt drei.
+                     "rack_type", "compact_clearance_mm", "compact_top_open")
+
+# Darunter kann es kein Standard-Regal sein: Dessen Halter allein sind 30 mm hoch
+# (ottoeject_motion.SLOT_Z_EXTRA). Nur zum Einordnen von Profilen ohne Bauart.
+_COMPACT_MAX_SLOT_HEIGHT = 30
 
 
 def _seq_path() -> str:
@@ -45,13 +54,17 @@ def _schema_version() -> str:
 # ── Aktuellen Stand lesen ───────────────────────────────────────────────────
 
 def _current_sequences() -> dict:
-    data = storage.read_json(_seq_path(), {}) or {}
+    # Streng: Ein Profil aus einer kaputten Datei trüge leere Werte auf andere Anlagen.
+    data = storage.read_json_checked(_seq_path(), {}, expect=dict)
     return {"seq_new": data.get("seq_new", []), "seq_next": data.get("seq_next", [])}
 
 
 def _current_rack_config() -> dict:
     data = rack_store.load()
-    return {k: data[k] for k in _RACK_CONFIG_KEYS if k in data}
+    out = {k: data[k] for k in _RACK_CONFIG_KEYS if k in data}
+    # Immer nennen: Ein nie umgestelltes Standard-Regal hat das Feld nicht in der Datei.
+    out["rack_type"] = data.get("rack_type") or "standard"
+    return out
 
 
 _SAFE_URL = re.compile(r"^https?://", re.IGNORECASE)
@@ -82,7 +95,8 @@ def build_profile(name: str, printer_model: str, description: str,
         "components":    clean_components(components),
         "sequences":     _current_sequences(),
         "rack_config":   _current_rack_config(),
-        "settings":      farm_settings.read(),
+        "settings":      storage.read_json_checked(farm_settings.PATH, dict(farm_settings.DEFAULTS),
+                                                   expect=dict),
     }
 
 
@@ -121,15 +135,88 @@ def _apply_settings(incoming) -> bool:
     return True
 
 
-def _apply_rack_config(incoming) -> bool:
-    if not isinstance(incoming, dict):
+def _looks_compact(body: dict) -> bool:
+    try:
+        height = float(body.get("slot_height_mm") or 0)
+        return 0 < height <= _COMPACT_MAX_SLOT_HEIGHT and not int(body.get("magazine_slot") or 0)
+    except (TypeError, ValueError):
         return False
+
+
+def _arm_pitch(racks: int):
+    """Kleinster Fachabstand (mm), den der Arm fährt. None ohne gespeicherte Geometrie:
+    Dann fahren die Geräte-Makros, und ihr Abstand ist hier unbekannt."""
+    raw = geometry_store.load_raw()
+    if raw is None:
+        return None
+    g = ottoeject_motion.merge_defaults(raw)
+    return min(ottoeject_motion.rack_block(g, r)["slot_gap"] for r in range(1, racks + 1)) \
+        + ottoeject_motion.SLOT_Z_EXTRA
+
+
+def rack_body(incoming: dict, current: dict, *, from_backup: bool = False) -> dict:
+    """Regal-Aufbau aus Profil oder Backup als Eingabe für rack_store.apply_config.
+    ValueError, wenn er nicht sicher zum vorhandenen Regal passt.
+
+    Ein PROFIL bringt keine Positionen mit. Deshalb wechselt es die Bauart nie, und beim
+    Kompakt-Regal bleibt der eigene Fachabstand: Die Farm plante sonst mit einem anderen
+    Abstand, als der Arm fährt. Ein BACKUP bringt die Geometrie mit und darf beides."""
     body = {k: incoming[k] for k in _RACK_CONFIG_KEYS if incoming.get(k) is not None}
     if not body:
+        return {}
+    compact_now = rack_logic.is_compact(current)
+    if not from_backup:
+        if body.get("rack_type"):
+            compact_new = rack_logic.is_compact(body)
+        elif compact_now or "slot_height_mm" in body:
+            compact_new = _looks_compact(body)       # Profil bis v1.1.93: nannte die Bauart nie
+        else:
+            compact_new = compact_now
+        if compact_new != compact_now:
+            raise ValueError(
+                "Das Profil passt nicht zur Regal-Bauart dieser Anlage ("
+                + ("Kompakt-Regal" if compact_now else "Standard-Regal")
+                + "). Andere Bauart zuerst im Setup-Assistenten einrichten.")
+        if compact_now:
+            body.pop("slot_height_mm", None)
+        elif "slot_height_mm" in body:
+            planned = rack_store.apply_config({**current}, {
+                k: body[k] for k in ("num_racks", "slot_height_mm") if k in body})
+            # Nur was sich verschärft: Ein eigenes, unverändertes Profil (55 mm Fach,
+            # Abstand 54,8) muss sich wieder einspielen lassen.
+            height_now = current.get("slot_height_mm")
+            changed = (height_now is None or planned["slot_height_mm"] > float(height_now)
+                       or planned["num_racks"] != current.get("num_racks"))
+            pitch = _arm_pitch(planned["num_racks"]) if changed else None
+            if pitch is not None and planned["slot_height_mm"] > pitch:
+                raise ValueError(
+                    f"Die Fachhöhe im Profil ({planned['slot_height_mm']:g} mm) ist größer als der "
+                    f"Fachabstand des Arms ({pitch:g} mm). Fachabstand zuerst im Setup-Assistenten "
+                    "einstellen.")
+        return body
+
+    # Das Backup enthält die Regal-Datei selbst: Ohne Bauart ist es ein Standard-Regal.
+    body.setdefault("rack_type", "standard")
+    compact_new = rack_logic.is_compact(body)
+    if compact_new != compact_now:
+        belegt = sorted(k for k, s in (current.get("slots") or {}).items() if rack_store._slot_in_use(s))
+        if belegt:
+            # Andere Bauart = anderer Fachabstand und andere Zählrichtung: Dieselbe
+            # Fachnummer meint danach eine andere Stelle.
+            raise ValueError("Andere Regal-Bauart, aber es sind noch Fächer belegt: " + ", ".join(belegt[:8]))
+        if not compact_new:
+            # Der Bestand kommt nicht aus dem Backup; beim Kompakt-Regal zählte ihn niemand.
+            body["magazine_counts"] = [0] * rack_store.LIMITS["num_racks"][1]
+    return body
+
+
+def _apply_rack_config(incoming, *, from_backup: bool = False):
+    """→ True, False (nichts dabei) oder der Grund als Text."""
+    if not isinstance(incoming, dict) or all(incoming.get(k) is None for k in _RACK_CONFIG_KEYS):
         return False
     try:
         with rack_store.edit() as data:
-            rack_store.apply_config(data, body)
+            rack_store.apply_config(data, rack_body(incoming, data, from_backup=from_backup))
     except (TypeError, ValueError) as e:
         # Grund statt nur False (u. a. RackShrinkConflict: belegte Fächer fielen weg).
         return str(e)
@@ -159,7 +246,8 @@ def _lib_path() -> str:
 
 
 def list_local() -> list:
-    return storage.read_json(_lib_path(), []) or []
+    # Streng: Speichern und Löschen schreiben diese Liste zurück.
+    return storage.read_json_checked(_lib_path(), [], expect=list)
 
 
 def save_local(profile: dict) -> list:

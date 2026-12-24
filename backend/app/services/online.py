@@ -86,6 +86,8 @@ def write_settings(patch: dict) -> dict:
     """Einstellungen ändern. Wird die Zustimmung zurückgezogen (`consented`=False),
     gehen ALLE Funktionen mit aus — sonst bliebe ein Schalter aktiv, obwohl der
     Nutzer die Verbindung abgelehnt hat."""
+    # Kaputte Datei → BrokenFile: Sonst ersetzten die Vorgaben z. B. die eigene Server-Adresse.
+    storage.read_json_checked(_settings_file(), {}, expect=dict)
     cfg = read_settings()
     if isinstance(patch, dict):
         for k in ("consented", *FEATURES):

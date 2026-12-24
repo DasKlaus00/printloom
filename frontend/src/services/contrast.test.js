@@ -15,7 +15,7 @@ function vars(selector) {
   if (start < 0) throw new Error(`Block ${selector} fehlt in index.css`)
   const body = css.slice(css.indexOf('{', start) + 1, css.indexOf('}', start))
   const out = {}
-  for (const m of body.matchAll(/--([a-z]+-\d+):\s*(\d+)\s+(\d+)\s+(\d+);/g)) out[m[1]] = [+m[2], +m[3], +m[4]]
+  for (const m of body.matchAll(/--([a-z]+(?:-\d+)?):\s*(\d+)\s+(\d+)\s+(\d+);/g)) out[m[1]] = [+m[2], +m[3], +m[4]]
   return out
 }
 
@@ -42,7 +42,7 @@ describe('Kontrast', () => {
     it(`${name}: gedämpfte Schrift (t-400 … t-700) ≥ 4,5:1 auf Karte und Seite`, () => {
       const zuWenig = []
       for (const t of [400, 500, 600, 700]) {
-        for (const flaeche of ['s-800', 's-950']) {
+        for (const flaeche of ['s-800', 's-900', 's-950']) {
           const r = contrast(v[`t-${t}`], v[flaeche])
           if (r < 4.5) zuWenig.push(`t-${t} auf ${flaeche}: ${r.toFixed(2)}`)
         }
@@ -53,7 +53,7 @@ describe('Kontrast', () => {
       // Hover: hell Stufe 500, dunkel Stufe 700 (siehe index.css, .btn-*)
       const hover = name === 'hell' ? 500 : 700
       const zuWenig = []
-      for (const p of ['akzent', 'rot', 'gruen', 'gelb', 'lila']) {
+      for (const p of ['akzent', 'rot', 'gruen', 'gelb', 'rost', 'lila']) {
         for (const stufe of [600, hover]) {
           const r = contrast(WHITE, v[`${p}-${stufe}`])
           if (r < 4.5) zuWenig.push(`${p}-${stufe}: ${r.toFixed(2)}`)
@@ -62,13 +62,30 @@ describe('Kontrast', () => {
       expect(zuWenig).toEqual([])
     })
     it(`${name}: Statusschrift (400) ≥ 4,5:1 auf der Karte`, () => {
-      const zuWenig = ['akzent', 'rot', 'gruen', 'gelb', 'lila']
+      const zuWenig = ['akzent', 'rot', 'gruen', 'gelb', 'rost', 'lila']
         .map(p => [p, contrast(v[`${p}-400`], v['s-800'])]).filter(([, r]) => r < 4.5)
+      expect(zuWenig).toEqual([])
+    })
+    it(`${name}: Hauptaktion, Auswahl, Rahmen ≥ 4,5:1; Feldrand und Fokusring ≥ 3:1`, () => {
+      const zuWenig = []
+      for (const [a, b, min] of [
+        ['on', 'cta', 4.5], ['ink', 'select', 4.5], ['ink', 'paper', 4.5], ['ink', 'frame', 4.5], ['ink', 'tab', 4.5],
+        ['sub', 'paper', 4.5], ['sub', 'frame', 4.5], ['sub', 'pale', 4.5],
+        ['edge', 'paper', 3], ['edge', 'pale', 3], ['green', 'paper', 3], ['green', 'frame', 3],
+      ]) {
+        const r = contrast(v[a], v[b])
+        if (r < min) zuWenig.push(`${a} auf ${b}: ${r.toFixed(2)}`)
+      }
+      expect(zuWenig).toEqual([])
+    })
+    it(`${name}: Schrift auf ihrer Tönung (Marken, 300 auf 900) ≥ 4,5:1`, () => {
+      const zuWenig = ['akzent', 'rot', 'gruen', 'gelb', 'rost', 'lila']
+        .map(p => [p, contrast(v[`${p}-300`], v[`${p}-900`])]).filter(([, r]) => r < 4.5)
       expect(zuWenig).toEqual([])
     })
   }
   it('im Dunkeln gehen Vollton-Knöpfe beim Hover auf 700', () => {
-    for (const [cls, farbe] of [['btn-primary', 'blue'], ['btn-danger', 'red'], ['btn-success', 'emerald'], ['btn-warning', 'amber']]) {
+    for (const [cls, farbe] of [['btn-danger', 'red'], ['btn-success', 'emerald'], ['btn-warning', 'amber']]) {
       expect(css).toMatch(new RegExp(`\\[data-theme="dark"\\] \\.${cls}[^{]*\\{[^}]*hover:bg-${farbe}-700`))
     }
   })

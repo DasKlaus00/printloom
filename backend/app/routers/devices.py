@@ -167,6 +167,13 @@ async def update_device(device_id: int, device: DeviceUpdate, db: Session = Depe
     if not db_device:
         raise HTTPException(status_code=404, detail="Gerät nicht gefunden")
     fields = device.model_dump(exclude_unset=True)
+    # Pflichtfelder vor dem Speichern prüfen: Ein NULL ließ sich speichern, danach
+    # scheiterte die ganze Geräteliste an der Antwortprüfung.
+    empty = [f for f in ("name", "ip_address", "port", "mqtt_port", "use_tls", "is_active")
+             if f in fields and (fields[f] is None
+                                 or (isinstance(fields[f], str) and not fields[f].strip()))]
+    if empty:
+        raise HTTPException(status_code=400, detail=f"Pflichtfeld leer: {', '.join(empty)}")
     if "model" in fields:
         # Beim Ändern zählt die AUSDRÜCKLICHE Wahl: hat der Nutzer „nicht angegeben"
         # gewählt, wird das Modell geleert (dann probt die Kamera wieder) und NICHT

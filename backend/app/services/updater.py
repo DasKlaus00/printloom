@@ -177,6 +177,30 @@ def _host_args(hostcfg: dict, cfg: dict) -> dict:
     return {k: v for k, v in args.items() if v is not None}
 
 
+def _remove_failed(client, name: str) -> None:
+    """Den Container wegräumen, der nicht starten wollte. docker-py legt erst an und
+    startet dann: Scheitert der Start (z. B. Port belegt), bleibt er unter dem Namen
+    liegen, und der Rollback bekäme nur einen Namenskonflikt — Printloom wäre offline."""
+    from docker.errors import NotFound
+    try:
+        client.containers.get(name).remove(force=True)
+    except NotFound:
+        pass                 # gar nicht erst angelegt
+    except Exception as e:   # Rollback trotzdem versuchen
+        logger.error(f"Failed container {name} not removed: {e}")
+
+
+def container_state(name: str) -> tuple | None:
+    """(Container-ID, Image-Verweis) — daran erkennt die App nach dem Neustart, ob der
+    Container wirklich neu aufgebaut wurde. None = nicht lesbar."""
+    try:
+        c = _client().containers.get(name)
+        return c.id, c.attrs["Config"]["Image"]
+    except Exception as e:
+        logger.info(f"Container {name} not readable: {e}")
+        return None
+
+
 def recreate(new_image: str, name: str) -> None:
     """Pull `new_image` and recreate container `name` with the same config.
     Intended to run INSIDE the helper container."""
@@ -253,6 +277,7 @@ def recreate(new_image: str, name: str) -> None:
         # Neuer Container startet nicht → App wäre offline. Auf altes Image
         # zurückrollen, damit der Dienst wieder läuft, dann den Fehler melden.
         logger.error(f"New container did not start ({e}) — rolling back to {old_image}")
+        _remove_failed(client, name)
         run_kwargs["image"] = old_image
         client.containers.run(**run_kwargs)
         raise

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { PageTitle } from '../components/PageHeader'
+import PageHeader from '../components/PageHeader'
 import { printerService } from '../services/api'
 import { useLanguage, locale } from '../services/i18n'
 
@@ -9,6 +9,7 @@ const fmtTs = (ts) => {
   return d && !isNaN(d) ? d.toLocaleString(locale()) : (ts || '—')
 }
 import { useAutoRefresh } from '../services/useAutoRefresh'
+import HoldButton from '../components/HoldButton'
 
 function StatusBadge({ result }) {
   const { tr } = useLanguage()
@@ -120,21 +121,12 @@ function AmsDiagnostics() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <PageTitle className="mb-1">{tr('AMS-Diagnose')}</PageTitle>
-          <p className="text-sm text-surface-500">
-            {tr('Zeigt für jeden Sende-Vorgang genau, woher das AMS-Mapping stammt und welcher Slot gewählt wurde. Seite aktualisiert sich alle 5 Sekunden automatisch.')}
-          </p>
-        </div>
-        <button
-          onClick={clear}
-          disabled={clearing}
-          className="btn btn-ghost btn-sm shrink-0"
-        >
+      <PageHeader title={tr('AMS-Diagnose')}
+        subtitle={tr('Zeigt für jeden Sende-Vorgang genau, woher das AMS-Mapping stammt und welcher Slot gewählt wurde. Seite aktualisiert sich alle 5 Sekunden automatisch.')}
+        actions={<HoldButton onConfirm={clear} disabled={clearing} className="btn btn-hold btn-sm shrink-0"
+          hint={tr('Alle aufgezeichneten Sende-Vorgänge werden gelöscht.')}>
           {clearing ? '…' : '↺ Reset'}
-        </button>
-      </div>
+        </HoldButton>} />
 
       {loading && sessions.length === 0 && (
         <p className="text-sm text-surface-600 animate-pulse">{tr('Lade…')}</p>

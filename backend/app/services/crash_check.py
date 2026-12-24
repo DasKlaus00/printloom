@@ -32,7 +32,8 @@ def scan_lines(line_iter, x_max: float = X_MAX, x_margin: float = X_MARGIN,
                z_limit: float = Z_LIMIT) -> dict:
     """G-code zeilenweise durchgehen, aktuelle Z-Höhe mitführen und melden, sobald
     oberhalb `z_limit` ein X-Wert in die Randzone (< x_margin oder > x_max − x_margin)
-    fällt. Bricht beim ersten Treffer ab. Nur absolute Positionierung (G90) wird geprüft."""
+    fällt. Bricht beim ersten Treffer ab. Nur absolute Positionierung (G90) wird geprüft.
+    Kam nie eine Höhe vor, war das kein lesbarer G-code: „nicht geprüft", nicht „ok"."""
     z = 0.0
     absolute = True
     max_z = 0.0
@@ -69,6 +70,8 @@ def scan_lines(line_iter, x_max: float = X_MAX, x_margin: float = X_MARGIN,
             if x < lo or x > hi:
                 return {"crash_risk": True, "max_z_mm": round(max_z, 1),
                         "hit_z_mm": round(z, 1), "hit_x_mm": round(x, 1)}
+    if max_z <= 0:
+        return not_checked("kein lesbarer G-code")
     return {"crash_risk": False, "max_z_mm": round(max_z, 1)}
 
 
@@ -81,17 +84,17 @@ def scan_file(path: str, file_type: str, plate, x_max: float = X_MAX) -> Optiona
         names = zf.namelist()
         if plate:
             targets = [n for n in names
-                       if re.match(rf'Metadata/plate_{plate}\.gcode$', n, re.IGNORECASE)]
+                       if re.match(rf'Metadata/plate_0*{plate}\.gcode$', n, re.IGNORECASE)]
         else:
             # Ohne Plattenangabe ALLE Platten prüfen (bei Multi-Plate reicht eine
             # gefährliche Platte, damit die Datei als riskant gilt).
             targets = print_file.plate_gcodes(names)
             if not targets:
-                single = next((n for n in names if n.lower().endswith('.gcode')), None)
-                targets = [single] if single else []
+                targets = [n for n in names if n.lower().endswith('.gcode')]
         if not targets:
             return None
         result = {"crash_risk": False, "max_z_mm": 0.0}
+        unlesbar = None
         for gname in targets:
             with zf.open(gname) as gf:
                 r = scan_lines(io.TextIOWrapper(gf, encoding='utf-8', errors='ignore'), x_max)
@@ -103,8 +106,10 @@ def scan_file(path: str, file_type: str, plate, x_max: float = X_MAX) -> Optiona
                 # Fundplatte allein wäre die falsche Zahl in der Warnung.
                 r["max_z_mm"] = max_z
                 return r
+            if r.get("unknown"):
+                unlesbar = r
             result["max_z_mm"] = max_z
-        return result
+        return unlesbar or result
 
 
 def x_max_for(device) -> Optional[float]:

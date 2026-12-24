@@ -432,7 +432,13 @@ async def build(db, version: str) -> str:
         dev_lines = [f"  section failed: {type(e).__name__}: {e}"]
     sections.append((f"DEVICES ({len(devices)})", dev_lines or ["  no devices configured"]))
     sections.append(("FARM", farm_lines))
+    # Im Thread: Megabytes Log auswerten und bereinigen hielte sonst Farm-Takt und alle
+    # Anfragen an, auch den Notaus.
+    return await asyncio.to_thread(_assemble, version, t0, findings, sections)
 
+
+def _assemble(version: str, t0: float, findings: list, sections: list) -> str:
+    """Log auswerten, anhängen und den Text bereinigen."""
     log_text = support_log.read_tail(LOG_TAIL_BYTES)
     entries = support_log.parse(log_text)
     analysis = support_log.analyze(entries)

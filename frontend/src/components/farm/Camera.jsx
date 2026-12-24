@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react'
 import { printerService } from '../../services/api'
 import { usePageActive } from '../../services/useAutoRefresh'
 import { useLanguage, tr as translate } from '../../services/i18n'
+import Icon from '../Icon'
 
 /* Aus pages/AutoFarm.jsx verschoben (v1.1.79), wortgleich. */
 
@@ -87,7 +88,9 @@ function WhepVideo({ src, onError, className }) {
       if (started || cancelled) return
       started = true
       try {
-        pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] })
+        // Kein STUN: Kamera und Browser liegen im selben Netz, und ohne Zustimmung geht
+        // keine Anfrage an fremde Server.
+        pc = new RTCPeerConnection({ iceServers: [] })
         pc.addTransceiver('video', { direction: 'recvonly' })
         pc.addTransceiver('audio', { direction: 'recvonly' })
         pc.ontrack = (e) => {
@@ -251,7 +254,7 @@ function X1CView({ bambuId, grow = 'flex-1' }) {
         <button onClick={() => live ? stop() : connect()} disabled={!bambuId}
           className={`btn btn-sm px-2 ${live ? 'btn-primary' : 'btn-ghost'}`}
           title={tr('LAN-Liveview muss am Drucker aktiv sein')}>
-          {live ? tr('⏹ Stopp') : tr('📷 Live')}
+          {live ? <><Icon name="stop" size={11} /> {tr('Stopp')}</> : <><Icon name="camera" size={11} /> {tr('Live')}</>}
         </button>
       </div>
       <div ref={wrapRef} className="relative flex-1 min-h-0 w-full cam-surface rounded-lg overflow-hidden">
@@ -276,7 +279,7 @@ function X1CView({ bambuId, grow = 'flex-1' }) {
         ) : (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 px-3 text-center">
             <p className="text-[10px]">{bambuId ? tr('X1C bereit') : tr('Kein Drucker')}</p>
-            {bambuId && <p className="text-[10px] cam-muted">{tr('„📷 Live" drücken')}</p>}
+            {bambuId && <p className="text-[10px] cam-muted">{tr('„Live“ drücken')}</p>}
           </div>
         )}
         {live && ready && <span className="absolute top-1.5 left-1.5 text-[10px] font-mono px-1 py-0.5 rounded bg-red-600/80 text-white">● LIVE</span>}
@@ -356,7 +359,7 @@ export function CameraPanel({ bambuId, webcamUrl, webcamUrlTop, haCamReady, came
             title={cameraOn ? tr('Kamera ausschalten (Anzeige + Snapshots)') : tr('Kamera einschalten')}
             className={`btn btn-sm px-2 ${cameraOn ? 'btn-primary' : 'btn-ghost'}`}
           >
-            {cameraOn ? tr('📷 An') : tr('⨯ Aus')}
+            {cameraOn ? <><Icon name="camera" size={11} /> {tr('An')}</> : <><Icon name="ban" size={11} /> {tr('Aus')}</>}
           </button>
         </div>
       </div>

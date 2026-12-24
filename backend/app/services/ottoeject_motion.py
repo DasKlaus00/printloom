@@ -295,9 +295,11 @@ def apply_rack_config(g: dict, rack_cfg: dict | None) -> dict:
     if rack_cfg.get("slots_per_rack"):
         g["storage_slots"] = int(rack_cfg["slots_per_rack"])
     ms = rack_cfg.get("magazine_slot")
-    if ms:
-        g["magazine_slot"] = int(ms)
-        g["magazine"] = True
+    if ms not in (None, ""):
+        # Auch die 0 (kein Magazin): Bis v1.1.93 blieb dann ein altes Magazin-Fach aus der
+        # Geometrie stehen, und der Arm griff aus dem Lagerfach 7 ohne Anheben.
+        g["magazine_slot"] = max(0, int(ms))
+        g["magazine"] = g["magazine_slot"] > 0
     # Bauart: Quelle ist die Regal-Konfiguration (rack_store.apply_config). Hier nur
     # übernommen, damit Test-Knopf und Farm dieselbe Bewegung wählen.
     g["rack_type"] = str(rack_cfg.get("rack_type") or "standard").strip().lower()
@@ -883,7 +885,7 @@ def _store_magnet(g, rack, slot, x_slot, y_engage, z_flat, y_pb) -> list[str]:
 
 # ── Kompakt-Regal (seit v1.1.80) ────────────────────────────────────────────
 # ~16 mm von Fach zu Fach: Für die alten Wege (Einfahren 25–35 mm über der
-# Fachhöhe) ist kein Platz mehr. Die Bewegungen nach Alex' Beschreibung:
+# Fachhöhe) ist kein Platz mehr. Die Bewegungen:
 #   Holen   — auf Fachhöhe unter die Platte, um den kleinen Hub anheben (darüber ist
 #             frei: es wird immer die OBERSTE leere Platte geholt), herausziehen.
 #   Ablegen — auf Tragehöhe (Fachhöhe + Hub) vor das Fach, so weit vor, dass die
@@ -1238,7 +1240,9 @@ def park() -> list[str]:
 def _speed_prefix(g: dict, op: str | None = None, printer=None) -> str:
     """M220-Vorschubfaktor (%) für den App-G-code. Reihenfolge: Drucker-eigener Wert
     (nur Drucker-Ops) → speed_factors[op] → globaler speed_factor → 100.
-    100 = normal → kein Prefix."""
+
+    Die Zeile kommt IMMER, auch bei 100: M220 bleibt in Klipper stehen. Ohne sie fuhr
+    nach „Auswerfen mit 300 %" auch das Ablegen mit 300 % (bis v1.1.93)."""
     val = None
     if op:
         key = canon_op(op)
@@ -1254,10 +1258,11 @@ def _speed_prefix(g: dict, op: str | None = None, printer=None) -> str:
     except (TypeError, ValueError):
         f = 100
     f = max(10, min(500, f))
-    return f"M220 S{f}\n" if f != 100 else ""
+    return f"M220 S{f}\n"
 
 
-def _guard(script: str, g: dict, op: str, rack: int, slot: int, check: bool) -> str:
+def _guard(script: str, g: dict, op: str, rack: int, slot: int, check: bool,
+           printer=None) -> str:
     """Letzte Instanz vor dem Senden: verlässt die Bewegung die Achsen, wird sie NICHT
     ausgeliefert, sondern als GeometryError gemeldet (mit Achse, Wert und Grenze).
     Sonst bräche Klipper sie mitten im Ablauf ab — womöglich mit Platte im Greifer.
@@ -1265,7 +1270,7 @@ def _guard(script: str, g: dict, op: str, rack: int, slot: int, check: bool) -> 
     if not check:
         return script
     from app.services import geometry_check
-    problems = geometry_check.check_script(script, g, op, rack, slot)
+    problems = geometry_check.check_script(script, g, op, rack, slot, printer)
     errors = [p for p in problems if p.get("severity") == "error"]
     if errors:
         raise geometry_check.GeometryError(errors)
@@ -1369,8 +1374,12 @@ def op_override(g: dict, op: str, printer=None):
         v = ov.get(key, ov.get(op))
         if isinstance(v, str) and v.strip():
             return v
-        if key in ov or op in ov:
-            return None     # Drucker hat einen (leeren) Eintrag → gilt, kein Rückfall
+        # Gibt es eigene Drucker-Blöcke, gilt allein der Drucker. Der globale Eintrag
+        # stammt aus der Zeit mit EINEM Drucker und enthält dessen Koordinaten: Bis
+        # v1.1.93 erbte ihn ein zweiter Drucker, und „löschen" holte ihn zurück.
+        printers = g.get("printers")
+        if isinstance(printers, list) and any(isinstance(p, dict) for p in printers):
+            return None
     ov = g.get("gcode_override") or {}
     v = ov.get(op, ov.get(key))
     return v if isinstance(v, str) and v.strip() else None
@@ -1401,6 +1410,12 @@ def _check_rack_slot(g: dict, op: str, rack, slot) -> None:
         raise ValueError(f"Fach {s} ist kein Ablagefach (1–{store_n}, ohne Magazin)")
 
 
+def speed_line(g: dict) -> str:
+    """M220-Zeile des globalen Vorschubs — für Fahrten, die nicht aus build_op kommen
+    (Geräte-Macros), damit dort nicht das Tempo der letzten Operation weiterwirkt."""
+    return _speed_prefix(_sanitize_geometry(merge_defaults(g))).strip()
+
+
 def build_op(g: dict, op: str, rack: int = 1, slot: int = 1, nolift=None,
              check: bool = True, printer=None) -> str:
     """G-code einer Operation aus der Geometrie. `check=False` überspringt die
@@ -1409,8 +1424,7 @@ def build_op(g: dict, op: str, rack: int = 1, slot: int = 1, nolift=None,
     g = _sanitize_geometry(merge_defaults(g))
     op = (op or "").lower()
     if op == "speed":   # nur den globalen Vorschubfaktor live setzen
-        s = _speed_prefix(g)
-        return (s or "M220 S100\n").rstrip() + "\nM400"
+        return _speed_prefix(g) + "M400"
     # Absolute Positionierung ERZWINGEN, G90 ZUERST: Der OTTOeject/Klipper kann durch
     # manuelles Jog in Mainsail im relativen Modus (G91) stehen — dann würde „G1 X1020"
     # als +1020 ab Ist-Position ausgeführt → „Move out of range". G90 macht ALLE
@@ -1432,7 +1446,7 @@ def build_op(g: dict, op: str, rack: int = 1, slot: int = 1, nolift=None,
         #   fachs · {y_engage}/{y_pullback}=Y-Werte · {rack}/{slot}=Nummern.
         s = fill_placeholders(ov, g, rack, slot).strip()
         return _guard(speed + (s if s.rstrip().endswith("M400") else s + "\nM400"),
-                      g, op, rack, slot, check)
+                      g, op, rack, slot, check, printer)
     if op == "grab":
         lines = grab_from_rack(g, rack, slot, nolift)
     elif op in ("grab_magazine", "grab_mag"):
@@ -1460,4 +1474,4 @@ def build_op(g: dict, op: str, rack: int = 1, slot: int = 1, nolift=None,
         lines = ["OTTOEJECT_HOME"]
     else:
         raise ValueError(f"Unbekannte Operation: {op}")
-    return _guard(speed + "\n".join(lines) + "\nM400", g, op, rack, slot, check)
+    return _guard(speed + "\n".join(lines) + "\nM400", g, op, rack, slot, check, printer)

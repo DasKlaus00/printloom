@@ -18,6 +18,17 @@ export function colorDist(hex1, hex2) {
 
 const norm = c => (c || '').replace('#', '').toUpperCase().slice(0, 6)
 
+// Herstellerwörter vor dem Material („Generic PLA", „Bambu PLA Basic").
+const VENDOR_WORDS = ['GENERIC', 'BAMBU', 'LAB']
+
+/** Grundmaterial eines Typnamens, wie material_base in backend/app/services/ams_match.py:
+    „PLA Matte" → PLA; PLA-CF, PLA-S und PA-CF sind eigene Materialien. */
+export function materialBase(t) {
+  const words = (t || '').toUpperCase().split(/\s+/).filter(Boolean)
+  while (words.length > 1 && VENDOR_WORDS.includes(words[0])) words.shift()
+  return (words[0] || '').replace(/\++$/, '')
+}
+
 /**
  * Return the filaments that have NO confident AMS match (right material AND
  * close colour). Empty array → safe to print automatically.
@@ -26,21 +37,18 @@ const norm = c => (c || '').replace('#', '').toUpperCase().slice(0, 6)
 export function amsMissing(filaments, amsSlots, exactOnly = false) {
   const slots = (amsSlots || []).map(s => {
     const type = (s.type || '').toUpperCase().trim()
-    return { gid: s.gid, type, base: type.split(/\s+/)[0], color: norm(s.color) }
+    return { gid: s.gid, type, base: materialBase(type), color: norm(s.color) }
   })
   const missing = []
   ;(filaments || []).forEach((f, i) => {
-    const ftype = (f.type || '').toUpperCase().trim()
-    const fbase = ftype.split(/\s+/)[0]
+    const fbase = materialBase(f.type)
     const fcolor = norm(f.color)
 
     if (!slots.length) {
       missing.push({ index: i, type: f.type, color: f.color, reason: 'AMS nicht lesbar' })
       return
     }
-    const cands = slots.filter(s => fbase && (
-      fbase === s.base || s.type.includes(fbase) || (s.base && ftype.includes(s.base))
-    ))
+    const cands = slots.filter(s => fbase && fbase === s.base)
     if (!cands.length) {
       missing.push({ index: i, type: f.type, color: f.color, reason: 'kein passendes Material' })
       return
@@ -68,16 +76,13 @@ export function amsMissing(filaments, amsSlots, exactOnly = false) {
 export function amsAutoMap(filaments, amsSlots) {
   const slots = (amsSlots || []).map(s => {
     const type = (s.type || '').toUpperCase().trim()
-    return { gid: s.gid, type, base: type.split(/\s+/)[0], color: norm(s.color) }
+    return { gid: s.gid, type, base: materialBase(type), color: norm(s.color) }
   })
   return (filaments || []).map((f, i) => {
-    const ftype = (f.type || '').toUpperCase().trim()
-    const fbase = ftype.split(/\s+/)[0]
+    const fbase = materialBase(f.type)
     const fcolor = norm(f.color)
     if (!slots.length) return { index: i, type: f.type, color: f.color, slot: null, quality: 'unreadable' }
-    const cands = slots.filter(s => fbase && (
-      fbase === s.base || s.type.includes(fbase) || (s.base && ftype.includes(s.base))
-    ))
+    const cands = slots.filter(s => fbase && fbase === s.base)
     if (!cands.length) return { index: i, type: f.type, color: f.color, slot: null, quality: 'missing' }
     const best = cands.reduce((a, b) => (colorDist(fcolor, a.color) <= colorDist(fcolor, b.color) ? a : b))
     const d = (fcolor && best.color) ? colorDist(fcolor, best.color) : 0
@@ -86,6 +91,12 @@ export function amsAutoMap(filaments, amsSlots) {
   })
 }
 
+
+/* „Auto-Match“ im Formular: nur Fächer mit passendem Material. Gibt es keines,
+   bleibt die bisherige Wahl — nie ein Rückfall auf fremdes Material. */
+export function autoMatchMapping(filaments, amsSlots, current) {
+  return amsAutoMap(filaments, amsSlots).map((r, i) => r.slot?.gid ?? current?.[i])
+}
 
 /* Temperatur und Feuchte einer AMS-Einheit (seit v1.1.66). Bambu meldet „humidity"
    als Stufe (1–5) und — je nach Firmware — „humidity_raw" in % rF. Bis v1.1.65 stand

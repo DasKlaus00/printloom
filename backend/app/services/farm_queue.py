@@ -83,6 +83,9 @@ def normalize_job(d: dict) -> dict:
     for key in _CARRY:
         if key in d:
             job[key] = d[key]
+    # Zurückgestellt ({class, reason, at}): nur eine Anzeige, die Farm prüft neu.
+    if isinstance(d.get("deferred"), dict):
+        job["deferred"] = d["deferred"]
     return job
 
 
