@@ -138,7 +138,8 @@ def test_logfile_entsteht_im_datenordner():
     assert support_log.install()
     assert support_log.install()                          # mehrfach aufrufbar
     logging.getLogger("printloom.test").warning("hello from the test")
-    text = support_log.read_tail(200_000)
+    # Die ganze Datei: Im vollen Testlauf stehen über 200 KB hinter der Startzeile (v1.1.97).
+    text = support_log.read_tail(support_log.MAX_BYTES)
     assert support_log.log_path().parent == Path(support_log.paths.DATA_ROOT) / "logs"
     assert "=== Printloom " in text and "hello from the test" in text
 
