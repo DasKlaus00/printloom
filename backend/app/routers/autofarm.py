@@ -24,7 +24,7 @@ from app.models.models import Device, PrinterType, UploadedFile
 from app.paths import db_path
 from app.routers.printer import capture_snapshot, publish_live_status
 from app.services import ams_match, bambu_manager, device_settings, farm_queue, farm_settings, hms
-from app.services import moonraker_printer, printer_link, printer_models
+from app.services import mcp_access, moonraker_printer, printer_link, printer_models
 from app.services.timestamps import aware_iso, as_aware, as_aware_iso, now_iso
 from app.services.farm_history import read as _read_history, record as _record_duration
 from app.services.homing_3mf import build_homing_3mf as _build_homing_3mf
@@ -5049,6 +5049,7 @@ async def _start_farm(req: StartRequest):
     await _assert_arm_idle_for_start()
     await _assert_printer_idle_for_start(req.bambu_id)
     _assert_queue_ok()
+    mcp_access.check_acting()        # die Geräte zu fragen dauert Sekunden; ab hier kein await mehr
     known = {j["id"] for j in _farm["jobs"]}
     fremd = [{**farm_queue.normalize_job(j.model_dump()), "id": None} for j in req.jobs
              if j.id not in known and j.status == "pending"]
@@ -5187,6 +5188,7 @@ def _append_jobs(prepared: list) -> list:
     Client wird ignoriert): Bis v1.1.57 zählte jede Seite selbst, und zwei Geräte
     vergaben dieselbe. Läuft die Farm nicht, gilt dieselbe Liste. → IDs."""
     _assert_queue_ok()
+    mcp_access.check_acting()        # hier, weil das Vorbereiten davor Sekunden dauern kann
     nid = farm_queue.next_id(_farm["jobs"], _farm.get("_queue_next_id"))
     ids = []
     for pj in prepared:

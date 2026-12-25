@@ -730,6 +730,80 @@ def test_entzug_nach_dem_speichern_reiht_nicht_ein(client, db, tmp_path, monkeyp
     assert db.get(UploadedFile, r["file_id"])
 
 
+def test_entzug_waehrend_des_vorbereitens_reiht_nicht_ein(client, db, tmp_path, monkeypatch):
+    """Die letzte Lücke: Rechte weg, während autofarm die Platte schon vorbereitet."""
+    key = _key()
+    fid = _upload(client, key, _three_mf(tmp_path, SAFE))[1].json()["file_id"]
+    echt = autofarm._prepare_job
+
+    async def prepare(job):
+        out = await echt(job)
+        mcp_access.set_rights({"queue": "none"})
+        return out
+    monkeypatch.setattr(autofarm, "_prepare_job", prepare)
+    assert _tool(client, key, "add_to_queue", file_id=fid)["isError"]
+    assert autofarm._farm["jobs"] == []
+    mcp_access.set_rights({"queue": "write"})
+    r = _upload(client, key, _three_mf(tmp_path, SAFE), add_to_queue=True)[1]
+    assert r.status_code == 200 and r.json()["queued"] is False
+    assert "changed" in r.json()["held_reason"]
+    assert autofarm._farm["jobs"] == []
+    # Die Oberfläche hängt nicht an der Freigabe der KI.
+    assert client.post("/api/autofarm/queue/jobs", json={"fileId": fid}).status_code == 200
+    assert len(autofarm._farm["jobs"]) == 1
+
+
+@pytest.mark.parametrize("entzogen", [True, False])
+def test_entzug_waehrend_der_startpruefung_startet_nicht(client, db, monkeypatch, entzogen):
+    """Der Start fragt Arm und Drucker, das dauert Sekunden. Danach bewegt sich Hardware."""
+    key = _key()
+    gelaufen = []
+
+    async def frei(*a, **kw):
+        if entzogen:
+            mcp_access.set_rights({"start": "none"})
+
+    async def lauf(**kw):
+        gelaufen.append(1)
+    monkeypatch.setattr(autofarm, "_read_checked", lambda path, default, expect=dict: {
+        **default, "schema_version": autofarm.SEQ_SCHEMA_VERSION,
+        "seq_new": [], "seq_next": [{"type": "send_file"}, {"type": "wait_print"}]})
+    monkeypatch.setattr(autofarm.rack_store, "exists", lambda: True)
+    monkeypatch.setattr(autofarm.rack_store, "load", lambda: {})
+    for name in ("_assert_printer_geometry", "_assert_released", "_refuse_ai"):
+        monkeypatch.setattr(autofarm, name, lambda *a: None)
+    monkeypatch.setattr(autofarm, "_assert_arm_idle_for_start", frei)
+    monkeypatch.setattr(autofarm, "_assert_printer_idle_for_start", frei)
+    monkeypatch.setattr(autofarm, "_plate_left", lambda: False)
+    monkeypatch.setattr(autofarm, "_run_farm", lauf)
+    monkeypatch.setattr(autofarm, "_task", None)
+    monkeypatch.setitem(autofarm._stress, "running", False)
+    monkeypatch.setattr(autofarm, "_farm", {**autofarm._farm, "running": False, "jobs": [
+        {"id": 1, "fileId": 1, "fileName": "a.3mf", "status": "pending"}]})
+    r = _tool(client, key, "start_farm")
+    assert r["isError"] is entzogen, r
+    assert autofarm._farm["running"] is (not entzogen)
+    if entzogen:
+        assert "AI access was changed" in r["content"][0]["text"] and not gelaufen
+
+
+def test_gruende_nennen_kein_filament_wenn_drucker_gesperrt(client, db, monkeypatch):
+    key = _key()
+    grund = "PETG rot nicht geladen"
+    monkeypatch.setitem(autofarm._farm, "jobs", [
+        {"id": 1, "fileName": "a.3mf", "status": "error", "reason": grund, "needs_ams": True},
+        {"id": 2, "fileName": "b.3mf", "status": "pending", "deferred": {"class": "x", "reason": grund}}])
+    autofarm._record_completed({"fileName": "a.3mf"}, "error", None, None, 0, reason=grund)
+    monkeypatch.setitem(autofarm._farm, "current_job_id", 1)
+    tools = ("list_queue", "get_history", "get_status")
+    for name in tools:
+        assert grund in json.dumps(_tool(client, key, name)["structuredContent"]), name
+    _rights(client, printer="none")
+    for name in tools:
+        text = json.dumps(_tool(client, key, name))
+        assert "a.3mf" in text and "PETG" not in text and "needs_ams" not in text, name
+
+
 def test_kamera_ohne_geraeteliste(client, db, monkeypatch):
     key = _key("read")
     _rights(client, printer="none")

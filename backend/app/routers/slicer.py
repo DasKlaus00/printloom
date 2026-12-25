@@ -238,6 +238,7 @@ async def _store_upload(request: Request, name: str, ftype: str, queue: bool,
     vor dem Eintragen, bleibt nichts liegen (bis v1.1.93 blieb eine beschädigte Datei in der
     Bibliothek). `still_allowed` wirft, wenn die Erlaubnis inzwischen entzogen ist."""
     from app.routers import autofarm, files
+    from app.services import mcp_access
     dest = files.new_upload_path(name)
     try:
         size = await _receive(request, dest)
@@ -265,13 +266,13 @@ async def _store_upload(request: Request, name: str, ftype: str, queue: bool,
     finally:
         db.close()
     held = _hold_reason(checks) if queue else None
+    job_ids = []
     if queue and not held:
         try:
-            still_allowed()
-        except HTTPException:                # die Datei bleibt, gedruckt wird sie nicht
-            queue = False
-    job_ids = await autofarm.add_library_jobs(file_id, file_name, units) \
-        if queue and not held else []
+            job_ids = await autofarm.add_library_jobs(file_id, file_name, units)
+        except mcp_access.Revoked as e:      # die Datei bleibt, gedruckt wird sie nicht
+            held = e.detail
+            logger.info(f"Upload {file_id} not queued: {held}")
     return {"file_id": file_id, "file_name": file_name, "queued": bool(job_ids),
             "job_ids": job_ids, "checks": checks, "held": bool(held), "held_reason": held}
 

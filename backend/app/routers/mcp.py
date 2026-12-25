@@ -162,7 +162,8 @@ async def upload(request: Request, ticket: str = ""):
     if entry["until"] < time.monotonic():
         raise HTTPException(404, "Upload link unknown, used or expired: request a new one")
     ftype = next(t for t in mcp_tools.PRINT_TYPES if entry["name"].lower().endswith(t))
-    out = await slicer._store_upload(request, entry["name"], ftype, entry["queue"], still_allowed)
+    with mcp_access.acting(entry["grant"]):
+        out = await slicer._store_upload(request, entry["name"], ftype, entry["queue"], still_allowed)
     # Der Farm-Check nennt auch die geladenen Spulen und die Maße des Regals.
     have = mcp_access.rights()
     hidden = [k for k, area in (("spool", "printer"), ("height", "rack"))

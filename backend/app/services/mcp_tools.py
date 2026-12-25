@@ -81,7 +81,8 @@ class Api:
         # timeout=None: Eine Datei an den Drucker zu senden dauert Minuten.
         async with httpx.AsyncClient(transport=transport, base_url="http://localhost",
                                      headers={"Sec-Printloom-Client": "mcp"}, timeout=None) as c:
-            resp = await c.request(method, "/api" + path, **kw)
+            with mcp_access.acting(self.grant):
+                resp = await c.request(method, "/api" + path, **kw)
         if resp.status_code >= 400:
             raise ToolError(_detail(resp))
         return resp
@@ -98,9 +99,11 @@ def _pick(src: Optional[dict], *keys: str) -> dict:
     return {k: src[k] for k in keys if k in (src or {})}
 
 
-def _job(j: dict) -> dict:
+def _job(api: Api, j: dict) -> dict:
+    # Gründe nennen Druckermeldungen und das geladene Filament.
+    why = ("reason", "deferred", "needs_ams") if mcp_access.allows(api.rights, "printer", "read") else ()
     return _pick(j, "id", "fileId", "fileName", "plate", "plateName", "status", "progress",
-                 "remaining", "slot", "reason", "deferred", "needs_ams", "object_height_mm")
+                 "remaining", "slot", "object_height_mm", *why)
 
 
 def _file_row(f: dict) -> dict:
@@ -134,14 +137,14 @@ async def _status(api: Api, a: dict) -> dict:
         "emergency_stop_active": (await api.get("/control/emergency-state")).get("active"),
     }
     if queue:
-        out.update(current_job=_job(current) if current else None, job_counts=counts)
+        out.update(current_job=_job(api, current) if current else None, job_counts=counts)
     if printer:
         out["farm_printer"] = await api.get("/autofarm/farm-printer")
     return out
 
 
 async def _queue(api: Api, a: dict) -> dict:
-    return {"jobs": [_job(j) for j in await api.get("/autofarm/queue")]}
+    return {"jobs": [_job(api, j) for j in await api.get("/autofarm/queue")]}
 
 
 async def _printers(api: Api, a: dict) -> dict:
@@ -236,7 +239,12 @@ async def _rack(api: Api, a: dict) -> dict:
 
 
 async def _history(api: Api, a: dict) -> dict:
-    return await api.get("/autofarm/completed", limit=a.get("limit", 20))
+    out = await api.get("/autofarm/completed", limit=a.get("limit", 20))
+    why = ("reason",) if mcp_access.allows(api.rights, "printer", "read") else ()     # wie in _job
+    return {"total": out["total"], "items": [
+        _pick(j, "fileId", "fileName", "plate", "plateTotal", "plateName", "slot", "status",
+              "started_at", "ended_at", "duration_min", *why)
+        for j in out["items"] if isinstance(j, dict)]}
 
 
 async def _log(api: Api, a: dict) -> dict:
@@ -272,7 +280,7 @@ async def _enqueue(api: Api, a: dict) -> dict:
         raise ToolError(f"Not queued: {held}. The user has to decide this in the Printloom file library.")
     r = await api.post("/autofarm/queue/jobs", {"fileId": fid, "plate": plate, "count": a.get("count", 1)})
     ids = set(r["ids"])
-    return {"added": [_job(j) for j in r["jobs"] if j.get("id") in ids]}
+    return {"added": [_job(api, j) for j in r["jobs"] if j.get("id") in ids]}
 
 
 async def _create_folder(api: Api, a: dict) -> dict:
@@ -307,20 +315,20 @@ async def _move_files(api: Api, a: dict) -> dict:
             "files": [_pick(f, "id", "original_filename", "folder_id") for f in moved]}
 
 
-def _jobs_of(resp: httpx.Response) -> dict:
-    return {"jobs": [_job(j) for j in resp.json()["jobs"]]}
+def _jobs_of(api: Api, resp: httpx.Response) -> dict:
+    return {"jobs": [_job(api, j) for j in resp.json()["jobs"]]}
 
 
 async def _dequeue(api: Api, a: dict) -> dict:
-    return _jobs_of(await api.raw("DELETE", f"/autofarm/queue/jobs/{a['job_id']}"))
+    return _jobs_of(api, await api.raw("DELETE", f"/autofarm/queue/jobs/{a['job_id']}"))
 
 
 async def _reorder(api: Api, a: dict) -> dict:
-    return _jobs_of(await api.raw("PUT", "/autofarm/queue/order", json={"job_ids": a["job_ids"]}))
+    return _jobs_of(api, await api.raw("PUT", "/autofarm/queue/order", json={"job_ids": a["job_ids"]}))
 
 
 async def _retry(api: Api, a: dict) -> dict:
-    return _jobs_of(await api.raw("PATCH", f"/autofarm/queue/jobs/{a['job_id']}", json={"retry": True}))
+    return _jobs_of(api, await api.raw("PATCH", f"/autofarm/queue/jobs/{a['job_id']}", json={"retry": True}))
 
 
 async def _start(api: Api, a: dict) -> dict:

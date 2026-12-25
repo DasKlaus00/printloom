@@ -4,6 +4,17 @@
 
 export const CHANGELOG = [
   {
+    version: '1.1.97',
+    de: [
+      'KI-Zugriff: Ist „Drucker“ gesperrt, nennen auch die Fehlergründe in Warteschlange und Historie der KI kein geladenes Filament mehr.',
+      'KI-Zugriff: Ein entzogenes Recht wirkt jetzt auch dann, wenn die KI im selben Moment einen Druck einreiht oder die Farm startet. Vorher kam beides in diesem kurzen Moment noch durch.',
+    ],
+    en: [
+      'AI access: if “Printer” is locked, the error reasons in queue and history no longer tell the AI which filament is loaded.',
+      'AI access: a right you take away now also takes effect while the AI is adding a print or starting the farm at that very moment. Before, both could still go through in that short moment.',
+    ],
+  },
+  {
     version: '1.1.96',
     de: [
       'Neue Sprache: Niederländisch. Unter System → Sprache auswählen. Die Erstübersetzung stammt von Claude, Korrekturen von Muttersprachlern sind willkommen.',

@@ -14,7 +14,11 @@ import hmac
 import json
 import secrets
 import threading
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Optional
+
+from fastapi import HTTPException
 
 from app.paths import DB_DIR
 from app.services import storage
@@ -142,3 +146,29 @@ def grant() -> Optional[str]:
     if data.get("mode") != "control" or not data.get("token_hash"):
         return None
     return f"{data['token_hash']} {json.dumps(_rights(data), sort_keys=True)}"
+
+
+class Revoked(HTTPException):
+    """Die Freigabe, unter der ein Vorgang begann, gilt nicht mehr."""
+
+
+# Freigabe des laufenden KI-Vorgangs; None = kein KI-Zugriff (Oberfläche, Slicer-Plugin).
+# Gilt nur innerhalb einer Anfrage: Startet die KI die Farm, erbt deren Task den Wert, der
+# Farm-Lauf selbst darf check_acting deshalb nie aufrufen.
+_acting: ContextVar[Optional[str]] = ContextVar("mcp_acting", default=None)
+
+
+@contextmanager
+def acting(granted: Optional[str]):
+    token = _acting.set(granted)
+    try:
+        yield
+    finally:
+        _acting.reset(token)
+
+
+def check_acting() -> None:
+    """Unmittelbar vor der Wirkung aufrufen, ohne await dazwischen."""
+    granted = _acting.get()
+    if granted is not None and grant() != granted:
+        raise Revoked(409, "AI access was changed meanwhile, nothing was changed")
