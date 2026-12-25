@@ -4,6 +4,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { apiError } from '../services/apiError'
 import { mcpService } from '../services/api'
+import { copyText } from '../services/clipboard'
 import { mcpSetup } from '../services/mcpSetup'
 import { useLanguage } from '../services/i18n'
 import { pushToast } from '../services/toast'
@@ -14,13 +15,8 @@ import HoldButton from './HoldButton'
 function Snippet({ label, text }) {
   const { tr } = useLanguage()
   const copy = async () => {
-    try {
-      // Über http://<IP> gibt es keine Zwischenablage: dann von Hand markieren.
-      await navigator.clipboard.writeText(text)
-      pushToast(tr('Kopiert'), 'success')
-    } catch {
-      pushToast(tr('Kopieren nicht möglich — Text antippen und von Hand kopieren'), 'error')
-    }
+    if (await copyText(text)) pushToast(tr('Kopiert'), 'success')
+    else pushToast(tr('Kopieren nicht möglich — Text antippen und von Hand kopieren'), 'error')
   }
   return (
     <div className="space-y-1">

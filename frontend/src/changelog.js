@@ -4,6 +4,15 @@
 
 export const CHANGELOG = [
   {
+    version: '1.1.95',
+    de: [
+      'Kopieren geht jetzt auch, wenn du Printloom über http und die IP-Adresse öffnest. Bisher meldeten die Kopieren-Knöpfe beim KI-Zugriff und im Farm-Log dort „Kopieren nicht möglich“, weil Browser die Zwischenablage nur über https freigeben.',
+    ],
+    en: [
+      'Copying now also works when you open Printloom via http and the IP address. Until now the copy buttons in AI access and in the farm log reported that copying was not possible there, because browsers only allow clipboard access over https.',
+    ],
+  },
+  {
     version: '1.1.94',
     de: [
       'KI-Zugriff (MCP): Claude Code und andere KI-Programme können sich jetzt mit Printloom verbinden. Unter System → KI-Zugriff die Betriebsart wählen, einen Schlüssel erzeugen und den fertigen Befehl kopieren. Die KI kann Status, Warteschlange, Regal, Historie und Kamerabild lesen, auf Wunsch auch Druckdateien hochladen, einreihen und die Farm starten, pausieren, fortsetzen und stoppen.',

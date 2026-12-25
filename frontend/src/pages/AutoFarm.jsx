@@ -3,6 +3,7 @@ import PageHeader from '../components/PageHeader'
 import { createPortal } from 'react-dom'
 import { apiError } from '../services/apiError'
 import { withBase } from '../services/basePath'
+import { copyText } from '../services/clipboard'
 import { rackManagerService, fileService, deviceService, printerService, controlService, autofarmService, deviceSettingsService, systemService } from '../services/api'
 import { parseNumber, rackSaveError } from '../services/rackForm'
 import { ResponsiveDashboardGrid, PANELS, ROW_HEIGHT } from '../components/DashboardGrid'
@@ -901,12 +902,8 @@ function AutoFarm({ setCurrentPage } = {}) {
   /* ── Log in die Zwischenablage (gefiltert, älteste zuerst) ── */
   const copyLog = async (lines) => {
     const text = [...lines].reverse().join('\n')
-    try {
-      await navigator.clipboard.writeText(text)
-      showFeedback(tr('Log kopiert ({0} Zeilen)', lines.length))
-    } catch {
-      showFeedback(tr('Kopieren nicht möglich'), false)
-    }
+    if (await copyText(text)) showFeedback(tr('Log kopiert ({0} Zeilen)', lines.length))
+    else showFeedback(tr('Kopieren nicht möglich'), false)
   }
 
   /* ── Farm control ────────────────────────────────────────── */

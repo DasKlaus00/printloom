@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { fmtDur } from '../services/format'
 import { pushToast } from '../services/toast'
+import { copyText } from '../services/clipboard'
 import ColorDot from '../components/ColorDot'
 import PageHeader from '../components/PageHeader'
 import { apiError } from '../services/apiError'
@@ -171,7 +172,11 @@ function AmsInfoPanel({ fileId, fileType }) {
                 <span className="text-[10px] text-surface-600">ams_mapping:</span>
                 <code className="text-[11px] text-emerald-400 font-mono">{info.ams_mapping_str}</code>
                 <button
-                  onClick={() => navigator.clipboard?.writeText(info.ams_mapping_str)}
+                  onClick={async () => {
+                    if (await copyText(info.ams_mapping_str)) pushToast(tr('Kopiert'), 'success')
+                    else pushToast(tr('Kopieren nicht möglich'), 'error')
+                  }}
+                  title={tr('Kopieren')}
                   className="text-xs text-surface-600 hover:text-surface-400"
                 >⎘</button>
               </div>
