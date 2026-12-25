@@ -25,7 +25,8 @@ SECRET_KEY_HINTS = ("access_code", "password", "passwd", "pwd", "token", "secret
 
 # scheme://benutzer:passwort@host — nur MIT Passwort-Teil, ein reiner Benutzername
 # (rtsp://admin@…) verrät nichts.
-_URL_WITH_PASSWORD = re.compile(r"^[a-z][a-z0-9+.-]*://[^/@\s]*:[^/@\s]*@", re.IGNORECASE)
+# Bis zum letzten „@“ vor dem Pfad: „@“ im Benutzernamen und Leerzeichen im Passwort kommen vor.
+_URL_WITH_PASSWORD = re.compile(r"^(\s*[a-z][a-z0-9+.-]*://)[^/:]*:[^/]*@", re.IGNORECASE)
 
 # scrypt-Kosten: 16 MiB Speicher, auf einem Pi Zero 2 W unter einer Sekunde.
 _SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}
@@ -147,7 +148,9 @@ def _scrub_url(url: str) -> str:
 def scrub_value(value: str) -> str:
     """Wie scrub, für ein Feld statt Fließtext: Eine Adresse darin reicht bis zum Ende,
     auch über Leerzeichen hinweg."""
-    return scrub(_scrub_url(value) if "://" in value else value)
+    if "://" in value:
+        value = _URL_WITH_PASSWORD.sub(r"\1***@", _scrub_url(value))
+    return scrub(value)
 
 
 def scrub(text) -> str:

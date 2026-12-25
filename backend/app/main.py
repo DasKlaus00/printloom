@@ -92,7 +92,10 @@ async def _lifespan(_app: FastAPI):
 # Anfragen mit Cookie die Herkunft zurück. Hinter einer Anmeldung (authentik) hätte
 # damit jede fremde Webseite im Browser des angemeldeten Nutzers die API lesen
 # dürfen, das Backup mit allen Zugangsdaten eingeschlossen.
-app = FastAPI(title="Printloom - 3D Print Farm Controller", lifespan=_lifespan)
+# strict_content_type: Eigene Skripte (Home Assistant, curl) schicken JSON oft ohne Content-Type;
+# gegen fremde Seiten schützt der Wächter unten. telemetry: Printloom hat keine.
+app = FastAPI(title="Printloom - 3D Print Farm Controller", lifespan=_lifespan, strict_content_type=False,
+              telemetry={"tracing": False, "metrics": False, "logs": False, "auto_configure": False})
 
 
 # Ohne CORS kann eine fremde Seite nichts LESEN — schreiben aber schon: ein

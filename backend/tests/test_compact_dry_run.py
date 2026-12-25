@@ -18,6 +18,7 @@ from sqlalchemy import create_engine  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
+from conftest import api_routes  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models.models import Base, Device, PrinterType  # noqa: E402
 from app.routers import autofarm as af  # noqa: E402
@@ -393,8 +394,7 @@ def test_pfade_und_die_alte_sequenz_probe(welt):
     assert r.status_code == 409 and r.json()["detail"]["reasons"][0]["params"] == [1]
     assert client.post("/api/autofarm/dry-run/next", json={"step": "1"}).status_code == 422
     assert client.post("/api/autofarm/dry-run/stop").json()["state"] == "stopped"
-    pfade = {r.path for r in app.routes}
-    assert "/api/autofarm/dry-run" in pfade
+    assert "/api/autofarm/dry-run" in api_routes(app)
 
 
 # ── Zusammenspiel mit „Platte zurücklegen" (recovery-action) ────────────────

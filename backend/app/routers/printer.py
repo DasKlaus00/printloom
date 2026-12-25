@@ -1158,7 +1158,7 @@ async def _set_moonraker_settings(device: Device, body, db: Session) -> dict:
 
 
 @router.post("/moonraker/{device_id}/action")
-async def moonraker_action(device_id: int, body: dict = None, db: Session = Depends(get_db)):
+async def moonraker_action(device_id: int, body: Optional[dict] = None, db: Session = Depends(get_db)):
     """Snapmaker U1: Druck pausieren, fortsetzen oder abbrechen ({"action": …}).
     Fortsetzen startet Bewegung → bei aktivem Notaus gesperrt."""
     device = _need_moonraker(device_id, db)
@@ -1184,7 +1184,7 @@ async def moonraker_files(device_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/moonraker/{device_id}/print")
-async def moonraker_print(device_id: int, body: dict = None, db: Session = Depends(get_db)):
+async def moonraker_print(device_id: int, body: Optional[dict] = None, db: Session = Depends(get_db)):
     """Snapmaker U1: eine Datei vom Drucker starten ({"filename": …}). Nur bei freiem,
     bereitem Drucker und ohne aktiven Notaus."""
     device = _need_moonraker(device_id, db)
@@ -1228,7 +1228,7 @@ async def _send_to_moonraker(device: Device, file_id: int, db: Session) -> dict:
 
 
 @router.post("/calibrate/{device_id}")
-async def calibrate_printer(device_id: int, body: dict = None, db: Session = Depends(get_db)):
+async def calibrate_printer(device_id: int, body: Optional[dict] = None, db: Session = Depends(get_db)):
     """Kalibrierung der X1-Serie starten (Bett-Nivellierung / Vibrations-
     kompensation / Motorgeräusch). Alle drei zusammen dauern ~16 Minuten und
     blockieren den Drucker — deshalb nur starten, wenn er idle ist."""

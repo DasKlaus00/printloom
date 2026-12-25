@@ -6,6 +6,7 @@ einer Sperre). Fach-IDs sind „Regal-Fach", z. B. "2-5".
 import logging
 import os
 
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
@@ -89,7 +90,7 @@ def get_all():
 
 
 @router.post("/compact/empty-plates")
-def compact_empty_plates(body: dict = None):
+def compact_empty_plates(body: Optional[dict] = None):
     """Kompakt-Regal: „Ich habe N leere Platten eingelegt" → die Fächer in der festen
     Reihenfolge markieren (letztes Regal von unten, dann das davor). Nicht während
     Farm oder Stresstest: Die Farm greift gerade nach genau diesen Marken."""
@@ -130,7 +131,7 @@ def update_config(body: dict):
 
 
 @router.post("/magazine/refill")
-def refill_magazine(body: dict = None):
+def refill_magazine(body: Optional[dict] = None):
     """Magazin-Bestand zurücksetzen, OHNE das Regal-Layout anzufassen.
     Ohne Body wird jedes Rack auf seinen fest konfigurierten Sollwert
     (`magazine_defaults`) zurückgesetzt — genau die „Ursprungszahl", die in den
@@ -147,7 +148,7 @@ def refill_magazine(body: dict = None):
 
 
 @router.post("/magazine/take")
-def take_from_magazine(body: dict = None):
+def take_from_magazine(body: Optional[dict] = None):
     """Eine Platte aus dem Magazin EINES Regals entnehmen (Zähler −1). Wird vom
     Drucker-Tab nach einem manuellen „Aus Magazin holen" gerufen, damit der Bestand
     stimmt. Body: {"rack": N} (1-basiert)."""
@@ -256,7 +257,7 @@ def update_slot(slot_id: str, body: dict):
 
 
 @router.post("/slots/clear")
-def clear_slots(body: dict = None):
+def clear_slots(body: Optional[dict] = None):
     """Mehrere Fächer in EINEM Schritt räumen.
     Body: {"slot_ids": [...]} oder {"status": "done"} (Standard) für alle Fächer in
     diesem Zustand. "only_status" zu slot_ids: Fächer, die inzwischen einen anderen

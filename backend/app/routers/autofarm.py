@@ -112,6 +112,9 @@ _farm: dict = {
     "bed":              "empty",
     # Nach Notaus/Abbruch ist die Position unbekannt → vor der nächsten Bewegung homen.
     "needs_home":       False,
+    # Von Hand gefahren: Klipper kennt die Position, Printloom nicht, ob der Arm im Drucker
+    # steht. Zählt nur für den Direktdruck durch eine KI; die Farm referenziert deshalb nicht.
+    "hand_moved":       False,
     # Unterbrochener Lauf aus einer früheren Sitzung (wird beim Import gefüllt).
     "recovery":         None,
     "_current_job_name": "",
@@ -376,6 +379,7 @@ def _persist_state() -> bool:
             "arm":            _farm.get("arm") or dict(_ARM_EMPTY),
             "bed":            _farm.get("bed") or "empty",
             "needs_home":     bool(_farm.get("needs_home")),
+            "hand_moved":     bool(_farm.get("hand_moved")),
             "paused_by":      _farm.get("paused_by"),
             "bambu_id":       _farm.get("bambu_id"),
             "storing":        _farm.get("_storing"),   # Fach, in das gerade eingelagert wird
@@ -396,6 +400,7 @@ def _clear_state():
                                         "bed": _farm.get("bed") or "empty",
                                         "paused_by": _farm.get("paused_by"),
                                         "storing": _farm.get("_storing"),
+                                        "hand_moved": bool(_farm.get("hand_moved")),
                                         "needs_home": bool(_farm.get("needs_home"))})
     except Exception as e:
         logger.warning(f"farm state clear failed: {e}")
@@ -566,6 +571,7 @@ def _init_recovery():
         # die Pause eines Menschen darf eine KI nicht über einen Neustart umgehen.
         s = storage.read_json(STATE_PATH, {}) or {}
         _farm["needs_home"] = bool(s.get("needs_home"))
+        _farm["hand_moved"] = bool(s.get("hand_moved"))
         _farm["paused_by"] = "user" if s.get("paused_by") == "user" else None
         return
     if rec.get("paused_by") == "user":
@@ -996,13 +1002,36 @@ def _has_arm() -> bool:
         db.close()
 
 
-def homed_by_hand() -> None:
+_hand_moves = 0
+
+
+def hand_moves() -> int:
+    """Zahl der Handfahrten: Wer auf „Home“ wartet, sieht daran, ob eine weitere dazukam."""
+    return _hand_moves
+
+
+def hand_move() -> None:
+    """Eine Handfahrt außerhalb eines Laufs beginnt."""
+    global _hand_moves
+    _hand_moves += 1
+    if _farm.get("running") or _farm.get("hand_moved"):
+        return
+    _farm["hand_moved"] = True
+    if not _farm.get("recovery"):       # sonst ginge die Meldung verloren, siehe homed_by_hand
+        _persist_state()
+
+
+def homed_by_hand(stand: int) -> None:
     """„Home“ in der Steuerung ist durchgelaufen: Die Position ist wieder bekannt, wie nach
     der Referenzfahrt der Farm. In einer Pause nicht, dort referenziert die Farm selbst.
     Auch nicht vor dem Bestätigen eines unterbrochenen Laufs: Das Speichern schriebe
-    „läuft nicht“, und nach dem nächsten Neustart wäre die Meldung weg."""
-    if _farm.get("needs_home") and not _farm.get("recovery") and not _farm.get("running") and not _notaus_aktiv():
-        _farm["needs_home"] = False
+    „läuft nicht“, und nach dem nächsten Neustart wäre die Meldung weg.
+    `stand`: hand_moves() beim Senden. Kam seither eine Fahrt dazu, zählt „Home“ nicht mehr."""
+    if stand != _hand_moves:
+        return
+    if ((_farm.get("needs_home") or _farm.get("hand_moved")) and not _farm.get("recovery")
+            and not _farm.get("running") and not _notaus_aktiv()):
+        _farm["needs_home"] = _farm["hand_moved"] = False
         _persist_state()
 
 
@@ -1015,7 +1044,7 @@ def refuse_ai_print() -> None:
     if _plate_left():
         raise HTTPException(409, AI_PRINT_REFUSED + "Auf dem Druckbett oder am Greifer liegt noch eine Platte — erst "
                                  "muss jemand nachsehen und das in Printloom bestätigen")
-    if _farm.get("needs_home") and _has_arm():
+    if (_farm.get("needs_home") or _farm.get("hand_moved")) and _has_arm():
         raise HTTPException(409, AI_PRINT_REFUSED + "Die Lage des Arms ist nicht geklärt — erst muss jemand an der "
                                  "Anlage nachsehen und den OTTOeject referenzieren (Steuerung → Home)")
 
@@ -1491,7 +1520,7 @@ async def _do_macro(name: str, _recover: bool = True, _home: bool = True,
     if r.status_code == 200:
         # Erst jetzt: Kam die Referenzfahrt nie an, ist die Position weiter unbekannt.
         if "OTTOEJECT_HOME" in name.upper():
-            _farm["needs_home"] = False
+            _farm["needs_home"] = _farm["hand_moved"] = False
         return
 
     body = r.text or ""
@@ -6474,7 +6503,7 @@ async def farm_printers():
 
 
 @router.post("/dispatch")
-async def dispatch_queue(body: dict = None):
+async def dispatch_queue(body: Optional[dict] = None):
     """Warteschlange auf die Drucker verteilen (Vorschau oder übernehmen).
 
     Body: {apply?: bool} — ohne `apply` wird nur gezeigt, wer wohin ginge.
@@ -6544,7 +6573,7 @@ async def get_recovery():
 
 
 @router.post("/recovery/dismiss")
-async def dismiss_recovery(body: dict = None):
+async def dismiss_recovery(body: Optional[dict] = None):
     """Hinweis quittieren. `arm_cleared` = Greifer ist leer, `bed_cleared` = Druckbett
     ist leer (beides vom Nutzer bestätigt, Vorgabe True). Gelöscht wird nur, was
     bestätigt ist; bleibt etwas übrig, bleibt der Hinweis stehen. Bis v1.1.46 löschte
@@ -6600,7 +6629,7 @@ async def clear_hms_history():
 
 
 @router.post("/dry-run")
-async def dry_run(payload: dict = None):
+async def dry_run(payload: Optional[dict] = None):
     """Trockenlauf: die Sequenz durchspielen, OHNE etwas zu senden.
 
     Zeigt Schritt für Schritt, was passieren WÜRDE — welches Macro, welcher

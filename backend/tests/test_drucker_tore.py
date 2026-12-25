@@ -13,6 +13,7 @@ pytest.importorskip("fastapi")
 
 from fastapi import HTTPException  # noqa: E402
 
+from conftest import api_routes  # noqa: E402
 from app.routers import autofarm as af  # noqa: E402
 from app.services import farm_settings, printer_guard  # noqa: E402
 
@@ -250,10 +251,10 @@ def test_jeder_endpunkt_ist_eine_oeffentliche_funktion():
     """Ein Helfer zwischen @router.post und der Funktion macht IHN zum Endpunkt
     (beim Bau von v1.1.45 passiert, vom Test gefunden)."""
     from app.main import app
-    for route in app.routes:
-        ep = getattr(route, "endpoint", None)
-        if ep is not None and getattr(route, "path", "").startswith("/api/"):
-            assert not ep.__name__.startswith("_"), f"{route.path} → {ep.__name__}"
+    for pfad, endpunkte in api_routes(app).items():
+        for ep in endpunkte:
+            if ep is not None and pfad.startswith("/api/"):
+                assert not ep.__name__.startswith("_"), f"{pfad} → {ep.__name__}"
 
 
 # ── Nachträge aus der Prüfung von v1.1.43/44 ──────────────────────────────────

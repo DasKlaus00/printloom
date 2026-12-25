@@ -14,6 +14,7 @@ import pytest
 
 pytest.importorskip("fastapi")
 
+from conftest import api_routes                # noqa: E402
 from fastapi.testclient import TestClient      # noqa: E402
 from sqlalchemy import create_engine           # noqa: E402
 from sqlalchemy.orm import sessionmaker        # noqa: E402
@@ -58,7 +59,7 @@ def db(tmp_path, monkeypatch):
     monkeypatch.setattr(slicer.bambu_manager, "fetch_status", lambda *a, **k: None)
     for key, value in {"running": False, "paused": False, "jobs": [], "_queue_next_id": 1,
                        "error": None, "error_class": None, "recovery": None, "paused_by": None,
-                       "needs_home": False, "bed": "empty", "arm": dict(autofarm._ARM_EMPTY)}.items():
+                       "needs_home": False, "hand_moved": False, "bed": "empty", "arm": dict(autofarm._ARM_EMPTY)}.items():
         monkeypatch.setitem(autofarm._farm, key, value)
 
     def override():
@@ -133,7 +134,7 @@ def test_schluessel_nur_einmal_sichtbar_und_neuer_ersetzt_alten(client, access):
 
 def test_verwaltung_liegt_nicht_unter_dem_mcp_pfad(client):
     """/api/mcp darf am Proxy ohne Anmeldung sein, Betriebsart und Schlüssel nie."""
-    paths = {r.path for r in app.routes if getattr(r, "path", "").startswith("/api/mcp")}
+    paths = {p for p in api_routes(app) if p.startswith("/api/mcp")}
     assert paths == {"/api/mcp", "/api/mcp/upload"}
 
 
@@ -789,9 +790,50 @@ def test_sperre_geht_nach_home_von_hand_wieder_auf(client, db, monkeypatch):
     antwort["code"] = 200
     assert home().success
     autofarm.refuse_ai_print()
+    # Danach von Hand gefahren: Der Arm kann im Drucker stehen, bis wieder „Home“ lief.
+    control._klipper(db, bewegt=True)
+    assert autofarm._farm["needs_home"] is False                # die Farm referenziert deshalb nicht
+    with pytest.raises(HTTPException):
+        autofarm.refuse_ai_print()
+    assert home().success
+    autofarm.refuse_ai_print()
+    # Tempo setzen fährt nicht; „Referenzfahrt“ im Drucker-Tab zählt wie „Home“.
+    def op(name):
+        asyncio.run(control.run_ottoeject_op({"op": name}, db))
+    op("speed")
+    autofarm.refuse_ai_print()
+    op("park")
+    with pytest.raises(HTTPException):
+        autofarm.refuse_ai_print()
+    op("home")
+    autofarm.refuse_ai_print()
+    # Eine zweite Fahrt, während „Home“ noch läuft: Danach steht der Arm woanders.
+    stand = autofarm.hand_moves()
+    autofarm.hand_move()
+    autofarm.homed_by_hand(stand)
+    with pytest.raises(HTTPException):
+        autofarm.refuse_ai_print()
+    assert home().success
     # Magazin leer geht den Direktdruck nichts an.
     monkeypatch.setitem(autofarm._farm, "error_class", "magazine_empty")
     autofarm.refuse_ai_print()
+
+
+def test_json_ohne_content_type_und_null_gehen_weiter(client, db):
+    """Skripte von Nutzern: Mit FastAPI 0.168 wären beide ohne Vorkehrung 422."""
+    assert client.post("/api/autofarm/queue/jobs", content=json.dumps({"fileId": _file(db, "a.gcode")})).status_code == 200
+    assert client.post("/api/autofarm/recovery/dismiss", content="null").status_code != 422
+
+
+def test_handfahrt_bleibt_ueber_einen_neustart_bekannt(db, monkeypatch, tmp_path):
+    monkeypatch.setattr(autofarm, "STATE_PATH", str(tmp_path / "farm_state.json"))
+    for ende in (lambda: None, autofarm._clear_state):
+        monkeypatch.setitem(autofarm._farm, "hand_moved", False)
+        autofarm.hand_move()
+        ende()
+        monkeypatch.setitem(autofarm._farm, "hand_moved", False)
+        autofarm._init_recovery()
+        assert autofarm._farm["hand_moved"] is True and autofarm._farm["needs_home"] is False
 
 
 @pytest.mark.parametrize("offen", [{"running": True}, {"recovery": {"running": True}}])
@@ -800,7 +842,7 @@ def test_home_laesst_pause_und_unterbrochenen_lauf_in_ruhe(db, monkeypatch, offe
     monkeypatch.setattr(autofarm, "_persist_state", lambda: gespeichert.append(1) or True)
     for k, v in {"needs_home": True, **offen}.items():
         monkeypatch.setitem(autofarm._farm, k, v)
-    autofarm.homed_by_hand()
+    autofarm.homed_by_hand(autofarm.hand_moves())
     assert autofarm._farm["needs_home"] is True and gespeichert == []
 
 

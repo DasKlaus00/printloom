@@ -555,14 +555,14 @@ async def _assert_no_silent_downgrade(body: "UpdateIn", info: Optional[dict] = N
 
 
 @router.post("/update")
-async def trigger_update(body: UpdateIn = UpdateIn()):
+async def trigger_update(body: Optional[UpdateIn] = None):
     """Update to / switch onto the chosen channel.
 
     Native Desktop-App: lädt das Installer-Asset des passenden GitHub-Release und
     startet es (der Installer schließt die App und ersetzt die Dateien)."""
     # Bleibt nach Erfolg gesetzt: Die App startet ohnehin gleich neu.
     with _Wartung("Update läuft", keep_on_success=True):
-        return await _trigger_update(body)
+        return await _trigger_update(body or UpdateIn())
 
 
 async def _trigger_update(body: "UpdateIn"):

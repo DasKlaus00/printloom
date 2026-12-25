@@ -81,7 +81,16 @@ def _only_xz(script: str) -> bool:
                for line in script.splitlines())
 
 
-def _klipper(db: Session, bewegt: bool = False, greift: bool = True) -> Device:
+# Zeilen ohne Fahrt, z. B. der Tempo-Knopf im Drucker-Tab.
+_STILL_LINE = re.compile(rf"(?:G9[01]|M400|M220S{_NUM})?", re.IGNORECASE | re.ASCII)
+
+
+def _moves(script: str) -> bool:
+    return not all(_STILL_LINE.fullmatch("".join(line.split(";", 1)[0].split()))
+                   for line in script.splitlines())
+
+
+def _klipper(db: Session, bewegt: bool = False, greift: bool = True, faehrt: bool = True) -> Device:
     """Der OTTOeject. `bewegt=True` für alles, was den Arm fahren lässt: dann ist
     ein ausgelöster Notaus ein Grund abzulehnen (409) — auch wenn Klipper selbst
     den Notaus gar nicht bestätigt hat."""
@@ -110,6 +119,8 @@ def _klipper(db: Session, bewegt: bool = False, greift: bool = True) -> Device:
             arm = autofarm._farm.get("arm") or {}
             if arm.get("holding", "none") not in ("none", "unknown"):
                 autofarm._set_arm("unknown", arm.get("from", ""), arm.get("job_id"))
+        if faehrt:
+            autofarm.hand_move()
     return klipper
 
 
@@ -236,7 +247,7 @@ async def _fire_moonraker_script(url: str, script: str) -> bool:
 
 async def _send_script(db: Session, script: str) -> tuple:
     """Script an den OTTOeject (Notaus-Sperre, RACK=-Spiegelung) → (gesendet, läuft)."""
-    klipper = _klipper(db, bewegt=True, greift=not _only_xz(script))
+    klipper = _klipper(db, bewegt=True, greift=not _only_xz(script), faehrt=_moves(script))
     script = _mirror_for_device(script)
     running = await _fire_moonraker_script(f"{_base(klipper)}/printer/gcode/script", script)
     # Support-Log: was der Arm von Hand bekam (G-code enthält keine Geheimnisse).
@@ -260,7 +271,9 @@ async def execute_macro(request: MacroExecutionRequest, db: Session = Depends(ge
         raise HTTPException(409, NO_OLD_MACRO_FOR_COMPACT.format(request.macro_name))
     if request.macro_name in BAMBU_PRINTER_MACROS:
         await _assert_printer_free(db, types=(PrinterType.BAMBU_LAB,))
+    from app.routers import autofarm
     klipper = _klipper(db, bewegt=True)
+    stand = autofarm.hand_moves()
     # Wie jedes Script absolut (G90), und mit dem globalen Vorschub: Das Makro setzt
     # beides nicht selbst und führe sonst relativ bzw. im Tempo der letzten Operation.
     script = _force_absolute(f"{_motion.speed_line(_load_geometry())}\n{request.macro_name}")
@@ -279,8 +292,7 @@ async def execute_macro(request: MacroExecutionRequest, db: Session = Depends(ge
         return antwort(False, f"Moonraker nicht erreichbar: {e}")
     if response.status_code == 200:
         if request.macro_name == "OTTOEJECT_HOME":
-            from app.routers import autofarm
-            autofarm.homed_by_hand()
+            autofarm.homed_by_hand(stand)
         return antwort(True, f"Makro {request.macro_name} ausgeführt")
     return antwort(False, f"Makro {request.macro_name} abgelehnt: {_moonraker_reason(response)}")
 
@@ -683,7 +695,7 @@ async def put_ottoeject_geometry(geometry: dict, if_match: Optional[str] = Heade
 
 
 @router.post("/ottoeject/geometry/check")
-async def check_ottoeject_geometry(request: dict = None):
+async def check_ottoeject_geometry(request: Optional[dict] = None):
     """Geometrie prüfen, ohne zu speichern (Vorschau beim Einstellen).
     Body: {geometry?} — ohne Angabe wird die gespeicherte geprüft."""
     geom = _geometry_from_request(request or {})
@@ -794,7 +806,11 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
         block = _motion.printer_block(_motion.merge_defaults(geom), request.get("printer"))
         await _assert_printer_free(db, block.get("device_id"), zuordnen=True)
     # Falls ein gcode_override ein Geräte-Macro mit RACK=… aufruft: Nummer spiegeln.
+    from app.routers import autofarm
+    stand = autofarm.hand_moves() + 1                  # _send_script zählt diese Fahrt mit
     script, running = await _send_script(db, script)
+    if _motion.canon_op(op) == "home" and "OTTOEJECT_HOME" in script and not running:
+        autofarm.homed_by_hand(stand)
     return {"success": True, "op": op, "script": script, "running": running}
 
 

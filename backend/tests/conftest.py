@@ -18,6 +18,18 @@ atexit.register(shutil.rmtree, _TEST_DATA, ignore_errors=True)
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 
+def api_routes(app) -> dict:
+    """Pfad → Endpunkt-Funktionen. Eingebundene Router stehen in app.routes nur noch als ein
+    Eintrag ohne Pfad (seit dem Umstieg auf FastAPI 0.168); eine Schleife darüber prüfte nichts."""
+    from fastapi.routing import iter_route_contexts
+    out: dict = {}
+    for r in iter_route_contexts(app.routes):
+        if getattr(r, "path", None):
+            out.setdefault(r.path, []).append(getattr(r, "endpoint", None))
+    assert len(out) > 100, "Routen nicht gefunden"
+    return out
+
+
 @pytest.fixture(autouse=True)
 def _keine_wartung_zwischen_tests():
     """Ein erfolgreicher Update-Aufruf lässt die Wartungs-Sperre stehen (im Betrieb

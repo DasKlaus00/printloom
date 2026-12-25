@@ -4,6 +4,19 @@
 
 export const CHANGELOG = [
   {
+    version: '1.1.100',
+    de: [
+      'Sicherheit: Die Server-Bausteine (FastAPI, Starlette, Pydantic, python-multipart) sind auf dem aktuellen Stand. Damit entfallen 33 bekannte Sicherheitsmeldungen zu den alten Versionen. An der Bedienung ändert sich nichts.',
+      'KI-Zugriff: Hast du den Arm von Hand gefahren, druckt die KI erst wieder direkt, wenn danach „Home“ gelaufen ist. Bisher konnte sie drucken, während der Arm noch im Drucker stand. Für dich und die Farm ändert sich nichts.',
+      'Zugangsdaten: Kamera-Adressen mit „@“ im Benutzernamen oder Leerzeichen im Passwort werden jetzt auch als geheim erkannt, im Backup und im Diagnose-Paket.',
+    ],
+    en: [
+      'Security: the server components (FastAPI, Starlette, Pydantic, python-multipart) are up to date. This removes 33 known security advisories for the old versions. Nothing changes in how you use Printloom.',
+      'AI access: if you moved the arm by hand, the AI only prints directly again after “Home” has run. Before, it could print while the arm was still inside the printer. Nothing changes for you or the farm.',
+      'Credentials: camera addresses with “@” in the user name or a space in the password are now recognized as secret too, in the backup and in the diagnostics package.',
+    ],
+  },
+  {
     version: '1.1.99',
     de: [
       'KI-Zugriff: „Direkt drucken“ hält sich jetzt an dieselben Sperren wie der Start der Farm. Hast du die Farm pausiert, wartet ein Fehler auf dich oder ist nach einem Notaus nicht klar, wo der Arm steht, lehnt Printloom ab. Das gilt auch, wenn es erst während des Sendens passiert. Nach einem Notaus genügt: nachsehen, dann in der Steuerung „Home“. Der Knopf „Drucken“ für dich bleibt unverändert.',

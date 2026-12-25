@@ -254,7 +254,7 @@ def _farm_section(db, devices: list) -> tuple:
                  f" · current job id {f.get('current_job_id')}")
     lines.append(f"  error: {f.get('error')!r}")
     lines.append(f"  queue: {len(jobs)} job(s) {by_status}")
-    for k in ("arm", "bed", "needs_home", "recovery", "idle", "bambu_id", "stop_reason"):
+    for k in ("arm", "bed", "needs_home", "hand_moved", "recovery", "idle", "bambu_id", "stop_reason"):
         if k in f:
             lines.append(f"  {k}: {f.get(k)!r}")
     # Gespeicherte Werte, nicht _estrat(): das würde für alte Werte selbst ins Farm-Log schreiben.
