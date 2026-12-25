@@ -21,9 +21,9 @@ describe('Sprache anfragen', () => {
 
   it('die Auswahl enthält keine vorhandene oder ähnliche Sprache', () => {
     const codes = requestableLanguages('en').map(l => l.code)
-    for (const c of ['de', 'en', 'zh']) expect(codes).not.toContain(c)
+    for (const c of ['de', 'en', 'zh', 'nl']) expect(codes).not.toContain(c)
     expect(codes).toContain('fr')
-    expect(codes.length).toBe(ISO_639_1.length - 3)
+    expect(codes.length).toBe(ISO_639_1.length - PACKS.length)
     expect(new Set(ISO_639_1).size).toBe(ISO_639_1.length)
   })
 

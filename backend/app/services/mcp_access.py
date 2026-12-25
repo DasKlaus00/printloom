@@ -1,4 +1,4 @@
-"""Zugang für KI-Programme (MCP): Betriebsart und Zugangsschlüssel (seit v1.1.94).
+"""Zugang für KI-Programme (MCP): Betriebsart, Zugangsschlüssel (seit v1.1.94), Rechte (v1.1.96).
 
 Printloom hat keine eigene Anmeldung. Für KI-Programme gibt es trotzdem einen Schlüssel:
 Sie handeln selbständig, und wer sie einrichtet, soll das bewusst tun und mit einem
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import secrets
 import threading
 from typing import Optional
@@ -22,6 +23,24 @@ from app.services.timestamps import now_iso
 # off = kein Zugriff, read = nur lesen, control = lesen und steuern
 MODES = ("off", "read", "control")
 KEY_PREFIX = "plk_"
+
+# Rechte je Bereich, in der Reihenfolge der Tabelle. write schließt read ein, wo es beides
+# gibt. Die Betriebsart ist die Obergrenze: Bei „read“ gilt kein write.
+# Texte dazu: frontend/src/services/aiRights.js (aiRights.test.js gleicht die Kennungen ab).
+LEVELS = ("none", "read", "write")
+AREAS = {
+    "status":  ("none", "read"),
+    "halt":    ("none", "write"),
+    "start":   ("none", "write"),
+    "queue":   ("none", "read", "write"),
+    "files":   ("none", "read", "write"),
+    "upload":  ("none", "write"),
+    "printer": ("none", "read"),
+    "camera":  ("none", "read"),
+    "rack":    ("none", "read"),
+    "history": ("none", "read"),
+    "log":     ("none", "read"),
+}
 
 _lock = threading.Lock()      # lesen, ändern und schreiben als ein Schritt
 
@@ -43,6 +62,36 @@ def mode() -> str:
     return m if m in MODES else "off"
 
 
+def _rights(data: dict) -> dict:
+    # Nie eingestellt: alles, was die Betriebsart erlaubt (so war es bis v1.1.95). Einmal
+    # eingestellt gilt nur noch Ausdrückliches: Ein Bereich, den ein Update neu bringt, und
+    # ein unlesbarer Wert sind gesperrt.
+    if "rights" not in data:
+        return {a: levels[-1] for a, levels in AREAS.items()}
+    stored = data["rights"] if isinstance(data["rights"], dict) else {}
+    return {a: stored.get(a) if stored.get(a) in levels else "none" for a, levels in AREAS.items()}
+
+
+def rights() -> dict:
+    return _rights(_load())
+
+
+def allows(have: dict, area: str, level: str) -> bool:
+    return LEVELS.index(have[area]) >= LEVELS.index(level)
+
+
+def set_rights(changes: dict) -> dict:
+    """Nur die genannten Bereiche ändern: Zwei schnelle Klicks überschreiben sich so nicht."""
+    for area, level in changes.items():
+        if level not in AREAS.get(area, ()):
+            raise ValueError("Unbekanntes Recht")
+    with _lock:
+        data = _load()
+        data["rights"] = {**_rights(data), **changes}
+        storage.write_json(access_file(), data)
+    return public()
+
+
 def public() -> dict:
     """Für die Oberfläche: nie der Schlüssel und nie sein Hash."""
     data = _load()
@@ -52,7 +101,9 @@ def public() -> dict:
         v = data.get(key)
         return v if isinstance(v, str) and v.isascii() else ""
     return {"mode": m if m in MODES else "off", "has_key": bool(data.get("token_hash")),
-            "key_end": text("key_end"), "created_at": text("created_at") or None}
+            "key_end": text("key_end"), "created_at": text("created_at") or None,
+            "rights": [{"area": a, "level": level, "levels": list(AREAS[a])}
+                       for a, level in _rights(data).items()]}
 
 
 def set_mode(value: str) -> dict:
@@ -85,6 +136,9 @@ def key_ok(key: Optional[str]) -> bool:
 
 def grant() -> Optional[str]:
     """Kennung der gültigen Freigabe zum Steuern, sonst None. Sie ändert sich mit dem
-    Schlüssel: So merkt ein laufender Vorgang, dass sie inzwischen entzogen wurde."""
+    Schlüssel und den Rechten: So merkt ein laufender Vorgang, dass sie inzwischen
+    entzogen wurde."""
     data = _load()
-    return (data.get("token_hash") or None) if data.get("mode") == "control" else None
+    if data.get("mode") != "control" or not data.get("token_hash"):
+        return None
+    return f"{data['token_hash']} {json.dumps(_rights(data), sort_keys=True)}"

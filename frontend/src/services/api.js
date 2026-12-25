@@ -246,6 +246,7 @@ export const systemService = {
 export const mcpService = {
   getAccess: ()     => api.get('/system/ai-access'),
   setMode:   (mode) => api.put('/system/ai-access', { mode }),
+  setRights: (rights) => api.put('/system/ai-access/rights', { rights }),
   newKey:    ()     => api.post('/system/ai-access/key'),
 }
 

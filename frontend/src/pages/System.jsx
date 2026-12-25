@@ -6,7 +6,6 @@ import HoldButton from '../components/HoldButton'
 import GlideTabs from '../components/GlideTabs'
 import { systemService, healthService, pushService } from '../services/api'
 import SetupHealth from '../components/SetupHealth'
-import AiAccess from '../components/AiAccess'
 import OnlineServices from '../components/OnlineServices'
 import DataFiles from '../components/DataFiles'
 import { pushSupported, pushUnsupportedReason, isSubscribed, syncSubscription, subscribe as pushSubscribe, unsubscribe as pushUnsubscribe } from '../services/push'
@@ -499,8 +498,6 @@ export default function System({ onUpdateAvailable, onUpdatePhase, setCurrentPag
           <li>{tr('Für „Senden“ und „Drucken“: Einstellungen → Entwickler → Experimentelle Funktionen → „Drucker-Agenten anstelle von Druck-Hosts verwenden“, dann im Drucker-Profil (Grundlegende Informationen → Erweiterte Einstellungen) als „Drucker-Agent“ „Printloom“ wählen.')}</li>
         </ol>
       </div>
-
-      <AiAccess />
 
       {/* Online-Dienste — Opt-in, standardmäßig alles aus */}
       <OnlineServices setCurrentPage={setCurrentPage} />

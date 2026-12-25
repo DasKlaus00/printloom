@@ -24,6 +24,8 @@ export const PACKS = [
   { code: 'en', name: 'English', english: 'English', short: 'EN', locale: 'en-GB', standard: true },
   { code: 'zh-cn', name: '简体中文', english: 'Chinese (Simplified)', short: '中文', locale: 'zh-CN',
     standard: true, load: () => import('./zh-cn.js') },
+  { code: 'nl', name: 'Nederlands', english: 'Dutch', short: 'NL', locale: 'nl-NL',
+    standard: true, load: () => import('./nl.js') },
 ]
 
 export const STANDARD = PACKS.filter(p => p.standard).map(p => p.code)

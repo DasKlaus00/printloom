@@ -58,6 +58,12 @@ const icons = {
       <path d="M14.66 9.34a5 5 0 0 1 0 5.32M9.34 9.34a5 5 0 0 0 0 5.32"/>
     </svg>
   ),
+  ai: (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 8V4M9 4h6M2 13v3M22 13v3"/>
+      <path d="M9 13v2M15 13v2"/>
+    </svg>
+  ),
   system: (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       <rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>

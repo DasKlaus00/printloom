@@ -1,4 +1,4 @@
-/* Anleitung zum Verbinden eines KI-Programms (System → KI-Zugriff). */
+/* Anleitung zum Verbinden eines KI-Programms (Seite KI-Zugriff). */
 import { withBase } from './basePath'
 
 export const KEY_PLACEHOLDER = '<KEY>'

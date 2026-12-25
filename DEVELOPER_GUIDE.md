@@ -168,6 +168,9 @@ in `TOOLS` (`services/mcp_tools.py`):
 - Es ruft über `Api` einen vorhandenen Endpunkt auf, nie eine Farm-Funktion direkt. So gelten
   alle Sperren der Oberfläche.
 - Was etwas ändert, bekommt `control=True`.
+- `needs` nennt Bereich und Stufe aus `mcp_access.AREAS` (Rechtetabelle auf der Seite KI-Zugriff).
+  Streift ein Werkzeug einen zweiten Bereich, lässt es dessen Angaben weg, wenn er gesperrt ist
+  (`_status`). Ein neuer Bereich ist gesperrt, sobald jemand Rechte eingestellt hat.
 - Was nur ein Mensch vor der Anlage wissen kann (Greifer leer, Bett leer, Notaus lösen), wird
   kein Werkzeug. Wann eine KI starten und fortsetzen darf, entscheidet `autofarm._refuse_ai`;
   Fehlerklassen gelten als gesperrt, solange sie nicht in `farm_help.NO_LOOK` stehen.
@@ -325,8 +328,8 @@ unsichtbar, deshalb der Test.
 
 **Sprachpakete (seit v1.1.91)**
 
-- Ausgeliefert werden Deutsch (Quelltext), Englisch (`EN_STRINGS`) und Chinesisch
-  (`services/lang/zh-cn.js`, eigener Chunk). Liste, Namen und Locale stehen EINMAL in
+- Ausgeliefert werden Deutsch (Quelltext), Englisch (`EN_STRINGS`), Chinesisch und
+  Niederländisch (`services/lang/zh-cn.js` und `nl.js`, je ein eigener Chunk). Liste, Namen und Locale stehen EINMAL in
   `services/lang/catalog.js`; Store (`components/LanguageStore.jsx`), Umschalter und
   Setup lesen von dort.
 - `i18n.test.js` verlangt für jedes Paket mit `load()`: jeden englischen Schlüssel,

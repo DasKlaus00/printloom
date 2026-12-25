@@ -8,6 +8,7 @@ import io
 import json
 import zipfile
 
+import httpx
 import pytest
 
 pytest.importorskip("fastapi")
@@ -89,7 +90,7 @@ def _post(client, key, method, params=None, mid=1, **headers):
     return client.post("/api/mcp", json=msg, headers={"Authorization": f"Bearer {key}", **headers})
 
 
-def _tool(client, key, name, **args):
+def _tool(client, key, name, /, **args):
     return _post(client, key, "tools/call", {"name": name, "arguments": args}).json()["result"]
 
 
@@ -102,8 +103,8 @@ def _modern(client, key, method, params=None, version=mcp.MODERN, **headers):
 # ── Zugang ───────────────────────────────────────────────────────────────────
 
 def test_vorgabe_ist_aus(client):
-    assert client.get("/api/system/ai-access").json() == {
-        "mode": "off", "has_key": False, "key_end": "", "created_at": None}
+    r = client.get("/api/system/ai-access").json()
+    assert r.pop("rights") and r == {"mode": "off", "has_key": False, "key_end": "", "created_at": None}
     assert _post(client, "egal", "tools/list").status_code == 403
 
 
@@ -325,6 +326,95 @@ def test_hochladen_einreihen_umsortieren_entfernen(client, db, tmp_path):
     assert len(_tool(client, key, "remove_from_queue", job_id=ids[0])["structuredContent"]["jobs"]) == 1
 
 
+def _file(db, name, folder_id=None):
+    f = UploadedFile(filename=name, original_filename=name, file_type=".gcode", file_path=name,
+                     file_size=1, folder_id=folder_id)
+    db.add(f)
+    db.commit()
+    return f.id
+
+
+def test_ordner_anlegen_und_dateien_verschieben(client, db):
+    key = _key()
+    a, b, c = (_file(db, n) for n in ("a.gcode", "b.gcode", "c.gcode"))
+    out = _tool(client, key, "create_folder", name=" Halter ")["structuredContent"]
+    assert out["created"] and out["folder"]["name"] == "Halter"
+    top = out["folder"]["id"]
+    sub = _tool(client, key, "create_folder", name="V2", parent_id=top)["structuredContent"]["folder"]
+    assert sub["path"] == "Halter / V2" and sub["parent_id"] == top
+    # Wiederholt aufgerufen: kein zweiter Ordner; unter anderem Ordner schon.
+    again = _tool(client, key, "create_folder", name="halter", parent_id=0)["structuredContent"]
+    assert again["created"] is False and again["folder"]["id"] == top
+    assert _tool(client, key, "create_folder", name="V2")["structuredContent"]["created"] is True
+
+    moved = _tool(client, key, "move_files", file_ids=[a, b, a], folder_id=sub["id"])["structuredContent"]
+    assert moved["moved_to"] == "Halter / V2" and [f["id"] for f in moved["files"]] == [a, b]
+
+    def names(**kw):
+        return {f["original_filename"] for f in _tool(client, key, "list_files", **kw)["structuredContent"]["files"]}
+    assert names(folder_id=sub["id"]) == {"a.gcode", "b.gcode"} and names(folder_id=0) == {"c.gcode"}
+    assert names() == {"a.gcode", "b.gcode", "c.gcode"}
+    rows = _tool(client, key, "list_folders")["structuredContent"]["folders"]
+    assert {f["path"]: f["file_count"] for f in rows} == {"Halter": 0, "Halter / V2": 2, "V2": 0}
+
+    back = _tool(client, key, "move_files", file_ids=[a], folder_id=0)["structuredContent"]
+    assert back["moved_to"] == "top level" and names(folder_id=0) == {"a.gcode", "c.gcode"}
+
+
+def test_verschieben_ganz_oder_gar_nicht(client, db):
+    key = _key()
+    fid = _file(db, "a.gcode")
+    ziel = _tool(client, key, "create_folder", name="Ziel")["structuredContent"]["folder"]["id"]
+    out = _tool(client, key, "move_files", file_ids=[fid, 999], folder_id=ziel)
+    assert out["isError"] and "Nothing was moved" in out["content"][0]["text"]
+    for args in ({"file_ids": [fid], "folder_id": 999}, {"file_ids": [fid]}, {"file_ids": [], "folder_id": ziel},
+                 {"file_ids": [0], "folder_id": ziel}, {"file_ids": [fid], "folder_id": -1}):
+        assert _tool(client, key, "move_files", **args)["isError"], args
+    db.expire_all()
+    assert db.get(UploadedFile, fid).folder_id is None
+    for args in ({"name": "  "}, {"name": "x", "parent_id": 999}):
+        assert _tool(client, key, "create_folder", **args)["isError"], args
+    assert _tool(client, key, "list_files", folder_id=999)["isError"]
+    assert _tool(client, key, "list_files", folder_id=ziel, search="a")["isError"]
+
+
+def test_verschieben_nennt_was_schon_verschoben_ist(client, db, monkeypatch):
+    key = _key()
+    a, b, c = (_file(db, n) for n in ("a.gcode", "b.gcode", "c.gcode"))
+    ziel = _tool(client, key, "create_folder", name="Ziel")["structuredContent"]["folder"]["id"]
+    echt = mcp_tools.Api.raw
+
+    async def raw(self, method, path, **kw):
+        if method == "PATCH" and path == f"/files/{b}":
+            raise mcp_tools.ToolError("Datei nicht gefunden")
+        return await echt(self, method, path, **kw)
+    monkeypatch.setattr(mcp_tools.Api, "raw", raw)
+    text = _tool(client, key, "move_files", file_ids=[a, b, c], folder_id=ziel)["content"][0]["text"]
+    assert f"Stopped at file {b}" in text and f"Already moved: [{a}]" in text
+    db.expire_all()
+    assert [db.get(UploadedFile, i).folder_id for i in (a, b, c)] == [ziel, None, None]
+
+
+def test_ordner_waehrend_des_hochladens_geloescht(client, db, monkeypatch):
+    ordner = client.post("/api/folders/", json={"name": "Weg"}).json()["id"]
+
+    def guard(path):
+        assert client.delete(f"/api/folders/{ordner}").status_code == 200
+    monkeypatch.setattr(files.print_file, "zip_guard", guard)
+    r = client.post("/api/files/upload", params={"folder_id": ordner}, files={"file": ("b.gcode", b"G28")})
+    assert r.status_code == 200 and r.json()["folder_id"] is None
+
+
+def test_unbekannter_zielordner_laesst_keine_datei_verschwinden(client, db):
+    fid = _file(db, "a.gcode")
+    assert client.patch(f"/api/files/{fid}", json={"folder_id": 999}).status_code == 404
+    r = client.post("/api/files/upload", params={"folder_id": 999}, files={"file": ("b.gcode", b"G28")})
+    assert r.status_code == 404
+    db.expire_all()
+    assert [(f.id, f.folder_id) for f in db.query(UploadedFile)] == [(fid, None)]
+    assert client.patch(f"/api/files/{fid}", json={"tags": "x"}).status_code == 200
+
+
 def test_kollisionsgefahr_wird_nie_eingereiht(client, db, tmp_path):
     key = _key()
     r = _upload(client, key, _three_mf(tmp_path, SAFE, CRASH), add_to_queue=True)[1].json()
@@ -493,6 +583,165 @@ def test_kein_werkzeug_loest_notaus_oder_bestaetigt():
     """Bewusste Grenze: Das kann nur ein Mensch, der vor der Anlage steht."""
     names = " ".join(mcp_tools.TOOLS)
     assert not any(w in names for w in ("release", "confirm", "dismiss", "gcode", "delete", "update", "print_now"))
+
+
+# ── Rechte je Bereich ────────────────────────────────────────────────────────
+
+def _rights(client, **changes):
+    r = client.put("/api/system/ai-access/rights", json={"rights": changes})
+    assert r.status_code == 200, r.text
+    return {x["area"]: x["level"] for x in r.json()["rights"]}
+
+
+def _names(client, key):
+    return {t["name"] for t in _post(client, key, "tools/list").json()["result"]["tools"]}
+
+
+def test_jedes_werkzeug_haengt_an_einem_recht():
+    used = set()
+    for t in mcp_tools.TOOLS.values():
+        assert t.needs, t.name
+        for area, level in t.needs.items():
+            assert level != "none" and level in mcp_access.AREAS[area], t.name
+            used.add((area, level))
+        assert t.control == ("write" in t.needs.values()), t.name
+    # Und umgekehrt: Jede Stufe der Tabelle bewirkt etwas.
+    assert used == {(a, x) for a, levels in mcp_access.AREAS.items() for x in levels if x != "none"}
+
+
+def test_ohne_einstellung_bleibt_alles_wie_bisher(client):
+    key = _key()
+    assert _names(client, key) == set(mcp_tools.TOOLS)
+    assert set(mcp_access.rights().values()) == {"read", "write"}
+
+
+@pytest.mark.parametrize("area", list(mcp_access.AREAS))
+def test_gesperrter_bereich_ist_weg_und_wird_abgelehnt(client, db, area):
+    key = _key()
+    assert _rights(client, **{area: "none"})[area] == "none"
+    zu = {t.name for t in mcp_tools.TOOLS.values() if area in t.needs}
+    assert zu and _names(client, key) == set(mcp_tools.TOOLS) - zu
+    for name in zu:
+        r = _tool(client, key, name)
+        assert r["isError"] and "not allowed" in r["content"][0]["text"], name
+
+
+def test_lesen_ohne_aendern(client, db):
+    key = _key()
+    _rights(client, files="read", queue="read")
+    names = _names(client, key)
+    assert {"list_files", "list_folders", "list_queue"} <= names
+    assert not names & {"create_folder", "move_files", "add_to_queue", "remove_from_queue"}
+    assert _tool(client, key, "create_folder", name="x")["isError"]
+    assert client.get("/api/folders/").json() == []
+    # „Nur lesen“ bleibt die Obergrenze, egal was in der Tabelle steht.
+    _rights(client, files="write")
+    client.put("/api/system/ai-access", json={"mode": "read"})
+    assert "create_folder" not in _names(client, key)
+
+
+def test_status_verraet_nichts_aus_gesperrten_bereichen(client, db, monkeypatch):
+    key = _key()
+    job = {"id": 7, "fileName": "geheim.3mf", "status": "printing"}
+    for k, v in {"jobs": [job], "current_job_id": 7, "error": "geheim.3mf fehlgeschlagen"}.items():
+        monkeypatch.setitem(autofarm._farm, k, v)
+    assert "geheim" in _tool(client, key, "get_status")["content"][0]["text"]
+    _rights(client, queue="none", printer="none")
+    r = _tool(client, key, "get_status")["structuredContent"]
+    assert "geheim" not in json.dumps(r) and "X1C" not in json.dumps(r)
+    assert "running" in r["farm"] and "job_counts" not in r
+
+
+def test_hochladen_mit_einreihen_braucht_beide_rechte(client, db):
+    key = _key()
+    _rights(client, queue="read")
+    assert _tool(client, key, "create_upload", filename="a.gcode", add_to_queue=True)["isError"]
+    url = _tool(client, key, "create_upload", filename="a.gcode")["structuredContent"]["url"]
+    _rights(client, upload="none")                      # auch ein schon ausgegebener Link endet
+    assert client.put(url, content=SAFE.encode()).status_code == 404
+
+
+def test_recht_waehrend_des_hochladens_entzogen(client, db, monkeypatch):
+    key = _key()
+    url = _tool(client, key, "create_upload", filename="a.gcode")["structuredContent"]["url"]
+    echt = slicer._receive
+
+    async def receive(request, dest):
+        size = await echt(request, dest)
+        mcp_access.set_rights({"upload": "none"})
+        return size
+    monkeypatch.setattr(slicer, "_receive", receive)
+    assert client.put(url, content=SAFE.encode()).status_code == 404
+    assert db.query(UploadedFile).count() == 0
+
+
+@pytest.mark.parametrize("rights", [{"files": "alles"}, {"gibtsnicht": "read"}, {"camera": "write"},
+                                    {"halt": "read"}])
+def test_unbekannte_rechte_werden_abgelehnt(client, rights):
+    assert client.put("/api/system/ai-access/rights", json={"rights": rights}).status_code == 400
+    assert "rights" not in mcp_access._load()
+
+
+@pytest.mark.parametrize("stored", [None, [], "alles", {"files": "read", "queue": 5}])
+def test_unvollstaendig_gespeichert_heisst_gesperrt(client, access, stored):
+    """Auch ein Bereich, den erst ein späteres Update mitbringt."""
+    _key()
+    access.write_text(json.dumps({**json.loads(access.read_text()), "rights": stored}))
+    want = {"files": "read"} if isinstance(stored, dict) else {}
+    assert mcp_access.rights() == {a: want.get(a, "none") for a in mcp_access.AREAS}
+
+
+def test_upload_antwort_ohne_gesperrte_bereiche(client, db, tmp_path):
+    key = _key()
+    voll = _upload(client, key, _three_mf(tmp_path, SAFE))[1].json()["checks"][0]
+    assert {"spool", "height", "crash"} <= set(voll)
+    _rights(client, printer="none", rack="none")
+    knapp = _upload(client, key, _three_mf(tmp_path, SAFE))[1].json()["checks"][0]
+    assert set(voll) - set(knapp) == {"spool", "height"}
+
+
+@pytest.mark.parametrize("entzug", [lambda: mcp_access.set_rights({"queue": "read"}),
+                                    lambda: mcp_access.set_mode("off"), mcp_access.new_key])
+def test_entzug_stoppt_ein_laufendes_werkzeug(client, db, tmp_path, monkeypatch, entzug):
+    key = _key()
+    fid = _upload(client, key, _three_mf(tmp_path, SAFE))[1].json()["file_id"]
+    echt = mcp_tools._checks
+
+    async def checks(api, file_id, plate):
+        out = await echt(api, file_id, plate)
+        entzug()
+        return out
+    monkeypatch.setattr(mcp_tools, "_checks", checks)
+    assert _tool(client, key, "add_to_queue", file_id=fid)["isError"]
+    assert autofarm._farm["jobs"] == []
+
+
+def test_entzug_nach_dem_speichern_reiht_nicht_ein(client, db, tmp_path, monkeypatch):
+    key = _key()
+    echt = files.register_upload
+
+    def register(*a, **k):
+        row = echt(*a, **k)
+        mcp_access.set_rights({"queue": "none"})
+        return row
+    monkeypatch.setattr(files, "register_upload", register)
+    r = _upload(client, key, _three_mf(tmp_path, SAFE), add_to_queue=True)[1].json()
+    assert r["queued"] is False and autofarm._farm["jobs"] == []
+    assert db.get(UploadedFile, r["file_id"])
+
+
+def test_kamera_ohne_geraeteliste(client, db, monkeypatch):
+    key = _key("read")
+    _rights(client, printer="none")
+    gefragt = []
+
+    async def raw(self, method, path, **kw):
+        gefragt.append(path)
+        return httpx.Response(200, content=b"jpg") if "camera" in path else await echt(self, method, path, **kw)
+    echt = mcp_tools.Api.raw
+    monkeypatch.setattr(mcp_tools.Api, "raw", raw)
+    assert _tool(client, key, "get_camera_image")["content"][0]["type"] == "image"
+    assert gefragt[-1].startswith("/printer/camera/1/")
 
 
 # ── Befunde der Belastungsprüfung ────────────────────────────────────────────

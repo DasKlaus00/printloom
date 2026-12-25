@@ -56,7 +56,7 @@ def _mode_for(request: Request) -> str:
     """Betriebsart der Anfrage; ohne gültigen Schlüssel ist hier Schluss."""
     mode = mcp_access.mode()
     if mode == "off":
-        raise HTTPException(403, "AI access is switched off (Printloom: System, AI access)")
+        raise HTTPException(403, "AI access is switched off (Printloom: AI access)")
     # Der zweite Kopf ist für Aufbauten, in denen „Authorization“ schon dem Proxy gehört.
     key = request.headers.get("x-printloom-key")
     if not key:
@@ -86,6 +86,21 @@ def put_access(body: ModeBody):
     if out["mode"] != "control":
         _uploads.clear()
     logger.info(f"AI access mode: {out['mode']}")
+    return out
+
+
+class RightsBody(BaseModel):
+    rights: dict[str, str]
+
+
+@admin.put("/rights")
+def put_rights(body: RightsBody):
+    try:
+        out = mcp_access.set_rights(body.rights)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    _uploads.clear()
+    logger.info("AI access rights: " + ", ".join(f"{r['area']}={r['level']}" for r in out["rights"]))
     return out
 
 
@@ -119,7 +134,7 @@ def _base_url(request: Request) -> str:
     return f"{proto}://{host}"
 
 
-def _new_upload(request: Request, name: str, queue: bool) -> str:
+def _new_upload(request: Request, name: str, queue: bool, grant: Optional[str]) -> str:
     base = _base_url(request)
     now = time.monotonic()
     for old in [t for t, u in _uploads.items() if u["until"] < now]:
@@ -128,7 +143,7 @@ def _new_upload(request: Request, name: str, queue: bool) -> str:
         _uploads.pop(next(iter(_uploads)))
     ticket = secrets.token_urlsafe(24)
     _uploads[ticket] = {"name": name, "queue": queue, "until": now + UPLOAD_TTL_S,
-                        "grant": mcp_access.grant()}
+                        "grant": grant}
     # Als Parameter, nicht im Pfad: Den Pfad jeder Anfrage schreibt main.py ins Support-Log.
     return f"{base}/api/mcp/upload?ticket={ticket}"
 
@@ -147,7 +162,12 @@ async def upload(request: Request, ticket: str = ""):
     if entry["until"] < time.monotonic():
         raise HTTPException(404, "Upload link unknown, used or expired: request a new one")
     ftype = next(t for t in mcp_tools.PRINT_TYPES if entry["name"].lower().endswith(t))
-    return await slicer._store_upload(request, entry["name"], ftype, entry["queue"], still_allowed)
+    out = await slicer._store_upload(request, entry["name"], ftype, entry["queue"], still_allowed)
+    # Der Farm-Check nennt auch die geladenen Spulen und die Maße des Regals.
+    have = mcp_access.rights()
+    hidden = [k for k, area in (("spool", "printer"), ("height", "rack"))
+              if not mcp_access.allows(have, area, "read")]
+    return {**out, "checks": [{k: v for k, v in c.items() if k not in hidden} for c in out["checks"]]}
 
 
 # ── Protokoll ────────────────────────────────────────────────────────────────
@@ -208,11 +228,16 @@ async def _call_tool(request: Request, mode: str, params: dict, modern: bool) ->
     tool = mcp_tools.TOOLS.get(name) if isinstance(name, str) else None
     if tool is None:
         raise RpcError(INVALID_PARAMS, "Unknown tool", 400 if modern else 200)
-    api = mcp_tools.Api(request.app, lambda n, q: _new_upload(request, n, q))
+    # Erst die Freigabe, dann die Rechte: Ändert sich dazwischen etwas, passt die Freigabe
+    # nicht mehr, und Api lässt nichts durch.
+    grant = mcp_access.grant()
+    have = mcp_access.rights()
+    api = mcp_tools.Api(request.app, lambda n, q: _new_upload(request, n, q, grant), have, grant)
     try:
         if tool.control and mode != "control":
             raise mcp_tools.ToolError("AI access is read-only. The user can allow control in Printloom "
-                                      "(System, AI access).")
+                                      "(AI access).")
+        mcp_tools.check_rights(tool.needs, have)
         args = mcp_tools.check_args(tool, params.get("arguments"))
         if tool.control:
             logger.info(f"AI tool: {tool.name}")
@@ -239,7 +264,7 @@ async def _dispatch(request: Request, mode: str, msg: dict, modern: bool) -> dic
         return {"supportedVersions": [MODERN, *LEGACY], "capabilities": capabilities,
                 "instructions": mcp_tools.INSTRUCTIONS, **fresh}
     if method == "tools/list":
-        return {"tools": [t.public() for t in mcp_tools.visible(mode)], **fresh}
+        return {"tools": [t.public() for t in mcp_tools.visible(mode, mcp_access.rights())], **fresh}
     if method == "tools/call":
         return await _call_tool(request, mode, params, modern)
     # 404 nur für neue Clients: Ein alter hielte damit die ganze Adresse für falsch.

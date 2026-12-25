@@ -265,6 +265,11 @@ async def _store_upload(request: Request, name: str, ftype: str, queue: bool,
     finally:
         db.close()
     held = _hold_reason(checks) if queue else None
+    if queue and not held:
+        try:
+            still_allowed()
+        except HTTPException:                # die Datei bleibt, gedruckt wird sie nicht
+            queue = False
     job_ids = await autofarm.add_library_jobs(file_id, file_name, units) \
         if queue and not held else []
     return {"file_id": file_id, "file_name": file_name, "queued": bool(job_ids),

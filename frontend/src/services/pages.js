@@ -25,6 +25,7 @@ export const PAGES = [
   { id: 'profiles',      path: '/profiles',      title: 'Profile',          group: 'setup', icon: 'profiles' },
   { id: 'filamente',     path: '/filamente',     title: 'Filamente',        group: 'setup', icon: 'filamente' },
   { id: 'configuration', path: '/configuration', title: 'Konfiguration',    group: 'setup', icon: 'config' },
+  { id: 'ai',            path: '/ki',            title: 'KI-Zugriff',       group: 'setup', icon: 'ai' },
   { id: 'system',        path: '/system',        title: 'System',           group: 'setup', icon: 'system' },
   // Ohne Eintrag in der Seitenleiste: über System bzw. die Farm erreichbar.
   { id: 'analyze',       path: '/analyze',       title: 'Datei-Analyse' },

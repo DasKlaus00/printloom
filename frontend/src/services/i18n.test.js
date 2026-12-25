@@ -212,8 +212,8 @@ describe('ausgelieferte Sprachpakete', () => {
   const placeholders = (s) => (String(s).match(PH) || []).sort().join(',')
   const loadable = PACKS.filter(p => p.load)
 
-  it('Deutsch, Englisch und Chinesisch sind Standard, jeder Code einmal', () => {
-    expect(STANDARD).toEqual(expect.arrayContaining(['de', 'en', 'zh-cn']))
+  it('alle ausgelieferten Sprachen sind Standard, jeder Code einmal', () => {
+    expect(STANDARD).toEqual(expect.arrayContaining(['de', 'en', 'zh-cn', 'nl']))
     const codes = PACKS.map(p => p.code)
     expect(new Set(codes).size).toBe(codes.length)
     expect(codes[0]).toBe(SOURCE)

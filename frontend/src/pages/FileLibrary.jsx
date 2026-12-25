@@ -538,6 +538,7 @@ function FileLibrary() {
   const { tr } = useLanguage()
   const [files, setFiles]       = useState([])
   const [folders, setFolders]   = useState([])
+  const [foldersLoaded, setFoldersLoaded] = useState(false)   // leer heißt sonst auch „noch nicht geladen“
   // Q5: zuletzt geöffneten Ordner merken (über Reload/Seitenwechsel hinweg)
   const [currentFolder, setCurrentFolder] = useState(() => {
     const v = localStorage.getItem('printloom.fileLibrary.folder')
@@ -617,7 +618,7 @@ function FileLibrary() {
   const showFeedback = (msg, ok = true) => pushToast(msg, ok ? 'success' : 'error')
 
   const loadFolders = useCallback(async () => {
-    try { const r = await folderService.list(); setFolders(r.data) } catch {}
+    try { const r = await folderService.list(); setFolders(r.data); setFoldersLoaded(true) } catch {}
   }, [])
 
   const loadFiles = useCallback(async () => {
@@ -631,14 +632,13 @@ function FileLibrary() {
     finally { setLoading(false) }
   }, [currentFolder, search])
 
-  // Initial: folders + device
+  // Initial: device (Ordner lädt useAutoRefresh unten)
   useEffect(() => {
-    loadFolders()
     // „Sofort drucken" geht an den Drucker der Farm — seit v1.1.89 auch an einen U1.
     loadFarmPrinter()
       .then(b => { if (b) setBambuId(b.id) })
       .catch(e => console.warn('Drucker nicht geladen:', e?.message || e))
-  }, [loadFolders])
+  }, [])
 
   // Files: reload on folder/search change (search debounced)
   useEffect(() => {
@@ -693,6 +693,9 @@ function FileLibrary() {
   }, [bambuId])
 
   useAutoRefresh(loadFiles, 0)
+  // Auch die Ordner: Legt ein KI-Programm oder ein zweites Gerät einen an und verschiebt
+  // Dateien hinein, sähen sie hier sonst wie gelöscht aus.
+  useAutoRefresh(loadFolders, 0)
 
   // Druckzeit/Gramm pro Datei einmalig laden (für Anzeige + Queue-Summe).
   useEffect(() => {
@@ -721,10 +724,10 @@ function FileLibrary() {
 
   // … und auf Root zurückfallen, falls der gemerkte Ordner inzwischen weg ist.
   useEffect(() => {
-    if (currentFolder != null && folders.length > 0 && !folders.some(f => f.id === currentFolder)) {
+    if (currentFolder != null && foldersLoaded && !folders.some(f => f.id === currentFolder)) {
       setCurrentFolder(null)
     }
-  }, [folders, currentFolder])
+  }, [folders, foldersLoaded, currentFolder])
 
   // ── Folder helpers ──────────────────────────────────────────
   const folderById = useMemo(() => Object.fromEntries(folders.map(f => [f.id, f])), [folders])

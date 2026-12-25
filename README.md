@@ -196,17 +196,21 @@ Do not forward Moonraker's port (7125) to the internet.
 
 ### AI access (MCP)
 
-1. **System → AI access:** choose *Read only* or *Read and control*, then *Create key*.
+1. **AI access** (own page in the sidebar): choose *Read only* or *Read and control*, then *Create key*.
+   Below, a table sets for each area whether the AI does not see it, may read it or may also change it.
 2. Claude Code: run the command shown there in a terminal, e.g.
    `claude mcp add --transport http --scope user printloom http://<host>:8000/api/mcp --header "Authorization: Bearer <KEY>"`.
    Other programs: Streamable HTTP with the same address and header (the JSON is shown too).
 3. Ask, for example: *“What is the farm doing?”* or *“Upload bracket.gcode.3mf and queue it twice.”*
+   or *“Create a folder ‘Brackets’ and move all bracket files into it.”*
 
 The AI works through the same checks as the interface. It cannot release an emergency stop,
 confirm that the gripper or bed is empty, resume a pause set by a person, send G-code, move
 the arm by hand, change settings or delete files. Uploading needs an AI program that can run
 `curl` (Claude Code can). Everything the AI reads, including file names, log and camera image,
-goes to the provider of your AI program. If a proxy already uses the `Authorization` header,
+goes to the provider of your AI program. The table limits access with the key. An AI program that
+can run commands on a computer in your network could also call the REST API directly, unless a
+login (reverse proxy) sits in front of Printloom. If a proxy already uses the `Authorization` header,
 send the key as `X-Printloom-Key`.
 
 For your own scripts there is a REST API: `http://<host>:8000/openapi.json`, readable at

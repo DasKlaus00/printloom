@@ -196,7 +196,7 @@ function StressTest({ open, onToggle, busy }) {
         {tr('⚠ Danach sind die Magazine LEER und die Platten liegen verteilt in den Fächern. Das ist das Ergebnis, kein Versehen — zurückräumen ist Handarbeit.')}
       </p>
       <p className="text-[10px] text-surface-600 leading-relaxed">
-        {tr('Nicht als Ziel vergeben werden: Magazin-Fächer (dort steht der Stapel), gesperrte Fächer, belegte Fächer und Fächer unter einem hohen Druck — dort käme die Platte nicht herein.')}
+        {tr('Nicht als Ziel vergeben werden: Magazin-Fächer (dort steht der Stapel), gesperrte Fächer, belegte Fächer und Fächer über einem hohen Druck — dort käme die Platte nicht herein.')}
       </p>
 
       <label className={`flex items-start gap-2.5 px-3 py-2 rounded-lg border cursor-pointer transition-colors ${

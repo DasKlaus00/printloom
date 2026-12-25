@@ -897,7 +897,8 @@ def _refuse_ai(what: str) -> None:
     if cls == "magazine_empty" and _magazine_count() <= 0:
         raise HTTPException(409, f"{what} abgelehnt: Es sind noch keine leeren Platten eingetragen")
     if cls and cls not in farm_help.NO_LOOK:
-        grund = f"{help_['title']}. {help_['fix']}" if help_ else (_farm.get("error") or cls)
+        # Nie der rohe Fehlertext: Er kann nennen, was der Nutzer für die KI gesperrt hat.
+        grund = f"{help_['title']}. {help_['fix']}" if help_ else f"Grund: {cls}"
         raise HTTPException(409, f"{what} abgelehnt: Erst muss jemand an der Anlage nachsehen und "
                                  f"in Printloom weitermachen. {grund}")
     if _farm.get("paused") and not cls and _farm.get("paused_by") != "ai":

@@ -1,6 +1,6 @@
 # Printloom — Roadmap
 
-**Stand: 25.12.2026 (v1.1.95)**
+**Stand: 25.12.2026 (v1.1.96)**
 
 ## Wo Printloom heute steht
 
@@ -170,12 +170,12 @@ kommen nur dazu, wenn sie zuverlässig arbeiten.
 ## 9 · Weitere Sprachen
 
 Seit v1.1.91 kommen Sprachpakete mit jedem Update, vollständig und im Store aktivierbar:
-Deutsch, Englisch, Chinesisch (vereinfacht). Ein neues Paket ist eine Datei plus ein
+Deutsch, Englisch, Chinesisch (vereinfacht), Niederländisch. Ein neues Paket ist eine Datei plus ein
 Eintrag im Katalog (`frontend/src/services/lang/`). Ab dann übersetzt jedes Release seine
 neuen Texte in alle Pakete mit, sonst wird der Test rot.
 
 - **Nächste Pakete, nach Nachfrage aus der Community:** Spanisch, Französisch,
-  Italienisch, Polnisch, Japanisch, Portugiesisch (Brasilien), Niederländisch, Türkisch,
+  Italienisch, Polnisch, Japanisch, Portugiesisch (Brasilien), Türkisch,
   Koreanisch, Chinesisch (traditionell).
 - **Erstübersetzung durch Claude, Prüfung durch Muttersprachler:** Korrekturen kommen als
   eigenes Paket mit demselben Code (Store → Eigene Sprachpakete) und gehen dem

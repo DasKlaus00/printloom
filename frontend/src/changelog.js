@@ -4,6 +4,21 @@
 
 export const CHANGELOG = [
   {
+    version: '1.1.96',
+    de: [
+      'Neue Sprache: Niederländisch. Unter System → Sprache auswählen. Die Erstübersetzung stammt von Claude, Korrekturen von Muttersprachlern sind willkommen.',
+      'KI-Zugriff (MCP): Claude Code und andere KI-Programme können jetzt Ordner in der Bibliothek anlegen und Dateien dorthin verschieben. Dafür muss „Lesen und steuern“ eingestellt sein. Löschen kann die KI weiterhin nichts.',
+      'KI-Zugriff hat jetzt eine eigene Seite in der Seitenleiste (vorher unter System). Eine Tabelle legt je Bereich fest, was die KI nicht sieht, was sie lesen und was sie ändern darf: Farm, Warteschlange, Dateien, Hochladen, Drucker, Kamera, Regal, Historie und Log. Ohne eigene Einstellung bleibt alles wie bisher. Ältere Versionen kennen die Tabelle nicht: Wer zurückgeht, schaltet den KI-Zugriff vorher besser aus.',
+      'Behoben: Über die Schnittstelle ließ sich eine Datei in einen nicht vorhandenen Ordner legen. Sie war danach nur noch über die Suche zu finden. Und eine offene Bibliothek zeigt jetzt auch Ordner, die eine KI oder ein anderes Gerät angelegt hat.',
+    ],
+    en: [
+      'New language: Dutch. Choose it under System → Language. The initial translation was made by Claude; corrections from native speakers are welcome.',
+      'AI access (MCP): Claude Code and other AI programs can now create folders in the library and move files into them. This needs “Read and control”. The AI still cannot delete anything.',
+      'AI access now has its own page in the sidebar (previously under System). A table sets for each area what the AI does not see, may read and may change: farm, queue, files, uploads, printer, camera, rack, history and log. Without your own settings everything stays as before. Older versions do not know the table: if you go back, better switch AI access off first.',
+      'Fixed: Via the API a file could be put into a folder that does not exist. Afterwards it could only be found with the search. An open library now also shows folders created by an AI or on another device.',
+    ],
+  },
+  {
     version: '1.1.95',
     de: [
       'Kopieren geht jetzt auch, wenn du Printloom über http und die IP-Adresse öffnest. Bisher meldeten die Kopieren-Knöpfe beim KI-Zugriff und im Farm-Log dort „Kopieren nicht möglich“, weil Browser die Zwischenablage nur über https freigeben.',

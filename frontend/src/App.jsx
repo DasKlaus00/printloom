@@ -52,6 +52,7 @@ const Drucker         = React.lazy(() => import('./pages/Drucker'))
 const AutoFarm        = React.lazy(() => import('./pages/AutoFarm'))
 const Steuerung       = React.lazy(() => import('./pages/Steuerung'))
 const System          = React.lazy(() => import('./pages/System'))
+const AiAccess        = React.lazy(() => import('./pages/AiAccess'))
 const SequenceEditor  = React.lazy(() => import('./pages/SequenceEditor'))
 const Profiles        = React.lazy(() => import('./pages/Profiles'))
 const FileAnalyzer    = React.lazy(() => import('./pages/FileAnalyzer'))
@@ -87,7 +88,7 @@ const PAGE_COMPONENTS = {
   diagnose: AmsDiagnostics, steuerung: Steuerung, autofarm: AutoFarm, history: History,
   library: Library, projekt: Projekt, rack: RackManager, drucker: Drucker,
   configuration: Configuration, system: System, sequence: SequenceEditor, profiles: Profiles,
-  setup: Setup,
+  setup: Setup, ai: AiAccess,
 }
 
 /* ── Multi-target status pills (printer · klipper · server) ──── */

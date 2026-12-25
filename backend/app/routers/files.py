@@ -3,7 +3,7 @@ from fastapi.responses import Response
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 from app.db.database import get_db
-from app.models.models import UploadedFile
+from app.models.models import Folder, UploadedFile
 from app.schemas.schemas import FileUploadResponse, FileListResponse, FileMetaUpdate
 from app.services import print_file
 from app.services.print_file import parse_header as _parse_header
@@ -66,6 +66,17 @@ def _save_upload(src, dest: Path) -> int:
     return total
 
 
+def _folder_exists(db: Session, folder_id: int) -> bool:
+    return db.query(Folder.id).filter(Folder.id == folder_id).first() is not None
+
+
+def _need_folder(db: Session, folder_id: Optional[int]) -> None:
+    """Zielordner muss es geben: Sonst läge die Datei in keinem sichtbaren Ordner, auch
+    nicht in der Wurzel, und wäre nur noch über die Suche zu finden (bis v1.1.95)."""
+    if folder_id is not None and not _folder_exists(db, folder_id):
+        raise HTTPException(404, "Zielordner nicht gefunden")
+
+
 @router.post("/upload", response_model=FileUploadResponse)
 async def upload_file(file: UploadFile = File(...), folder_id: Optional[int] = None, db: Session = Depends(get_db)):
     """Upload a 3D file (.3mf, .stl, .gcode). Optionally into a folder."""
@@ -77,6 +88,7 @@ async def upload_file(file: UploadFile = File(...), folder_id: Optional[int] = N
             status_code=400,
             detail=f"Dateityp nicht erlaubt (erlaubt: {', '.join(sorted(ALLOWED_EXTENSIONS))})"
         )
+    _need_folder(db, folder_id)
     
     try:
         file_path = new_upload_path(file.filename)
@@ -92,6 +104,10 @@ async def upload_file(file: UploadFile = File(...), folder_id: Optional[int] = N
             # Nichts behalten, nichts eintragen.
             Path(file_path).unlink(missing_ok=True)
             raise HTTPException(status_code=400, detail=str(e))
+        # Eine große Datei braucht Sekunden: Ist der Ordner inzwischen gelöscht, in die
+        # Wurzel — dorthin wandern beim Löschen auch die Dateien, die schon darin lagen.
+        if folder_id is not None and not _folder_exists(db, folder_id):
+            folder_id = None
         return register_upload(db, file_path, file.filename, size, folder_id)
 
     except HTTPException:
@@ -222,6 +238,7 @@ async def update_file_meta(file_id: int, body: FileMetaUpdate, db: Session = Dep
     # danach scheiterte die ganze Dateiliste mit HTTP 500.
     if "original_filename" in data and not (data["original_filename"] or "").strip():
         raise HTTPException(status_code=400, detail="Der Dateiname darf nicht leer sein")
+    _need_folder(db, data.get("folder_id"))
     for field in ("folder_id", "part_number", "tags", "material", "color", "original_filename"):
         if field in data:
             val = data[field]
