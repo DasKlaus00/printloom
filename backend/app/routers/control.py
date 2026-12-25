@@ -278,6 +278,9 @@ async def execute_macro(request: MacroExecutionRequest, db: Session = Depends(ge
     except Exception as e:
         return antwort(False, f"Moonraker nicht erreichbar: {e}")
     if response.status_code == 200:
+        if request.macro_name == "OTTOEJECT_HOME":
+            from app.routers import autofarm
+            autofarm.homed_by_hand()
         return antwort(True, f"Makro {request.macro_name} ausgeführt")
     return antwort(False, f"Makro {request.macro_name} abgelehnt: {_moonraker_reason(response)}")
 

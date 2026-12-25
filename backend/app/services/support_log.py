@@ -93,10 +93,27 @@ def hide_host(value) -> None:
         hide(v, "host", min_len=4)
 
 
+# Den Host-Kopf bestimmt der Anfragende. Mit hide_host() dauerhaft vorgemerkt könnte er Wörter
+# in anderen Zeilen verschwinden lassen. So sind auch Zeilen älterer Versionen erfasst.
+_FOREIGN_HOST = ("Request to unknown address ", " rejected. If this is")
+
+
+def _hide_foreign_host(text: str) -> str:
+    before, after = _FOREIGN_HOST
+    if before not in text:
+        return text
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        a, b = line.find(before), line.rfind(after)
+        if 0 <= a < b:
+            lines[i] = f"{line[:a + len(before)]}'<host>'{line[b:]}"
+    return "\n".join(lines)
+
+
 def clean(text) -> str:
     """Eine Zeile so, wie sie ins Log darf: ohne Geheimnisse, Adressen maskiert,
     bekannte Seriennummern/Codes ersetzt, Benutzerordner als „~"."""
-    s = credentials.mask_hosts(credentials.scrub(text))
+    s = credentials.mask_hosts(credentials.scrub(_hide_foreign_host(str(text or ""))))
     with _hidden_lock:
         items = sorted(_hidden.items(), key=lambda kv: -len(kv[0]))
     for v, repl in items:

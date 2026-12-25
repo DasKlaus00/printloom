@@ -173,6 +173,11 @@ def acting(granted: Optional[str]):
         _acting.reset(token)
 
 
+def is_acting() -> bool:
+    """Kommt der laufende Aufruf von einer KI?"""
+    return _acting.get() is not None
+
+
 def check_acting() -> None:
     """Unmittelbar vor der Wirkung aufrufen, ohne await dazwischen."""
     granted = _acting.get()

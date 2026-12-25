@@ -46,6 +46,29 @@ def test_weitere_formen(text, geheim):
     assert geheim not in scrub(text)
 
 
+@pytest.mark.parametrize("pw", ["a,geheim", "(geheim)", "'geheim'", "a;geheim", ";geheim", "a#geheim", 'a"geheim'])
+@pytest.mark.parametrize("name", ["pwd", "pass%77ord"])
+def test_sonderzeichen_im_passwort(pw, name):
+    from app.services import support_log
+    for text in (f"401 for url 'http://192.0.2.9/snap?user=a&{name}={pw}&w=640' nicht erreichbar",
+                 f"GET /snap?{name}={pw} nicht erreichbar"):
+        for out in (scrub(text), support_log.clean(text)):
+            assert "geheim" not in out and out.endswith("nicht erreichbar"), out
+    assert "geheim" not in scrub("http://user:pa'geheim@cam/x") + scrub("http://user:p@geheim@cam/x")
+
+
+def test_kamera_401_nennt_kein_passwort():
+    """httpx lässt Komma und Semikolon in der Adresse stehen und nennt sie im Fehler."""
+    from app.routers import printer
+
+    async def lauf():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(401))) as c:
+            await printer._fetch_webcam_jpeg("http://192.0.2.9/snap?user=a&pwd=a,b;geheim&w=640", c)
+    with pytest.raises(httpx.HTTPStatusError) as e:
+        asyncio.run(lauf())
+    assert "geheim" in str(e.value) and "geheim" not in scrub(e.value) and "w=640" in scrub(e.value)
+
+
 def test_harmloses_bleibt_wie_es_ist():
     for text in ("Kamera nicht erreichbar", "rtsp://admin@cam.local/stream",
                  "Timeout nach 15 s", "x=1&y=2"):

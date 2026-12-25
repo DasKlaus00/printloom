@@ -4,6 +4,19 @@
 
 export const CHANGELOG = [
   {
+    version: '1.1.99',
+    de: [
+      'KI-Zugriff: „Direkt drucken“ hält sich jetzt an dieselben Sperren wie der Start der Farm. Hast du die Farm pausiert, wartet ein Fehler auf dich oder ist nach einem Notaus nicht klar, wo der Arm steht, lehnt Printloom ab. Das gilt auch, wenn es erst während des Sendens passiert. Nach einem Notaus genügt: nachsehen, dann in der Steuerung „Home“. Der Knopf „Drucken“ für dich bleibt unverändert.',
+      'Zugangsdaten: Kamera-Passwörter mit Sonderzeichen in der Adresse werden in Logs, Fehlermeldungen, Support-Bericht und Diagnose-Paket jetzt vollständig unkenntlich gemacht und fehlen im normalen Backup.',
+      'Support-Log: Eine fremde Anfrage kann keine Wörter in anderen Zeilen mehr schwärzen. Der Rechnername der eigenen Installation ist auch in älteren Logzeilen unkenntlich.',
+    ],
+    en: [
+      'AI access: “Print directly” now follows the same locks as starting the farm. If you paused the farm, an error is waiting for you, or the arm position is unclear after an emergency stop, Printloom refuses. This also applies if it happens while the file is being sent. After an emergency stop it is enough to check the machine and press “Home” in Control. The “Print” button for you is unchanged.',
+      'Credentials: camera passwords with special characters in the address are now masked completely in logs, error messages, support report and diagnostics package, and are left out of the normal backup.',
+      'Support log: a foreign request can no longer mask words in other lines. The host name of your own installation is also masked in older log lines.',
+    ],
+  },
+  {
     version: '1.1.98',
     de: [
       'KI-Zugriff: Die KI kann jetzt auf Wunsch eine Datei direkt drucken, wie der Knopf „Drucken“ in der Bibliothek, ohne Warteschlange und ohne automatisches Auswerfen. Das Recht „Direkt drucken“ ist ab Werk gesperrt und wird unter „KI-Zugriff“ freigegeben. Die KI fragt dich vorher, ob das Druckbett leer ist. Liegt laut Printloom noch ein Druck darauf, geht es erst weiter, wenn du ihn in Printloom als entnommen bestätigst.',

@@ -130,6 +130,12 @@ def test_kamera_passwort_als_parameter_ist_ein_geheimnis():
         assert credentials.is_secret("webcam_url", url.format(name)), name
     for harmlos in ("http://10.0.0.9/snap.cgi?user=a&w=640", "http://10.0.0.9/?password=", "http://10.0.0.9/?bypass=1"):
         assert not credentials.is_secret("webcam_url", harmlos), harmlos
+    for pw in (",geheim", "a,geheim", "(geheim)", "'geheim'", "a geheim", "a;geheim", ";geheim", "a#geheim"):
+        for name in ("pwd", "pass%77ord"):
+            adresse = f"http://10.0.0.9/snap.cgi?user=a&{name}={pw}&w=640"
+            assert credentials.is_secret("webcam_url", adresse), adresse
+            frei = system._redact(adresse)
+            assert "geheim" not in frei and frei.endswith("&w=640"), frei
 
 
 def test_einspielen_ohne_kamera_adresse_loescht_die_jetzige_nicht(anlage, db):

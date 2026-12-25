@@ -57,7 +57,8 @@ def db(tmp_path, monkeypatch):
     monkeypatch.setattr(autofarm, "QUEUE_PATH", str(tmp_path / "queue.json"))
     monkeypatch.setattr(slicer.bambu_manager, "fetch_status", lambda *a, **k: None)
     for key, value in {"running": False, "paused": False, "jobs": [], "_queue_next_id": 1,
-                       "error": None, "error_class": None, "recovery": None}.items():
+                       "error": None, "error_class": None, "recovery": None, "paused_by": None,
+                       "needs_home": False, "bed": "empty", "arm": dict(autofarm._ARM_EMPTY)}.items():
         monkeypatch.setitem(autofarm._farm, key, value)
 
     def override():
@@ -697,6 +698,110 @@ def test_direkt_drucken_nicht_bei_farm_notaus_oder_belegtem_drucker(client, db, 
     r = _tool(client, key, "print_now", file_id=_file(db, "a.gcode"), use_ams=False, bed_is_empty=True)
     assert r["isError"] and gesendet == []
     assert text in r["content"][0]["text"], r
+
+
+@pytest.mark.parametrize("lage, text", [
+    ({"paused_by": "user"}, "Mensch hat die Farm pausiert"), ({"needs_home": True}, "nicht geklärt"),
+    ({"error_class": "eject_failed"}, "nachsehen"), ({"bed": "printed"}, "Druckbett nicht als leer bekannt"),
+    ({"arm": {"holding": "empty"}}, "Im Greifer hängt eine Platte"), ({"recovery": {"x": 1}}, "unterbrochen")])
+@pytest.mark.parametrize("wann", ["vorher", "beim Senden"])
+def test_direkt_drucken_hat_die_sperren_des_farmstarts(client, db, monkeypatch, lage, text, wann):
+    """Auch, wenn die Lage erst während des minutenlangen Sendens entsteht. Menschen bleiben frei."""
+    from app.routers import printer
+    from app.services import printer_guard
+    if wann == "vorher" and {"bed", "arm", "recovery"} & set(lage):
+        pytest.skip("lehnt schon das Werkzeug ab")
+    gestartet = []
+    _arm(db)
+
+    def setzen():
+        for k, v in lage.items():
+            monkeypatch.setitem(autofarm._farm, k, v)
+
+    class FTP:
+        def __init__(self, *a):
+            pass
+
+        def upload_file(self, *a):
+            setzen()
+            return True
+    echt = asyncio.sleep
+    monkeypatch.setattr(printer.asyncio, "sleep", lambda s, *a: echt(0))
+    monkeypatch.setattr(printer, "BambuFTP", FTP)
+    monkeypatch.setattr(printer_guard, "live_state", lambda d: "IDLE")
+    monkeypatch.setattr(printer.print_file, "upload_plan", lambda *a: ("a.gcode", None, None, None))
+    monkeypatch.setattr(printer.bambu_manager, "ensure", lambda *a, **k: True)
+    monkeypatch.setattr(printer.bambu_manager, "start_print", lambda *a, **k: gestartet.append(1) or True)
+    monkeypatch.setattr(autofarm, "_notaus_aktiv", lambda: False)
+    for k, v in {"bed": "empty", "recovery": None, "needs_home": False, "paused_by": None, "error_class": None,
+                 "arm": dict(autofarm._ARM_EMPTY)}.items():
+        monkeypatch.setitem(autofarm._farm, k, v)
+    if wann == "vorher":
+        setzen()
+    key = _key()
+    _rights(client, print="write", printer="none")          # der Grund muss trotzdem ankommen
+    fid = _file(db, "a.gcode")
+    r = _tool(client, key, "print_now", file_id=fid, use_ams=False, bed_is_empty=True)
+    assert r["isError"] and text in r["content"][0]["text"], r
+    assert gestartet == []
+    if "bed" in lage or "arm" in lage or "recovery" in lage:
+        return
+    r = client.post(f"/api/printer/send/1/{fid}", params={"use_ams": False})
+    assert r.status_code == 200 and gestartet == [1], r.text
+
+
+def _arm(db):
+    db.add(Device(name="OTTOeject", device_type=PrinterType.KLIPPER, ip_address="10.0.0.7", port=7125))
+    db.commit()
+
+
+def test_sperre_geht_nach_home_von_hand_wieder_auf(client, db, monkeypatch):
+    from app.routers import control
+    from fastapi import HTTPException
+    antwort = {"code": 200}
+
+    class Moon:
+        def __init__(self, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, json=None):
+            return httpx.Response(antwort["code"], json={"result": "ok"} if antwort["code"] == 200 else
+                                  {"error": {"message": "endstop"}})
+    monkeypatch.setattr(control.httpx, "AsyncClient", Moon)
+    monkeypatch.setattr(autofarm, "_persist_state", lambda: True)
+    monkeypatch.setattr(mcp_access, "is_acting", lambda: True)
+    monkeypatch.setitem(autofarm._farm, "needs_home", True)
+    autofarm.refuse_ai_print()                                  # ohne OTTOeject ist kein Arm im Weg
+    _arm(db)
+
+    def home():
+        return asyncio.run(control.execute_macro(control.MacroExecutionRequest(macro_name="OTTOEJECT_HOME"), db))
+    antwort["code"] = 400
+    assert not home().success
+    with pytest.raises(HTTPException):
+        autofarm.refuse_ai_print()
+    antwort["code"] = 200
+    assert home().success
+    autofarm.refuse_ai_print()
+    # Magazin leer geht den Direktdruck nichts an.
+    monkeypatch.setitem(autofarm._farm, "error_class", "magazine_empty")
+    autofarm.refuse_ai_print()
+
+
+@pytest.mark.parametrize("offen", [{"running": True}, {"recovery": {"running": True}}])
+def test_home_laesst_pause_und_unterbrochenen_lauf_in_ruhe(db, monkeypatch, offen):
+    gespeichert = []
+    monkeypatch.setattr(autofarm, "_persist_state", lambda: gespeichert.append(1) or True)
+    for k, v in {"needs_home": True, **offen}.items():
+        monkeypatch.setitem(autofarm._farm, k, v)
+    autofarm.homed_by_hand()
+    assert autofarm._farm["needs_home"] is True and gespeichert == []
 
 
 def test_direkt_drucken_verraet_keinen_druckerzustand(client, direkt, monkeypatch):

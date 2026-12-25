@@ -337,15 +337,38 @@ def test_bericht_nennt_keine_adresse_eines_bambu(monkeypatch):
     assert support_log.clean("connect to x1c-wohnung.fritz.box failed") == "connect to <host> failed"
 
 
+@pytest.mark.parametrize("stueck", ["a.", "a://", "?pwd=", "http://a:", "Request to unknown address "])
+def test_lange_zeile_haelt_die_maskierung_nicht_auf(stueck):
+    """Den Host-Kopf (bis 64 KB) bestimmt der Anfragende, und jede Logzeile läuft hier durch."""
+    start = time.perf_counter()
+    support_log.clean(stueck * (100_000 // len(stueck)))
+    assert time.perf_counter() - start < 2
+
+
 def test_unbekannter_host_steht_nicht_im_support_log(monkeypatch):
     from starlette.testclient import TestClient
     from app import main
     monkeypatch.setattr(support_log, "_hidden", {})
     monkeypatch.setattr(main, "_logged_hosts", set())
-    r = TestClient(main.app).get("/api/system/version", headers={"Host": "farm.beispiel-privat.de:8000"})
-    assert r.status_code == 403
-    assert support_log.clean("Request to unknown address 'farm.beispiel-privat.de:8000' rejected") == \
-        "Request to unknown address '<host>:8000' rejected"
+    zeilen = []
+
+    class Merken(logging.Handler):
+        def emit(self, record):
+            zeilen.append(record)
+    h = Merken()
+    main._log.addHandler(h)
+    try:
+        r = TestClient(main.app).get("/api/system/version", headers={"Host": "farm.beispiel-privat.de:8000"})
+    finally:
+        main._log.removeHandler(h)
+    assert r.status_code == 403 and len(zeilen) == 1
+    text = support_log.SupportFormatter().format(zeilen[0])
+    assert "'<host>'" in text and "beispiel-privat" not in text
+    assert "farm.beispiel-privat.de:8000" in zeilen[0].getMessage()      # die Konsole hilft beim Einrichten
+    # Ältere Versionen haben den Namen in die Datei geschrieben; Bericht und Paket lesen sie mit.
+    assert "beispiel-privat" not in support_log.clean(zeilen[0].getMessage())
+    # Der Kopf kommt vom Anfragenden: Er darf keine anderen Zeilen schwärzen.
+    assert support_log._hidden == {}
 
 
 def test_bericht_meldet_unerreichbaren_drucker(monkeypatch):

@@ -873,7 +873,7 @@ def _redact(value, _depth: int = 0):
     if isinstance(value, list):
         return [_redact(v, _depth + 1) for v in value]
     if isinstance(value, str):
-        return _mask_hosts(credentials.scrub(value))
+        return _mask_hosts(credentials.scrub_value(value))
     return value
 
 

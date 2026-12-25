@@ -569,6 +569,7 @@ async def _assert_may_still_start(db: Session, device) -> None:
     grund = _motion_reason(device)
     if grund:
         raise HTTPException(409, grund)
+    autofarm.refuse_ai_print()       # während des Sendens kann jemand gestoppt oder pausiert haben
     mcp_access.check_acting()
 
 
@@ -739,7 +740,9 @@ async def send_file_to_printer(device_id: int, file_id: int, use_ams: bool = Tru
 
 async def _send_direct(device_id: int, file_id: int, use_ams: bool, ams_slot: Optional[int],
                        plate: Optional[int], db: Session) -> dict:
+    from app.routers import autofarm
     from app.services import farm_settings
+    autofarm.refuse_ai_print()
     moon = _moonraker_device(device_id, db)
     if moon is not None:
         return await _send_to_moonraker(moon, file_id, db)

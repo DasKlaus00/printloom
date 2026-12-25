@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import re
+from urllib.parse import unquote
 
 SECRET_KEY_HINTS = ("access_code", "password", "passwd", "pwd", "token", "secret",
                     "api_key", "apikey", "auth", "credential", "private_key")
@@ -68,7 +69,8 @@ def is_secret_key(key) -> bool:
 
 
 # Für scrub(): dieselben Muster, aber IRGENDWO im Text statt nur am Anfang.
-_URL_CRED_ANYWHERE = re.compile(r"\b([a-z][a-z0-9+.-]*://)[^/@\s'\"]*:[^/@\s'\"]*@", re.IGNORECASE)
+# Schema begrenzt: Ohne Grenze braucht eine lange Zeile aus „a.a.a.“ quadratisch viel Zeit.
+_URL_CRED_ANYWHERE = re.compile(r"\b([a-z][a-z0-9+.-]{0,20}://)[^/:\s]*:[^/\s]*@", re.IGNORECASE)
 _PARAM = re.compile(r"(^|[?&;\s,(])([A-Za-z0-9_.-]+)=([^&\s'\",)]*)")
 _BEARER = re.compile(r"(\bBearer\s+)[A-Za-z0-9._~+/=-]+", re.IGNORECASE)
 
@@ -78,7 +80,7 @@ _BEARER = re.compile(r"(\bBearer\s+)[A-Za-z0-9._~+/=-]+", re.IGNORECASE)
 # Bis v1.1.34 standen die Adressen vollständig im Diagnose-Paket; bis v1.1.89 stand die
 # Regel in routers/system.py.
 _IPV4 = re.compile(r"\b((?:\d{1,3}\.){3})\d{1,3}\b")
-_URL_HOST = re.compile(r"\b([a-z][a-z0-9+.-]*://)(?:[^@/\s]*@)?(\[[^\]\s]*\]|[0-9a-f]*(?::[0-9a-f]*){2,}|[^/\s:]+)", re.IGNORECASE)
+_URL_HOST = re.compile(r"\b([a-z][a-z0-9+.-]{0,20}://)(?:[^@/\s]*@)?(\[[^\]\s]*\]|[0-9a-f]*(?::[0-9a-f]*){2,}|[^/\s:]+)", re.IGNORECASE)
 
 
 _IPV6 = re.compile(r"(?<![\w:.])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])", re.IGNORECASE)
@@ -114,6 +116,40 @@ def _is_secret_param(name) -> bool:
     return is_secret_key(name) or str(name).lower() in ("pass", "pw")
 
 
+# In einer Adresse endet ein geheimer Wert erst am nächsten „&“: Das Passwort darf Komma,
+# Semikolon, Klammer oder Anführungszeichen enthalten, der Name prozentkodiert sein. Im
+# Fließtext fällt damit auch ein Anführungszeichen hinter der Adresse weg; lieber das als
+# ein halbes Passwort.
+_URL_PARAM_NAME = re.compile(r"[?&;#]([^=&;#?]+)=")
+_URL_IN_TEXT = re.compile(r"(?:://|\?)\S+")
+
+
+def _secret_params(url: str):
+    """(Anfang, Ende) jedes geheimen, nicht leeren Parameterwerts in einer Adresse."""
+    end = 0
+    for m in _URL_PARAM_NAME.finditer(url):
+        if m.start() < end or not _is_secret_param(unquote(m.group(1))):
+            continue
+        end = url.find("&", m.end())
+        end = len(url) if end < 0 else end
+        if end > m.end():
+            yield m.end(), end
+
+
+def _scrub_url(url: str) -> str:
+    out, pos = [], 0
+    for start, end in _secret_params(url):
+        out += [url[pos:start], "***"]
+        pos = end
+    return "".join(out) + url[pos:]
+
+
+def scrub_value(value: str) -> str:
+    """Wie scrub, für ein Feld statt Fließtext: Eine Adresse darin reicht bis zum Ende,
+    auch über Leerzeichen hinweg."""
+    return scrub(_scrub_url(value) if "://" in value else value)
+
+
 def scrub(text) -> str:
     """Geheimnisse aus einem Fehler- oder Logtext entfernen (seit v1.1.73).
 
@@ -124,7 +160,7 @@ def scrub(text) -> str:
     RTSPS-URL) in Log und Fehlermeldung."""
     if text is None:
         return ""
-    s = str(text)
+    s = _URL_IN_TEXT.sub(lambda m: _scrub_url(m.group(0)), str(text))
     s = _URL_CRED_ANYWHERE.sub(r"\1***@", s)
     s = _PARAM.sub(lambda m: f"{m.group(1)}{m.group(2)}=***" if _is_secret_param(m.group(2)) else m.group(0), s)
     return _BEARER.sub(r"\1***", s)
@@ -162,8 +198,8 @@ def is_secret(key, value) -> bool:
     if not isinstance(value, str) or "://" not in value:
         return False
     # Viele Kameras nehmen das Passwort als Parameter (…/snap.cgi?user=a&password=b).
-    return bool(_URL_WITH_PASSWORD.match(value.strip())) or any(
-        _is_secret_param(m.group(2)) and m.group(3) for m in _PARAM.finditer(value))
+    return bool(_URL_WITH_PASSWORD.match(value.strip())) or any(True for _ in _secret_params(value)) \
+        or any(m.group(3) and _is_secret_param(m.group(2)) for m in _PARAM.finditer(value))
 
 
 def split(settings: dict) -> tuple[dict, dict]:

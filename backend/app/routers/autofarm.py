@@ -958,7 +958,7 @@ def _needs_look() -> bool:
     return bool(_farm.get("paused") and cls and cls not in farm_help.NO_LOOK)
 
 
-def _refuse_ai(what: str) -> None:
+def _refuse_ai(what: str, magazin: bool = True) -> None:
     """Eine KI sieht die Anlage nicht: Sie hebt weder die Pause eines Menschen auf noch
     einen Halt, nach dem jemand nachsehen muss. Hier und nicht im Werkzeug, damit zwischen
     Prüfen und Handeln nichts passieren kann."""
@@ -973,7 +973,7 @@ def _refuse_ai(what: str) -> None:
                                  "ist unbekannt — in Printloom nachsehen und fortsetzen")
     help_ = _error_help(fresh=True)
     cls = help_["class"] if help_ else _farm.get("error_class")
-    if cls == "magazine_empty" and _magazine_count() <= 0:
+    if magazin and cls == "magazine_empty" and _magazine_count() <= 0:
         raise HTTPException(409, f"{what} abgelehnt: Es sind noch keine leeren Platten eingetragen")
     if cls and cls not in farm_help.NO_LOOK:
         # Nie der rohe Fehlertext: Er kann nennen, was der Nutzer für die KI gesperrt hat.
@@ -982,6 +982,42 @@ def _refuse_ai(what: str) -> None:
                                  f"in Printloom weitermachen. {grund}")
     if _farm.get("paused") and not cls and _farm.get("paused_by") != "ai":
         raise HTTPException(409, f"{what} abgelehnt: Grund der Pause unbekannt — in Printloom nachsehen")
+
+
+AI_PRINT = "Direktdruck"
+AI_PRINT_REFUSED = f"{AI_PRINT} abgelehnt: "      # nur feste Sätze ohne Druckerdaten, siehe _refuse_ai
+
+
+def _has_arm() -> bool:
+    db = SessionLocal()
+    try:
+        return db.query(Device).filter(Device.device_type == PrinterType.KLIPPER).first() is not None
+    finally:
+        db.close()
+
+
+def homed_by_hand() -> None:
+    """„Home“ in der Steuerung ist durchgelaufen: Die Position ist wieder bekannt, wie nach
+    der Referenzfahrt der Farm. In einer Pause nicht, dort referenziert die Farm selbst.
+    Auch nicht vor dem Bestätigen eines unterbrochenen Laufs: Das Speichern schriebe
+    „läuft nicht“, und nach dem nächsten Neustart wäre die Meldung weg."""
+    if _farm.get("needs_home") and not _farm.get("recovery") and not _farm.get("running") and not _notaus_aktiv():
+        _farm["needs_home"] = False
+        _persist_state()
+
+
+def refuse_ai_print() -> None:
+    """Direktdruck durch eine KI: dieselben Sperren wie beim Start der Farm, dazu bekannte
+    Lage von Arm und Bett. Nach einem Stopp oder Notaus kann der Arm noch im Drucker stehen."""
+    if not mcp_access.is_acting():
+        return
+    _refuse_ai(AI_PRINT, magazin=False)
+    if _plate_left():
+        raise HTTPException(409, AI_PRINT_REFUSED + "Auf dem Druckbett oder am Greifer liegt noch eine Platte — erst "
+                                 "muss jemand nachsehen und das in Printloom bestätigen")
+    if _farm.get("needs_home") and _has_arm():
+        raise HTTPException(409, AI_PRINT_REFUSED + "Die Lage des Arms ist nicht geklärt — erst muss jemand an der "
+                                 "Anlage nachsehen und den OTTOeject referenzieren (Steuerung → Home)")
 
 
 def _stop_propagated() -> None:
