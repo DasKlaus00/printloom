@@ -28,3 +28,15 @@ def _keine_wartung_zwischen_tests():
     except Exception:          # Tests ohne FastAPI
         return
     autofarm.clear_maintenance()
+
+
+@pytest.fixture(autouse=True)
+def _kein_direktdruck_unterwegs():
+    """Die Sperre gegen den doppelten Direktdruck hält 30 s je Gerät; die Tests nutzen
+    alle dieselben Geräte-IDs."""
+    yield
+    try:
+        from app.routers import printer
+    except Exception:          # Tests ohne FastAPI
+        return
+    printer._direct_until.clear()

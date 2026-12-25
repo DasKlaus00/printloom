@@ -13,12 +13,13 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import ipaddress
 import json
 import logging
 import os
 import re
 
-SECRET_KEY_HINTS = ("access_code", "password", "passwd", "token", "secret",
+SECRET_KEY_HINTS = ("access_code", "password", "passwd", "pwd", "token", "secret",
                     "api_key", "apikey", "auth", "credential", "private_key")
 
 # scheme://benutzer:passwort@host — nur MIT Passwort-Teil, ein reiner Benutzername
@@ -77,7 +78,27 @@ _BEARER = re.compile(r"(\bBearer\s+)[A-Za-z0-9._~+/=-]+", re.IGNORECASE)
 # Bis v1.1.34 standen die Adressen vollständig im Diagnose-Paket; bis v1.1.89 stand die
 # Regel in routers/system.py.
 _IPV4 = re.compile(r"\b((?:\d{1,3}\.){3})\d{1,3}\b")
-_URL_HOST = re.compile(r"\b([a-z][a-z0-9+.-]*://)(?:[^@/\s]*@)?([^/\s:]+)", re.IGNORECASE)
+_URL_HOST = re.compile(r"\b([a-z][a-z0-9+.-]*://)(?:[^@/\s]*@)?(\[[^\]\s]*\]|[0-9a-f]*(?::[0-9a-f]*){2,}|[^/\s:]+)", re.IGNORECASE)
+
+
+_IPV6 = re.compile(r"(?<![\w:.])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])", re.IGNORECASE)
+
+
+def _mask_ipv6(m) -> str:
+    # Uhrzeiten (19:23:07) und MAC-Adressen sehen ähnlich aus, sind aber keine gültige IPv6.
+    try:
+        return m.group(0) if ipaddress.IPv6Address(m.group(0)).is_loopback else "<ipv6>"
+    except ValueError:
+        return m.group(0)
+
+
+def mask_address(value) -> str:
+    """Ein Feld, das nur eine Adresse enthält. Anders als im Fließtext ist hier auch ein
+    bloßer Rechnername erkennbar („x.fritz.box“, bis v1.1.97 stand er im Klartext)."""
+    s = str(value or "").strip()
+    if not s or s == "localhost" or "://" in s or _IPV4.fullmatch(s):
+        return mask_hosts(s)
+    return "<host>"
 
 
 def mask_hosts(text) -> str:
@@ -85,7 +106,12 @@ def mask_hosts(text) -> str:
     def host(m):
         h = m.group(2)
         return m.group(1) + (h if _IPV4.fullmatch(h) else "<host>")
-    return _IPV4.sub(r"\1x", _URL_HOST.sub(host, str(text)))
+    return _IPV6.sub(_mask_ipv6, _IPV4.sub(r"\1x", _URL_HOST.sub(host, str(text))))
+
+
+def _is_secret_param(name) -> bool:
+    # „pass“ und „pw“ nur als ganzer Name: Als Wortteil träfen sie auch „bypass“.
+    return is_secret_key(name) or str(name).lower() in ("pass", "pw")
 
 
 def scrub(text) -> str:
@@ -100,7 +126,7 @@ def scrub(text) -> str:
         return ""
     s = str(text)
     s = _URL_CRED_ANYWHERE.sub(r"\1***@", s)
-    s = _PARAM.sub(lambda m: f"{m.group(1)}{m.group(2)}=***" if is_secret_key(m.group(2)) else m.group(0), s)
+    s = _PARAM.sub(lambda m: f"{m.group(1)}{m.group(2)}=***" if _is_secret_param(m.group(2)) else m.group(0), s)
     return _BEARER.sub(r"\1***", s)
 
 
@@ -133,7 +159,11 @@ def install_log_scrub(logger: logging.Logger | None = None) -> None:
 def is_secret(key, value) -> bool:
     if is_secret_key(key):
         return True
-    return isinstance(value, str) and bool(_URL_WITH_PASSWORD.match(value.strip()))
+    if not isinstance(value, str) or "://" not in value:
+        return False
+    # Viele Kameras nehmen das Passwort als Parameter (…/snap.cgi?user=a&password=b).
+    return bool(_URL_WITH_PASSWORD.match(value.strip())) or any(
+        _is_secret_param(m.group(2)) and m.group(3) for m in _PARAM.finditer(value))
 
 
 def split(settings: dict) -> tuple[dict, dict]:

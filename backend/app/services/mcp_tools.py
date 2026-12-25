@@ -7,9 +7,9 @@ steht im Support-Log. Eigene Regeln kommen nur dazu, wo die Oberfläche einen Me
 nachsehen lässt — das kann eine KI nicht.
 
 Bewusst NICHT dabei: Notaus lösen, „Greifer/Bett ist leer“ bestätigen, freier G-code,
-Armfahrten, Geometrie, Einstellungen, Dateien löschen, Update, Druck ohne Farm (niemand
-wüsste, ob das Bett leer ist). Wann eine KI starten und fortsetzen darf, entscheidet
-autofarm._refuse_ai.
+Armfahrten, Geometrie, Einstellungen, Dateien löschen, Update. Wann eine KI starten und
+fortsetzen darf, entscheidet autofarm._refuse_ai. Der Druck ohne Farm (`print_now`, Wunsch
+aus v1.1.98) ist ab Werk gesperrt, siehe mcp_access.OPT_IN.
 
 Beschreibungen auf Englisch: Sie liest das Modell, nicht der Nutzer.
 """
@@ -338,6 +338,40 @@ async def _start(api: Api, a: dict) -> dict:
     return _pick(await api.post("/autofarm/start", {"bambu_id": dev, "by": "ai"}), "success", "message")
 
 
+async def _print_now(api: Api, a: dict) -> dict:
+    """Wie „Drucken“ in der Bibliothek: ohne Warteschlange, Arm und Auswerfen."""
+    if not a["bed_is_empty"]:
+        raise ToolError("Ask the user to look at the printer first. Print only when they say the bed is empty.")
+    # Was Printloom über das Bett weiß, wiegt schwerer als die Auskunft der KI.
+    status = await api.get("/autofarm/status")
+    if status.get("bed") in ("printing", "printed"):
+        raise ToolError("According to Printloom a print is still on the bed. Somebody has to remove it and "
+                        "confirm that in Printloom (Auto farm page). You cannot confirm it.")
+    if status.get("recovery") or (status.get("arm") or {}).get("holding", "none") != "none":
+        # Nach einem Abbruch kann der Arm noch im Drucker stehen.
+        raise ToolError("Printloom does not know for sure that the arm is clear: a run was interrupted or a plate "
+                        "is still in the gripper. Somebody has to look at the machine and confirm that in "
+                        "Printloom (Auto farm page). You cannot confirm it.")
+    f = await api.get(f"/files/{a['file_id']}")
+    if f["file_type"] not in PRINT_TYPES:
+        raise ToolError("This file is not sliced and cannot be printed.")
+    farm = await api.get("/autofarm/farm-printer")
+    if farm.get("device_id") is None:
+        raise ToolError("No printer is set up.")
+    params = {"use_ams": a.get("use_ams", True), **({"plate": a["plate"]} if a.get("plate") else {})}
+    try:
+        await api.raw("POST", f"/printer/send/{farm['device_id']}/{a['file_id']}", params=params)
+    except ToolError as e:
+        if mcp_access.allows(api.rights, "printer", "read"):
+            raise
+        # Die Gründe nennen Druckerzustand und geladenes Filament.
+        raise ToolError("The print was not started. The reason concerns the printer, which the user has "
+                        "locked for AI programs; they can press Print in the library to see it.") from e
+    return {"started": True, "file": f["original_filename"], "plate": a.get("plate"),
+            "note": "The print is not ejected automatically. Somebody has to take it off the bed and confirm "
+                    "that in Printloom before the farm or another direct print can start."}
+
+
 async def _pause(api: Api, a: dict) -> dict:
     return await api.post("/autofarm/pause", {"paused": True, "by": "ai"})
 
@@ -456,6 +490,14 @@ TOOLS = {t.name: t for t in (
          "Start working through the queue. The arm and the printer move. Only on the user's request. "
          "Refused if a person paused the farm or has to check the machine first.",
          _start, {}, {"start": "write"}, control=True, destructive=True),
+    Tool("print_now", "Print directly", "Send one library file straight to the printer and start it, without "
+         "queue, robot arm and automatic ejecting. Prefer add_to_queue unless the user asked for a direct print. "
+         "Can take minutes; if the call times out, check get_status instead of calling it again.", _print_now,
+         {"file_id": _FILE, "plate": _int("Plate number; omit for the first plate", 1, 999),
+          "use_ams": {"type": "boolean", "description": "Use the AMS, default true"},
+          "bed_is_empty": {"type": "boolean", "description": "true only if the user has just told you that the "
+                           "print bed is empty and a build plate is in place. Never assume it"}},
+         {"print": "write", "files": "read"}, ("file_id", "bed_is_empty"), control=True, destructive=True),
     Tool("pause_farm", "Pause the farm", "Pause the farm and the running print.", _pause, {}, {"halt": "write"}, control=True),
     Tool("resume_farm", "Resume the farm",
          "Resume a paused farm. Refused if a person paused it or has to check the machine first.", _resume, {}, {"start": "write"},

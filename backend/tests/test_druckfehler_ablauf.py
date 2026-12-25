@@ -92,7 +92,8 @@ def test_failed_nach_druckbeginn_wird_nicht_wiederholt(druck):
 
 
 def test_failed_vor_druckbeginn_wird_einmal_wiederholt(druck):
-    druck["reports"] = [_report("FAILED"), _report("FAILED"), _report("RUNNING", 50, 10),
+    # PREPARE gehört dazu: Ohne gesehenen Start kann FAILED noch vom Druck davor stammen.
+    druck["reports"] = [_report("PREPARE"), _report("FAILED"), _report("FAILED"), _report("RUNNING", 50, 10),
                         _report("FINISH", 100)]
     _warte(druck)
     assert druck["gesendet"] == [7]

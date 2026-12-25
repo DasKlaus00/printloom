@@ -52,6 +52,29 @@ def test_rechnernamen_und_zugangsdaten_in_urls_verschwinden():
     assert r["webcam_url"] == "rtsp://192.168.1.x/stream"
 
 
+def test_kamera_passwort_als_parameter_verschwindet():
+    """Viele Kameras nehmen das Passwort in der Adresse (bis v1.1.97 im Klartext)."""
+    for param in ("password", "pwd", "pass", "token"):
+        r = _redact({"webcam_url": f"http://192.168.1.60/snap.cgi?user=a&{param}=geheim&w=640"})
+        assert r["webcam_url"] == f"http://192.168.1.x/snap.cgi?user=a&{param}=***&w=640"
+
+
+@pytest.mark.parametrize("url, frei", [
+    ("http://[fd12:3456:789a::7]:80/x", "http://<host>:80/x"), ("http://fd12:3456:789a::7/x", "http://<host>/x"),
+    ("http://192.168.1.44:7125/x", "http://192.168.1.x:7125/x"), ("http://arm:7125/x", "http://<host>:7125/x")])
+def test_adresse_in_url(url, frei):
+    assert _redact(url) == frei
+
+
+def test_rechnername_ohne_schema_und_ipv6():
+    assert _redact({"ip_address": "x1c.fritz.box"})["ip_address"] == "<host>"
+    assert _redact({"ip_address": "localhost"})["ip_address"] == "localhost"
+    assert _redact(["fd12:3456::7 weg", "[fe80::1a2b:3c4d]:80"]) == ["<ipv6> weg", "[<ipv6>]:80"]
+    # Sieht ähnlich aus, ist aber keine Adresse.
+    for text in ("2026-12-25 19:23:07.781 +01:00", "aa:bb:cc:dd:ee:ff", "app::run", "::1", "a/bypass=1"):
+        assert _redact(text) == text
+
+
 def test_leeres_geheimnis_bleibt_leer():
     """„" maskieren würde vortäuschen, es sei etwas gesetzt."""
     assert _redact(DATA)["empty_token"] == ""

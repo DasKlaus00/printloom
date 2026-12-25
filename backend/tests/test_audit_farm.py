@@ -382,6 +382,89 @@ def test_nur_finish_nach_dem_senden_pausiert(warten, vorher):
     assert len(warten["pausen"]) == 1 and af._farm["bed"] == "empty"
 
 
+@pytest.mark.parametrize("vorher", ["teil.3mf", None])
+def test_altes_failed_wirft_keine_leere_platte_aus(warten, monkeypatch, vorher):
+    """FAILED meldet der X1C nach jeder reinen Homing-Datei. Bis v1.1.97 galt es nach zwei
+    Abfragen als Fehler des neuen Drucks, und der Arm fuhr zum Bergen in den Drucker."""
+    bergung = []
+
+    async def seq(*a, **kw):
+        bergung.append(1)
+    monkeypatch.setattr(af, "_exec_sequence", seq)
+    monkeypatch.setattr(af, "_estrat", lambda key: "eject")
+    warten["reports"] = [_report("FAILED")]
+    af._farm["_sent_print"] = {"job_id": 7, "name": "teil.3mf", "before": vorher}
+    af._farm["jobs"] = [_job(slot="1-1")]
+    with pytest.raises(RuntimeError, match="Gestoppt"):
+        asyncio.run(af._wait_print(af._farm["jobs"][0], Drucker(), 1, 0, [], [{"type": "macro"}]))
+    assert len(warten["pausen"]) == 1 and "FAILED" in warten["pausen"][0] and not bergung
+
+
+@pytest.mark.parametrize("danach, meldung", [
+    ([("FAILED", 0)], "FAILED"),        # in der Pause angelaufen und gescheitert: Reste auf dem Bett
+    ([("IDLE", 40)], "IDLE")])          # Fehler am Drucker weggetippt, alter Fortschritt bleibt
+def test_nach_bestaetigter_pause_weder_neuer_versuch_noch_endlos_warten(warten, monkeypatch, danach, meldung):
+    gesendet, pausen = [], []
+
+    async def senden(*a, **kw):
+        gesendet.append(1)
+
+    async def bestaetigt(*a, **kw):
+        pausen.append(1)
+        warten["reports"] = [_report(s, pct=p) for s, p in danach]
+    monkeypatch.setattr(af, "_do_send_file", senden)
+    monkeypatch.setattr(af, "_hold_until_resumed", bestaetigt)
+    monkeypatch.setattr(af, "_estrat", lambda key: "skip")
+    monkeypatch.setitem(af._farm, "failed_retries", 1)
+    warten["reports"] = [_report("FAILED")]
+    af._farm["_sent_print"] = {"job_id": 7, "name": "teil.3mf", "before": "teil.3mf"}
+    af._farm["jobs"] = [_job(slot="1-1")]
+
+    async def lauf():
+        await asyncio.wait_for(af._wait_print(af._farm["jobs"][0], Drucker(), 1, 0, [], []), 20)
+    with pytest.raises(RuntimeError, match=meldung):
+        asyncio.run(lauf())
+    assert pausen == [1] and gesendet == []
+
+
+def test_druck_der_nach_altem_failed_anlaeuft_wird_normal_fertig(warten):
+    warten["reports"] = [_report("FAILED"), _report("FAILED"), _report("PREPARE", pct=0),
+                         _report("RUNNING", pct=50, rem=5), _report("FINISH")]
+    af._farm["_sent_print"] = {"job_id": 7, "name": "teil.3mf", "before": "teil.3mf"}
+    _warte(_job(slot="1-1"))
+    assert warten["pausen"] == [] and af._farm["bed"] == "printed"
+
+
+@pytest.mark.parametrize("davor, reports", [
+    ("davor.3mf", [("FAILED", 0)]),                          # am Namen erkannt
+    ("teil.3mf", [("RUNNING", 5), ("FAILED", 5)]),           # Lauf gesehen
+])
+def test_echter_druckfehler_wird_weiter_geborgen(warten, monkeypatch, davor, reports):
+    bergung = []
+
+    async def seq(*a, **kw):
+        bergung.append(1)
+    monkeypatch.setattr(af, "_exec_sequence", seq)
+    monkeypatch.setattr(af, "_estrat", lambda key: "eject")
+    warten["reports"] = [_report(s, pct=p) for s, p in reports]
+    af._farm["_sent_print"] = {"job_id": 7, "name": "teil.3mf", "before": davor}
+    af._farm["jobs"] = [_job(slot="1-1")]
+    with pytest.raises(RuntimeError, match="FAILED"):
+        asyncio.run(af._wait_print(af._farm["jobs"][0], Drucker(), 1, 0, [], [{"type": "macro"}]))
+    assert bergung == [1] and warten["pausen"] == []
+
+
+@pytest.mark.parametrize("griff, ok", [
+    ({"type": "macro", "value": "MEIN_GRIFF"}, False),
+    ({"type": "klipper_gcode", "value": "G1 X10 F600"}, False),
+    ({"type": "macro", "value": "GRAB_FROM_SLOT_3"}, True),
+    ({"type": "app_op", "value": "grab_magazine"}, True)])
+def test_einlegen_ohne_erkannten_griff_startet_nicht(griff, ok):
+    zyklus = [griff, {"type": "macro", "value": "PLACE_ONTO_BAMBU"}, {"type": "send_file"}, {"type": "wait_print"}]
+    codes = [p["code"] for p in af._validate_sequences({"seq_new": [], "seq_next": zyklus})]
+    assert ("seq_place_without_grab" not in codes) is ok
+
+
 def test_sehr_kurzer_druck_wird_am_namen_erkannt(warten):
     warten["reports"] = [_report("FINISH")]
     af._farm["_sent_print"] = {"job_id": 7, "name": "teil.3mf", "before": "davor.3mf"}

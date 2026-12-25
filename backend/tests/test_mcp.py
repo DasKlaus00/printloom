@@ -3,6 +3,7 @@
 Die Werkzeuge laufen gegen die echten Endpunkte derselben App; ersetzt sind nur Geräte,
 Dateipfade und die Datenbank.
 """
+import asyncio
 import gzip
 import io
 import json
@@ -582,7 +583,7 @@ def test_ausschalten_gilt_mitten_in_der_sammelanfrage(client, db, monkeypatch):
 def test_kein_werkzeug_loest_notaus_oder_bestaetigt():
     """Bewusste Grenze: Das kann nur ein Mensch, der vor der Anlage steht."""
     names = " ".join(mcp_tools.TOOLS)
-    assert not any(w in names for w in ("release", "confirm", "dismiss", "gcode", "delete", "update", "print_now"))
+    assert not any(w in names for w in ("release", "confirm", "dismiss", "gcode", "delete", "update"))
 
 
 # ── Rechte je Bereich ────────────────────────────────────────────────────────
@@ -611,19 +612,145 @@ def test_jedes_werkzeug_haengt_an_einem_recht():
 
 def test_ohne_einstellung_bleibt_alles_wie_bisher(client):
     key = _key()
-    assert _names(client, key) == set(mcp_tools.TOOLS)
-    assert set(mcp_access.rights().values()) == {"read", "write"}
+    # Nur der Druck ohne Farm braucht immer eine ausdrückliche Freigabe, auch nach einem Update.
+    assert _names(client, key) == set(mcp_tools.TOOLS) - {"print_now"}
+    assert {a for a, x in mcp_access.rights().items() if x == "none"} == {"print"}
 
 
 @pytest.mark.parametrize("area", list(mcp_access.AREAS))
 def test_gesperrter_bereich_ist_weg_und_wird_abgelehnt(client, db, area):
     key = _key()
+    _rights(client, print="write")
     assert _rights(client, **{area: "none"})[area] == "none"
     zu = {t.name for t in mcp_tools.TOOLS.values() if area in t.needs}
     assert zu and _names(client, key) == set(mcp_tools.TOOLS) - zu
     for name in zu:
         r = _tool(client, key, name)
         assert r["isError"] and "not allowed" in r["content"][0]["text"], name
+
+
+# ── Druck ohne Farm ─────────────────────────────────────────────────────────
+
+@pytest.fixture
+def direkt(client, db, monkeypatch):
+    """Freigegeben, eine Datei, ein Drucker; der Weg zum Drucker selbst ist ersetzt."""
+    from app.routers import printer
+    gesendet = []
+
+    async def senden(device_id, file_id, use_ams, ams_slot, plate, db):
+        gesendet.append((device_id, file_id, use_ams, plate))
+        return {"success": True, "message": "AMS: [3]", "ams_mapping": [3]}
+    monkeypatch.setattr(printer, "_send_direct", senden)
+    monkeypatch.setattr(printer, "_direct_until", {})
+    monkeypatch.setitem(autofarm._farm, "bed", "empty")
+    key = _key()
+    _rights(client, print="write")
+    return key, _file(db, "a.gcode"), gesendet
+
+
+def test_direkt_drucken(client, direkt):
+    key, fid, gesendet = direkt
+    r = _tool(client, key, "print_now", file_id=fid, plate=2, bed_is_empty=True)
+    assert r["structuredContent"]["started"] is True and "[3]" not in json.dumps(r)
+    assert gesendet == [(1, fid, True, 2)]
+    # Der wiederholte Aufruf startet nicht doppelt: Der Drucker meldet noch „frei“.
+    r = _tool(client, key, "print_now", file_id=fid, bed_is_empty=True)
+    assert r["isError"] and "gerade eine Datei" in r["content"][0]["text"] and len(gesendet) == 1
+
+
+@pytest.mark.parametrize("bett, args", [
+    ("empty", {"bed_is_empty": False}), ("empty", {}), ("empty", {"bed_is_empty": "true"}),
+    ("printing", {"bed_is_empty": True}), ("printed", {"bed_is_empty": True})])
+def test_direkt_drucken_nur_auf_leeres_bett(client, direkt, monkeypatch, bett, args):
+    key, fid, gesendet = direkt
+    monkeypatch.setitem(autofarm._farm, "bed", bett)
+    assert _tool(client, key, "print_now", file_id=fid, **args)["isError"] and gesendet == []
+
+
+@pytest.mark.parametrize("lage", [
+    {"recovery": {"reason": "restart"}}, {"arm": {"holding": "unknown"}}, {"arm": {"holding": "printed"}}])
+def test_direkt_drucken_nicht_bei_ungeklaertem_arm(client, direkt, monkeypatch, lage):
+    key, fid, gesendet = direkt
+    for k, v in lage.items():
+        monkeypatch.setitem(autofarm._farm, k, v)
+    r = _tool(client, key, "print_now", file_id=fid, bed_is_empty=True)
+    assert r["isError"] and "arm is clear" in r["content"][0]["text"] and gesendet == []
+
+
+@pytest.mark.parametrize("sperre, text", [("farm", "Farm läuft"), ("notaus", "Notaus"), ("druckt", "belegt")])
+def test_direkt_drucken_nicht_bei_farm_notaus_oder_belegtem_drucker(client, db, monkeypatch, sperre, text):
+    """Der echte Weg über /printer/send; ersetzt ist nur, was nach den Sperren käme."""
+    from app.routers import printer
+    from app.services import printer_guard
+    gesendet = []
+    monkeypatch.setattr(printer, "BambuFTP", lambda *a: gesendet.append(1))
+    monkeypatch.setattr(printer.bambu_manager, "start_print", lambda *a, **k: gesendet.append(1))
+    monkeypatch.setitem(autofarm._farm, "bed", "empty")
+    monkeypatch.setitem(autofarm._farm, "running", sperre == "farm")
+    monkeypatch.setitem(autofarm._farm, "bambu_id", 1)
+    monkeypatch.setattr(printer_guard, "live_state", lambda d: "RUNNING" if sperre == "druckt" else "IDLE")
+    if sperre == "notaus":
+        db.query(Device).update({"is_active": False})
+        db.commit()
+    key = _key()
+    _rights(client, print="write")
+    r = _tool(client, key, "print_now", file_id=_file(db, "a.gcode"), use_ams=False, bed_is_empty=True)
+    assert r["isError"] and gesendet == []
+    assert text in r["content"][0]["text"], r
+
+
+def test_direkt_drucken_verraet_keinen_druckerzustand(client, direkt, monkeypatch):
+    from fastapi import HTTPException
+    from app.routers import printer
+    key, fid, _ = direkt
+
+    async def senden(*a):
+        raise HTTPException(400, "Filament fehlt: PETG rot")
+    monkeypatch.setattr(printer, "_send_direct", senden)
+    assert "PETG" in _tool(client, key, "print_now", file_id=fid, bed_is_empty=True)["content"][0]["text"]
+    _rights(client, printer="none")
+    r = _tool(client, key, "print_now", file_id=fid, bed_is_empty=True)      # nach Fehler wieder frei
+    assert r["isError"] and "PETG" not in json.dumps(r) and "not started" in r["content"][0]["text"]
+
+
+def test_entzug_waehrend_des_sendens_startet_den_druck_nicht(client, db, monkeypatch):
+    """Der echte Weg bis kurz vor den Startbefehl; nur Netz und Drucker sind ersetzt."""
+    from app.routers import printer
+    key = _key()
+    _rights(client, print="write")
+    fid = _file(db, "a.gcode")
+    gestartet, lage = [], {"entzug": True}
+
+    async def frei(*a, **k):
+        return None
+
+    class FTP:
+        def __init__(self, *a):
+            pass
+
+        def upload_file(self, *a):
+            if lage["entzug"]:
+                mcp_access.set_rights({"print": "none"})
+            return True
+    echt_sleep = asyncio.sleep
+    monkeypatch.setattr(printer.asyncio, "sleep", lambda s, *a: echt_sleep(0))
+    monkeypatch.setattr(printer, "BambuFTP", FTP)
+    monkeypatch.setattr(printer, "_direct_until", {})
+    monkeypatch.setattr(printer, "_assert_printer_may_move", frei)
+    monkeypatch.setattr(printer.print_file, "upload_plan", lambda *a: ("a.gcode", None, None, None))
+    monkeypatch.setattr(printer.bambu_manager, "ensure", lambda *a, **k: True)
+    monkeypatch.setattr(printer.bambu_manager, "start_print", lambda *a, **k: gestartet.append(1) or True)
+    monkeypatch.setattr(autofarm, "_notaus_aktiv", lambda: False)
+    monkeypatch.setitem(autofarm._farm, "bed", "empty")
+    args = {"file_id": fid, "use_ams": False, "bed_is_empty": True}
+    r = _tool(client, key, "print_now", **args)
+    assert r["isError"] and "AI access was changed" in r["content"][0]["text"] and gestartet == []
+    assert autofarm._farm["bed"] == "empty"
+    lage["entzug"] = False
+    _rights(client, print="write")
+    assert not _tool(client, key, "print_now", **args)["isError"] and gestartet == [1]
+    assert autofarm._farm["bed"] == "printing"               # die Farm legt nichts darauf
+    assert "still on the bed" in _tool(client, key, "print_now", **args)["content"][0]["text"]
 
 
 def test_lesen_ohne_aendern(client, db):

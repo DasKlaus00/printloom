@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.db.database import get_db
 from app.models.models import Device, PrinterType
 from app.schemas.schemas import DeviceCreate, DeviceUpdate, DeviceResponse
-from app.services import bambu_manager, device_settings, support_log
+from app.services import bambu_manager, credentials, device_settings, support_log
 from app.services.bambu_ftp import BambuFTP
 
 router = APIRouter()
@@ -157,7 +157,7 @@ async def create_device(device: DeviceCreate, db: Session = Depends(get_db)):
     support_log.hide_device(db_device)
     logger.info(f"Device added: id={db_device.id} name={db_device.name!r} "
                 f"type={getattr(db_device.device_type, 'value', db_device.device_type)} "
-                f"model={db_device.model} address={db_device.ip_address}:{db_device.port}")
+                f"model={db_device.model} address={credentials.mask_address(db_device.ip_address)}:{db_device.port}")
     return db_device
 
 

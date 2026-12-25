@@ -316,6 +316,38 @@ def test_bericht_mit_befunden_steckbrief_und_ohne_geheimnisse(monkeypatch):
     assert "geheimer-api-key" not in text
 
 
+def test_bericht_nennt_keine_adresse_eines_bambu(monkeypatch):
+    """Der Bambu meldet seine Adresse als ganze Zahl (net.info[].ip); das Gerät kann statt
+    einer IP einen Rechnernamen haben. Beides stand bis v1.1.97 im Bericht."""
+    from app.services import bambu_manager
+    x1c = _Dev(id=1, name="X1C", model="x1c", device_type=X1C().device_type,
+               ip_address="x1c-wohnung.fritz.box", port=8883)
+    zahl = 1077061824
+    monkeypatch.setattr(bambu_manager, "ensure", lambda *a, **k: True)
+    monkeypatch.setattr(bambu_manager, "status_age", lambda d: 1.0)
+    monkeypatch.setattr(bambu_manager, "last_status", lambda d: {"print": {
+        "gcode_state": "IDLE", "net": {"conf": 0, "info": [{"ip": zahl, "mask": 16777215}]}}})
+    monkeypatch.setattr(support_log, "_hidden", {})
+    zeilen = "\n".join(support_report._probe_bambu(x1c))
+    assert "gcode_state='IDLE'" in zeilen and str(zahl) not in zeilen
+    kopf = "\n".join(asyncio.run(support_report._device_section([x1c], 1))[0])
+    assert "FARM PRINTER" in kopf and "fritz" not in kopf and "<host>:8883" in kopf
+    # Und in jeder Logzeile, auch ohne „http://“ davor.
+    support_log.hide_device(x1c)
+    assert support_log.clean("connect to x1c-wohnung.fritz.box failed") == "connect to <host> failed"
+
+
+def test_unbekannter_host_steht_nicht_im_support_log(monkeypatch):
+    from starlette.testclient import TestClient
+    from app import main
+    monkeypatch.setattr(support_log, "_hidden", {})
+    monkeypatch.setattr(main, "_logged_hosts", set())
+    r = TestClient(main.app).get("/api/system/version", headers={"Host": "farm.beispiel-privat.de:8000"})
+    assert r.status_code == 403
+    assert support_log.clean("Request to unknown address 'farm.beispiel-privat.de:8000' rejected") == \
+        "Request to unknown address '<host>:8000' rejected"
+
+
 def test_bericht_meldet_unerreichbaren_drucker(monkeypatch):
     u1 = _Dev(id=31, name="U1", model="u1", device_type=U1.device_type, ip_address="10.0.0.9", port=7125)
     monkeypatch.setattr(af, "farm_printer_id", lambda: 31)

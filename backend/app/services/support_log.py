@@ -65,12 +65,12 @@ def log_path() -> Path:
 
 
 # ── Datenschutz ──────────────────────────────────────────────────────────────
-def hide(value, label: str) -> None:
+def hide(value, label: str, min_len: int = 6) -> None:
     """Einen Wert, der nie im Log stehen darf (Access-Code) oder nur gekürzt
     (Seriennummer), ab jetzt in jeder Zeile ersetzen. Kurze Werte (< 6 Zeichen) nicht:
     Sie träfen zufällig Zahlen in anderen Meldungen."""
     v = str(value or "").strip()
-    if len(v) < 6:
+    if len(v) < min_len:
         return
     repl = f"<{label} …{v[-4:]}>" if label == "serial" else f"<{label}>"
     with _hidden_lock:
@@ -81,6 +81,16 @@ def hide_device(device) -> None:
     """Seriennummer und Access-Code eines Geräts verbergen (aus DB-Zeile oder Kopie)."""
     hide(getattr(device, "serial_number", None), "serial")
     hide(getattr(device, "access_code", None), "secret")
+    hide_host(getattr(device, "ip_address", None))
+
+
+def hide_host(value) -> None:
+    """Rechnername statt IP („x.fritz.box“): ohne „http://“ davor erkennt ihn keine Regel.
+    Nur mit Punkt: Ein Wort wie „printer“ stünde sonst in vielen Zeilen als <host>. Zeilen,
+    die eine Geräteadresse nennen, nehmen deshalb credentials.mask_address."""
+    v = str(value or "").strip()
+    if "." in v and credentials.mask_address(v) == "<host>":
+        hide(v, "host", min_len=4)
 
 
 def clean(text) -> str:

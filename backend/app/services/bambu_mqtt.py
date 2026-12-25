@@ -5,7 +5,7 @@ import threading
 import time
 from typing import Callable, Optional
 from app.models.models import Device
-from app.services import hms, support_log
+from app.services import credentials, hms, support_log
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +79,7 @@ class BambuLabMQTT:
             self._started = True
 
             if not self._connected_event.wait(timeout=wait_timeout):
-                logger.error(f"MQTT connection timeout to {self.device.ip_address}")
+                logger.error(f"MQTT connection timeout to {credentials.mask_address(self.device.ip_address)}")
                 # Socket wirklich schließen — loop_stop() allein lässt die offene
                 # TCP/TLS-Verbindung liegen (File-Deskriptor-Leck: bei Drucker in
                 # halbtotem Zustand ein fd pro Versuch, bis nichts mehr ging).
@@ -292,7 +292,7 @@ class BambuLabMQTT:
         if rc == 0:
             self.connected = True
             logger.info(f"{getattr(self.device, 'name', '?')}: Bambu Lab MQTT connected to "
-                        f"{self.device.ip_address}")
+                        f"{credentials.mask_address(self.device.ip_address)}")
             self.subscribe()
             # Direkt nach (Re-)Connect einen Vollreport anfordern, damit Status/AMS
             # sofort frisch sind (fire-and-forget — kein wait_for_publish im Loop-Thread).

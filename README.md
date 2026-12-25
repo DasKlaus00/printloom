@@ -198,6 +198,7 @@ Do not forward Moonraker's port (7125) to the internet.
 
 1. **AI access** (own page in the sidebar): choose *Read only* or *Read and control*, then *Create key*.
    Below, a table sets for each area whether the AI does not see it, may read it or may also change it.
+   *Print directly* (one file, without queue and automatic ejecting) stays locked until you allow it there.
 2. Claude Code: run the command shown there in a terminal, e.g.
    `claude mcp add --transport http --scope user printloom http://<host>:8000/api/mcp --header "Authorization: Bearer <KEY>"`.
    Other programs: Streamable HTTP with the same address and header (the JSON is shown too).

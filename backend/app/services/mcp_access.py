@@ -36,6 +36,7 @@ AREAS = {
     "status":  ("none", "read"),
     "halt":    ("none", "write"),
     "start":   ("none", "write"),
+    "print":   ("none", "write"),
     "queue":   ("none", "read", "write"),
     "files":   ("none", "read", "write"),
     "upload":  ("none", "write"),
@@ -66,12 +67,17 @@ def mode() -> str:
     return m if m in MODES else "off"
 
 
+# Nur mit ausdrücklicher Freigabe, auch ohne eingestellte Rechte: Ein Druck ohne Farm setzt
+# voraus, dass jemand das Druckbett angesehen hat.
+OPT_IN = ("print",)
+
+
 def _rights(data: dict) -> dict:
     # Nie eingestellt: alles, was die Betriebsart erlaubt (so war es bis v1.1.95). Einmal
     # eingestellt gilt nur noch Ausdrückliches: Ein Bereich, den ein Update neu bringt, und
     # ein unlesbarer Wert sind gesperrt.
     if "rights" not in data:
-        return {a: levels[-1] for a, levels in AREAS.items()}
+        return {a: "none" if a in OPT_IN else levels[-1] for a, levels in AREAS.items()}
     stored = data["rights"] if isinstance(data["rights"], dict) else {}
     return {a: stored.get(a) if stored.get(a) in levels else "none" for a, levels in AREAS.items()}
 

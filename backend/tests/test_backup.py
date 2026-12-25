@@ -124,6 +124,21 @@ def test_url_ohne_passwort_ist_kein_geheimnis():
     assert credentials.is_secret("plug_token", "x")
 
 
+def test_kamera_passwort_als_parameter_ist_ein_geheimnis():
+    url = "http://10.0.0.9/snap.cgi?user=a&{}=b"
+    for name in ("password", "pwd", "pass", "pw", "token"):
+        assert credentials.is_secret("webcam_url", url.format(name)), name
+    for harmlos in ("http://10.0.0.9/snap.cgi?user=a&w=640", "http://10.0.0.9/?password=", "http://10.0.0.9/?bypass=1"):
+        assert not credentials.is_secret("webcam_url", harmlos), harmlos
+
+
+def test_einspielen_ohne_kamera_adresse_loescht_die_jetzige_nicht(anlage, db):
+    b = _run(system.export_backup())                    # die Adresse mit Passwort fehlt darin
+    device_settings.put(db, anlage.id, {"ha_url": "http://ha:8123", "webcam_url": "http://10.0.0.9/snap.jpg"})
+    system._restore_devices(db, b["devices"], b["device_settings"])
+    assert device_settings.get(db, anlage.id)["webcam_url"] == "http://10.0.0.9/snap.jpg"
+
+
 def test_mit_zugangsdaten_und_passwort_ist_verschluesselt(anlage):
     b = _run(system.export_backup_with_options(
         system.BackupExportIn(include_secrets=True, password="langes-passwort")))

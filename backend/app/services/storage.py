@@ -15,6 +15,7 @@ import logging
 import os
 import shutil
 import threading
+import time
 from datetime import datetime
 from typing import Any
 
@@ -119,6 +120,18 @@ def write_json_if(path: str, data: Any, expected_etag: str) -> str:
         return etag(data)
 
 
+def _replace(tmp: str, path: str) -> None:
+    """os.replace mit kurzem Warten: Unter Windows scheitert es, solange ein anderes
+    Programm (Virenscanner, Sicherung) die Zieldatei offen hält."""
+    for versuch in range(10):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:
+            if versuch == 9:
+                raise
+            time.sleep(0.03)
+
+
 def _write_unlocked(path: str, data: Any) -> None:
     d = os.path.dirname(path)
     if d:
@@ -129,7 +142,7 @@ def _write_unlocked(path: str, data: Any) -> None:
             json.dump(data, f, indent=2)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        _replace(tmp, path)
     except Exception:
         # Don't leave a stray temp file behind on failure.
         try:

@@ -865,13 +865,15 @@ def _redact(value, _depth: int = 0):
         for k, v in value.items():
             if credentials.is_secret_key(k):
                 out[k] = _REDACTED if v not in (None, "", [], {}) else v
+            elif isinstance(v, str) and str(k).lower() in ("ip_address", "ip", "host", "hostname"):
+                out[k] = credentials.mask_address(v)
             else:
                 out[k] = _redact(v, _depth + 1)
         return out
     if isinstance(value, list):
         return [_redact(v, _depth + 1) for v in value]
     if isinstance(value, str):
-        return _mask_hosts(value)
+        return _mask_hosts(credentials.scrub(value))
     return value
 
 
@@ -884,7 +886,7 @@ def _diag_devices() -> tuple:
         devices = [{
             "id": d.id, "name": d.name,
             "device_type": getattr(d.device_type, "value", str(d.device_type)),
-            "model": d.model, "ip_address": _mask_hosts(d.ip_address or ""),
+            "model": d.model, "ip_address": credentials.mask_address(d.ip_address),
             "port": d.port, "mqtt_port": d.mqtt_port,
             "use_tls": d.use_tls, "is_active": d.is_active,
             # Nur ob etwas gesetzt ist — nie der Wert selbst.
@@ -948,16 +950,15 @@ def _build_diagnostics():
             from app.routers import autofarm
             log = (autofarm._farm.get("log") or [])[-500:]
             if log:
-                z.writestr("farm_log.txt", "\n".join(_mask_hosts(str(entry)) for entry in log))
+                z.writestr("farm_log.txt", "\n".join(support_log.clean(entry) for entry in log))
                 included.append("farm_log (letzte 500 Zeilen)")
         except Exception:
             pass
 
         # Support-Log (englisch, seit v1.1.90) — die jüngsten 5 MB.
-        from app.services import support_log as _slog
-        tail = _slog.read_tail(5_000_000)
+        tail = support_log.read_tail(5_000_000)
         if tail:
-            z.writestr("support_log.txt", _slog.clean(tail))
+            z.writestr("support_log.txt", support_log.clean(tail))
             included.append("support_log (englisch, letzte 5 MB)")
 
         from app.services import online as _online
@@ -969,7 +970,7 @@ def _build_diagnostics():
             "python": sys.version.split()[0],
             "created_at": _dt.now().isoformat(timespec="seconds"),
             # Zeigt, WELCHE Online-Funktionen an sind (für „warum kommen keine Hinweise?").
-            "online_settings": _online.read_settings(),
+            "online_settings": _redact(_online.read_settings()),
         }
         z.writestr("environment.json", json.dumps(env, indent=2, ensure_ascii=False))
         z.writestr("README.txt",
@@ -1218,6 +1219,10 @@ def _restore_devices(db, devices: list, settings: dict, name_to_id_out: dict = N
         if did and isinstance(s, dict):
             old = device_settings.get(db, did)
             _, kept = credentials.split(old)
+            # Eine Kamera-Adresse mit Passwort fehlt im normalen Backup. Fehlt sie, bleibt die
+            # jetzige stehen, auch wenn diese kein Passwort (mehr) enthält.
+            if old.get("webcam_url"):
+                kept["webcam_url"] = old["webcam_url"]
             new = {**kept, **s}
             for secret in credentials.dropped_on_change(old, new, set(s)):
                 new.pop(secret, None)

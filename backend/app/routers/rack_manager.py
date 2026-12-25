@@ -6,7 +6,7 @@ einer Sperre). Fach-IDs sind „Regal-Fach", z. B. "2-5".
 import logging
 import os
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
@@ -14,7 +14,20 @@ from app.models.models import UploadedFile
 from app.services import print_file, rack_logic, rack_store
 from app.services.rack_logic import DEFAULT_SLOT_TOLERANCE_MM, DEFAULT_STACKED_PCT
 
-router = APIRouter()
+
+def _catch_up(request: Request) -> None:
+    """Vor einer Handkorrektur: Buchungen der Farm nachholen, die noch nicht gespeichert
+    werden konnten. Kämen sie erst danach, zählten sie doppelt."""
+    if request.method == "GET":
+        return
+    from app.routers import autofarm
+    try:
+        autofarm._flush_rack()
+    except Exception as e:
+        raise HTTPException(507, f"Regal konnte nicht gespeichert werden ({e})")
+
+
+router = APIRouter(dependencies=[Depends(_catch_up)])
 logger = logging.getLogger(__name__)
 
 STATUSES = {
@@ -27,6 +40,9 @@ STATUSES = {
 
 # In diesen Zuständen liegt physisch eine Platte im Fach.
 _PLATE_PRESENT = ("done", "printing", "occupied")
+# „Druckt" ist erst eine Reservierung, die Platte liegt noch im Drucker: Wird das Fach
+# geleert, kommt keine leere Platte zurück. Bis v1.1.97 griff der Arm später ins Leere.
+_PLATE_BACK = ("done", "occupied")
 
 
 @router.get("/")
@@ -221,7 +237,9 @@ def update_slot(slot_id: str, body: dict):
         if slot.get("status") == "free" and old_status in _PLATE_PRESENT:
             slot.update({"file_id": None, "file_name": None,
                          "object_height_mm": None, "note": ""})
-            if no_mag:
+            if old_status not in _PLATE_BACK:
+                pass
+            elif no_mag:
                 # Ohne Magazin bleibt die Platte im Regal: Druck abnehmen, dieselbe
                 # Platte zurücklegen — das Fach hält wieder eine LEERE Platte.
                 if "empty_plate" not in body:
@@ -263,7 +281,7 @@ def clear_slots(body: dict = None):
             slots[k].update({"status": "free", "file_id": None,
                              "file_name": None, "object_height_mm": None})
             cleared += 1
-            if prev in _PLATE_PRESENT:
+            if prev in _PLATE_BACK:
                 if no_mag:
                     slots[k]["empty_plate"] = True   # Platte bleibt im Fach, jetzt leer
                 else:

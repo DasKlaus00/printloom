@@ -102,7 +102,7 @@ def lage(tmp_path, monkeypatch):
     maker = sessionmaker(bind=engine)
     db = maker()
     monkeypatch.setattr(af, "SessionLocal", maker)
-    monkeypatch.setattr(af, "_persist_state", lambda: None)
+    monkeypatch.setattr(af, "_persist_state", lambda: True)
     for key, value in (("running", False), ("paused", False), ("bambu_id", None),
                        ("bed", "empty"), ("recovery", None)):
         monkeypatch.setitem(af._farm, key, value)

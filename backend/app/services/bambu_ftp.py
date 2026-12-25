@@ -3,6 +3,8 @@ import ssl
 import socket
 import logging
 
+from app.services import credentials
+
 logger = logging.getLogger(__name__)
 
 
@@ -69,7 +71,7 @@ class BambuFTP:
                 with open(local_path, "rb") as f:
                     ftp.storbinary(f"STOR {remote_filename}", f)
 
-            logger.info(f"FTP upload OK: {remote_filename} → {self.ip}:/cache/")
+            logger.info(f"FTP upload OK: {remote_filename} → {credentials.mask_address(self.ip)}:/cache/")
             return True
 
         except Exception as e:

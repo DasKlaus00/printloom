@@ -170,9 +170,11 @@ in `TOOLS` (`services/mcp_tools.py`):
 - Was etwas ändert, bekommt `control=True`.
 - `needs` nennt Bereich und Stufe aus `mcp_access.AREAS` (Rechtetabelle auf der Seite KI-Zugriff).
   Streift ein Werkzeug einen zweiten Bereich, lässt es dessen Angaben weg, wenn er gesperrt ist
-  (`_status`). Ein neuer Bereich ist gesperrt, sobald jemand Rechte eingestellt hat.
+  (`_status`). Ein neuer Bereich ist gesperrt, sobald jemand Rechte eingestellt hat; Bereiche in
+  `mcp_access.OPT_IN` sind es immer, bis sie jemand freigibt.
 - Was nur ein Mensch vor der Anlage wissen kann (Greifer leer, Bett leer, Notaus lösen), wird
-  kein Werkzeug. Wann eine KI starten und fortsetzen darf, entscheidet `autofarm._refuse_ai`;
+  kein Werkzeug. `print_now` lässt sich das leere Bett vom Nutzer sagen und lehnt trotzdem ab,
+  solange Printloom selbst einen Druck darauf gebucht hat. Wann eine KI starten und fortsetzen darf, entscheidet `autofarm._refuse_ai`;
   Fehlerklassen gelten als gesperrt, solange sie nicht in `farm_help.NO_LOOK` stehen.
 - Betriebsart und Schlüssel verwaltet `/api/system/ai-access`, nie ein Pfad unter `/api/mcp`:
   Der darf am Proxy von der Anmeldung ausgenommen sein.
@@ -263,6 +265,7 @@ oder Zusagen bricht**, nicht die Menge an Code:
 | `test_echtes_fach.py`    | Höhe nie geraten, nur echte Fächer (nie „1-0“, nie Magazin), keine geratene Plattenquelle, eindeutige Job-IDs |
 | `test_broken_files.py`   | Kaputte Datendatei: nichts wird überschrieben, Start verweigert, Meldung und bewusstes Zurücksetzen |
 | `test_parallel_gruppe.py` | ∥-Gruppen in Reihenfolge mit Abbruch, Hänger nie optional, ⏱ nur für Ungefährliches (gleiche Regel wie der Editor), Startprüfung der Sequenz |
+| `test_farm_stoerungen.py` (mit `farm_simulator.py`) | Ganzer Farm-Zyklus gegen simulierte Anlage: voller Datenträger, Drucker-Neustart, Regal von Hand geändert, kaputter Laufzustand |
 | `test_drucker_sperren.py` / `test_printer_guard.py` | Bett, Kalibrierung, AMS, Direktdruck nur ohne Notaus/Farm und bei frischem, freiem Druckerstatus |
 | `test_online.py`         | OHNE Zustimmung + Schalter geht KEIN Request nach außen |
 | `test_backup.py`         | Backup vollständig; Zugangsdaten nur auf Wunsch, verschlüsselt; Einspielen löscht keine |

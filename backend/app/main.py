@@ -152,6 +152,8 @@ class _NoForeignWrites:
             if (reason == request_guard.UNKNOWN_HOST and host not in _logged_hosts
                     and len(_logged_hosts) < _LOG_HOSTS_MAX):
                 _logged_hosts.add(host)
+                # Die Konsole nennt den Namen (er wird gebraucht), das Support-Log geht an andere.
+                support_log.hide_host(host.rsplit(":", 1)[0])
                 _log.warning("Request to unknown address %r rejected. If this is Printloom's own "
                              "address, add it to PRINTLOOM_ALLOWED_HOSTS.", host)
             if kind == "websocket":

@@ -90,8 +90,17 @@ CLASSES = {
          "confirm_both_empty") + _RESUME_STOP),
     "print_not_started": (
         "Druckstart nicht bestätigt",
-        "Am Drucker nachsehen: Ist der Druck fertig, fortsetzen. Wurde nicht gedruckt, die Farm stoppen.",
+        "Am Drucker nachsehen: Ist der Druck fertig oder gescheitert, fortsetzen. Wurde nicht gedruckt, die Farm stoppen.",
         _RESUME_STOP),
+    "print_lost": (
+        "Druck unterbrochen",
+        "Am Drucker nachsehen: Läuft der Druck weiter oder ist er abgebrochen, fortsetzen. "
+        "Nach einem Abbruch geht es weiter wie bei „Druck fehlgeschlagen“ eingestellt.",
+        _RESUME_STOP),
+    "slot_blocked": (
+        "Kein Platz über dem Ablagefach",
+        "Das genannte Fach räumen und im Regal auf leer stellen, dann fortsetzen.",
+        ("open_rack",) + _RESUME_STOP),
     "all_deferred": (
         "Alle Jobs warten",
         "Passende Spule einlegen oder Fächer räumen. Die Farm prüft alle 30 Sekunden neu.",

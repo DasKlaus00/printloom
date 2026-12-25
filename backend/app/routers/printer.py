@@ -13,6 +13,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 import zipfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -23,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from app.db.database import get_db, SessionLocal
 from app.models.models import Device, PrinterType, UploadedFile
-from app.services import (ams_match, bambu_manager, camera, device_settings, moonraker_printer,
+from app.services import (ams_match, bambu_manager, camera, device_settings, mcp_access, moonraker_printer,
                           print_file, storage)
 from app.services.timestamps import as_aware_iso, now_iso
 from app.services.credentials import scrub
@@ -568,6 +569,28 @@ async def _assert_may_still_start(db: Session, device) -> None:
     grund = _motion_reason(device)
     if grund:
         raise HTTPException(409, grund)
+    mcp_access.check_acting()
+
+
+# Nach dem Startbefehl meldet der Drucker noch einige Sekunden den alten Zustand („frei“).
+DIRECT_SETTLE_S = 30.0
+_direct_until: dict = {}         # device_id → so lange ist ein Direktdruck unterwegs
+
+
+@contextmanager
+def _one_direct_print(device_id: int):
+    """Höchstens ein Direktdruck je Drucker. Das Senden dauert Minuten, und der Drucker gilt
+    solange als frei: Ein zweiter Aufruf (KI-Programme wiederholen nach einem Zeitlimit)
+    überschriebe die Datei und startete doppelt."""
+    if _direct_until.get(device_id, 0.0) > time.monotonic():
+        raise HTTPException(409, "An diesen Drucker wird gerade eine Datei gesendet — einen Moment warten")
+    _direct_until[device_id] = float("inf")
+    try:
+        yield
+    except BaseException:
+        _direct_until.pop(device_id, None)
+        raise
+    _direct_until[device_id] = time.monotonic() + DIRECT_SETTLE_S
 
 
 def _book_direct_print(device):
@@ -583,9 +606,13 @@ def _book_direct_print(device):
     farm = autofarm._farm
     if farm.get("running") and farm.get("bambu_id") not in (None, device.id):
         return lambda: None
-    vorher = farm.get("bed") or "empty"
+    vorher, hinweis = farm.get("bed") or "empty", farm.get("recovery")
     autofarm._set_bed("printing")
     farm["recovery"] = autofarm._load_recovery()
+    if not autofarm._persist_state():
+        # Nach einem Neustart wüsste niemand mehr vom Druck auf dem Bett.
+        farm["bed"], farm["recovery"] = vorher, hinweis
+        raise HTTPException(507, autofarm.STATE_UNSAVED)
 
     def undo():
         autofarm._set_bed(vorher)
@@ -706,6 +733,12 @@ async def send_file_to_printer(device_id: int, file_id: int, use_ams: bool = Tru
     """Datei per FTPS auf den Drucker laden und Druck per MQTT starten.
     `plate`: bei Multi-Plate-.3mf GENAU diese Platte drucken (sonst die erste).
     Snapmaker U1: Moonraker-Upload (nur .gcode), siehe _send_to_moonraker."""
+    with _one_direct_print(device_id):
+        return await _send_direct(device_id, file_id, use_ams, ams_slot, plate, db)
+
+
+async def _send_direct(device_id: int, file_id: int, use_ams: bool, ams_slot: Optional[int],
+                       plate: Optional[int], db: Session) -> dict:
     from app.services import farm_settings
     moon = _moonraker_device(device_id, db)
     if moon is not None:

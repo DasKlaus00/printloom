@@ -4,6 +4,33 @@
 
 export const CHANGELOG = [
   {
+    version: '1.1.98',
+    de: [
+      'KI-Zugriff: Die KI kann jetzt auf Wunsch eine Datei direkt drucken, wie der Knopf „Drucken“ in der Bibliothek, ohne Warteschlange und ohne automatisches Auswerfen. Das Recht „Direkt drucken“ ist ab Werk gesperrt und wird unter „KI-Zugriff“ freigegeben. Die KI fragt dich vorher, ob das Druckbett leer ist. Liegt laut Printloom noch ein Druck darauf, geht es erst weiter, wenn du ihn in Printloom als entnommen bestätigst.',
+      'Sicherer Druckstart: Meldet der Drucker noch den Fehler von davor, gilt er nicht mehr als Fehler des neuen Drucks. Bisher konnte der Arm dann eine leere Platte auswerfen, während der Druck gerade anlief. Die Farm wartet jetzt eine Minute und hält im Zweifel an, bis du nachgesehen hast.',
+      'Farm-Zustand nicht lesbar oder nicht speicherbar (z. B. Datenträger voll): Greifer und Druckbett gelten nicht mehr still als leer. Die Farm startet und fährt erst weiter, wenn gespeichert werden kann und du nachgesehen hast. Bisher konnte der Arm eine neue Platte auf einen fertigen Druck legen.',
+      'Drucker mitten im Druck neu gestartet (Stromausfall): Die Farm hält an und fragt nach. Bisher wartete sie ohne Meldung oder warf ab 90 % den unfertigen Druck aus.',
+      'Regal: Wird während des Drucks ein Fach über dem reservierten belegt, hält die Farm vor dem Einlagern an. Ein Fach „Druckt“ zu leeren erfindet keine leere Platte mehr.',
+      'Notaus kurz nach „Fortsetzen“: Der Drucker wird wieder angehalten, auch wenn der Befehl noch unterwegs war.',
+      'Ein Direktdruck startet nicht mehr doppelt, wenn er zweimal kurz hintereinander ausgelöst wird.',
+      'Eigene Sequenzen: Legt ein Schritt eine Platte ein, die kein erkennbarer Schritt geholt hat, sagt Printloom das jetzt vor dem Start. Bisher hielt die Farm bei jedem Job ohne klare Ursache an.',
+      'Support-Bericht, Diagnose-Paket und Backup: Rechnernamen, IPv6-Adressen und die Adresse eines Bambu-Druckers sind im Bericht und im Diagnose-Paket jetzt immer unkenntlich. Kamera-Passwörter, die als Parameter in der Adresse stehen, gelten als Zugangsdaten und fehlen dort und im normalen Backup.',
+      'Wichtig beim Wechsel von 1.1.84: Das Tempo des Arms kommt nur noch aus dem Drucker-Tab. Wer ihn bisher in Mainsail oder mit einem eigenen M220-Schritt gebremst hat, stellt das Tempo vor dem ersten Lauf dort ein. Eigene Sequenzen, die den Arm mit einer Platte am Greifer referenzieren, starten nicht mehr.',
+    ],
+    en: [
+      'AI access: on request the AI can now print a file directly, like the “Print” button in the library, without queue and without automatic ejecting. The right “Print directly” is locked by default and is allowed under “AI access”. The AI asks you first whether the print bed is empty. If Printloom knows of a print on the bed, it only continues once you confirm in Printloom that it was removed.',
+      'Safer print start: if the printer still reports the previous error, it no longer counts as an error of the new print. Before, the arm could eject an empty plate while the print was just starting. The farm now waits one minute and, if in doubt, pauses until you have checked.',
+      'Farm state unreadable or cannot be saved (e.g. disk full): gripper and print bed no longer silently count as empty. The farm only starts and moves on once saving works and you have checked. Before, the arm could put a new plate on top of a finished print.',
+      'Printer restarted in the middle of a print (power cut): the farm pauses and asks. Before, it waited without a message, or from 90 % on ejected the unfinished print.',
+      'Rack: if a slot above the reserved one gets occupied during the print, the farm pauses before storing. Clearing a slot that is “printing” no longer invents an empty plate.',
+      'Emergency stop right after “Resume”: the printer is paused again, even if the command was still on its way.',
+      'A direct print no longer starts twice when it is triggered twice in quick succession.',
+      'Custom sequences: if a step loads a plate that no recognizable step has picked up, Printloom now says so before the start. Before, the farm paused at every job without a clear cause.',
+      'Support report, diagnostics package and backup: host names, IPv6 addresses and the address of a Bambu printer are now always masked in the report and in the diagnostics package. Camera passwords given as a parameter in the address count as credentials and are left out there and in the normal backup.',
+      'Important when coming from 1.1.84: the speed of the arm now only comes from the Printer tab. If you slowed it down in Mainsail or with your own M220 step, set the speed there before the first run. Custom sequences that home the arm with a plate in the gripper no longer start.',
+    ],
+  },
+  {
     version: '1.1.97',
     de: [
       'KI-Zugriff: Ist „Drucker“ gesperrt, nennen auch die Fehlergründe in Warteschlange und Historie der KI kein geladenes Filament mehr.',

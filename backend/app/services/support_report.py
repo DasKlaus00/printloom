@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 import httpx
 
 from app import paths
-from app.services import support_log
+from app.services import credentials, support_log
 
 logger = logging.getLogger(__name__)
 
@@ -175,7 +175,8 @@ def _probe_bambu(device) -> list:
         out.append(f"    ams: {len(ams)} unit(s), {trays} tray(s), tray_now {(p.get('ams') or {}).get('tray_now')}")
     else:
         out.append("    ams: none reported")
-    for k in ("upgrade_state", "ipcam", "lights_report", "xcam", "net"):
+    # Ohne „net“: Dort steht die Adresse des Druckers als ganze Zahl, die keine Maske erkennt.
+    for k in ("upgrade_state", "ipcam", "lights_report", "xcam"):
         if k in p:
             out.append(f"    {k}: {_short(p.get(k), 400)}")
     out.append(f"    telegram keys ({len(p)}): {', '.join(sorted(p))}")
@@ -196,7 +197,7 @@ async def _device_section(devices: list, farm_id) -> tuple:
         t = _type(d)
         head = [f"  [{d.id}] {d.name!r} — type {t}, model {d.model or 'not set'}"
                 f" ({(printer_models.by_id(d.model) or {}).get('label') or '—'}),"
-                f" address {d.ip_address}:{d.port}, active {d.is_active}"
+                f" address {credentials.mask_address(d.ip_address)}:{d.port}, active {d.is_active}"
                 + (" · FARM PRINTER" if d.id == farm_id else ""),
                 f"    access code set: {bool(d.access_code)} · serial set: {bool(d.serial_number)}"
                 f" · tls {d.use_tls} · mqtt port {d.mqtt_port}"]
