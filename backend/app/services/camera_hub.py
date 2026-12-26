@@ -182,10 +182,17 @@ class FrameHub:
         finally:
             self.release()
 
-    def latest_frame(self, max_age_frames_timeout: float = 3.0) -> Optional[bytes]:
+    def latest_frame(self, max_age_frames_timeout: float = 3.0, fresh: bool = False) -> Optional[bytes]:
         """Aktuelles Frame des laufenden Hubs (für Snapshots) — vermeidet einen
-        zweiten Kamera-Zugriff, der den einzigen Client-Slot stehlen würde."""
+        zweiten Kamera-Zugriff, der den einzigen Client-Slot stehlen würde.
+        `fresh`: nur ein Frame, das nach diesem Aufruf ankommt, sonst ConnectionError."""
         with self.cond:
+            if fresh:
+                seen = self.frame_id
+                self.cond.wait_for(lambda: self.frame_id > seen or self.dead, timeout=_FRAME_TIMEOUT_S)
+                if self.frame_id > seen:
+                    return self.frame
+                raise ConnectionError(self.error or "Kamera-Stream eingefroren (kein Frame)")
             if self.frame is not None and not self.dead:
                 return self.frame
             self.cond.wait_for(lambda: self.frame_id > 0 or self.dead,

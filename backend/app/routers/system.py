@@ -730,13 +730,14 @@ def _backup_files() -> list:
 
 def _data_files() -> list:
     """(Pfad, Schlüssel) — dieselbe Liste wie das Backup, dazu Warteschlange,
-    Online-Einstellungen, Push-Abos und KI-Zugang (gehört nicht ins Backup)."""
+    Online-Einstellungen, Push-Abos, KI-Zugang und Druckbett-Prüfung (nicht im Backup)."""
     from app.routers import autofarm
-    from app.services import mcp_access, online, push
+    from app.services import bed_check, mcp_access, online, push
     return _backup_files() + [(autofarm.QUEUE_PATH, "queue"),
                               (online._settings_file(), "online_settings"),
                               (push.SUBS_PATH, "push_subs"),
-                              (mcp_access.access_file(), "mcp_access")]
+                              (mcp_access.access_file(), "mcp_access"),
+                              (bed_check.store_file(), "bed_check")]
 
 
 # Erwarteter Typ je Datei (None = jedes JSON) und die Vorgabe beim Zurücksetzen.
@@ -761,6 +762,7 @@ def _data_file_rules() -> dict:
         "online_settings": (dict, lambda: {}),
         "push_subs":    (list, lambda: []),
         "mcp_access":   (dict, lambda: {}),       # zurückgesetzt = aus, ohne Schlüssel
+        "bed_check":    (dict, lambda: {}),       # ohne Referenzbild fährt nichts
     }
 
 

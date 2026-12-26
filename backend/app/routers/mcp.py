@@ -21,6 +21,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from app.routers import bed_check
 from app.services import mcp_access, mcp_tools, support_log
 
 router = APIRouter()
@@ -85,6 +86,7 @@ def put_access(body: ModeBody):
         raise HTTPException(400, str(e))
     if out["mode"] != "control":
         _uploads.clear()
+        bed_check.forget()
     logger.info(f"AI access mode: {out['mode']}")
     return out
 
@@ -100,6 +102,7 @@ def put_rights(body: RightsBody):
     except ValueError as e:
         raise HTTPException(400, str(e))
     _uploads.clear()
+    bed_check.forget()
     logger.info("AI access rights: " + ", ".join(f"{r['area']}={r['level']}" for r in out["rights"]))
     return out
 
@@ -109,6 +112,7 @@ def create_key(response: Response):
     """Neuer Schlüssel. Nur diese Antwort enthält ihn, gespeichert ist nur sein Hash."""
     key = mcp_access.new_key()
     _uploads.clear()
+    bed_check.forget()
     logger.info("New AI access key created, the previous one is void")
     response.headers["Cache-Control"] = "no-store"
     return {**mcp_access.public(), "key": key}

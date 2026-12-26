@@ -11,6 +11,7 @@ import { mcpSetup } from '../services/mcpSetup'
 import { useLanguage } from '../services/i18n'
 import { pushToast } from '../services/toast'
 import { AREA_TEXT, LEVELS, effective } from '../services/aiRights'
+import BedCheck from '../components/BedCheck'
 import BusyButton from '../components/BusyButton'
 import GlideTabs from '../components/GlideTabs'
 import HoldButton from '../components/HoldButton'
@@ -145,7 +146,7 @@ export default function AiAccess() {
             ]} />
           {cfg.mode === 'control' && (
             <p className="text-[12px] text-amber-300 bg-amber-500/10 border border-amber-500/40 rounded px-3 py-2">
-              {tr('Die KI kann jetzt Drucke starten und die Farm fahren lassen. Es gelten dieselben Sperren wie in der Oberfläche. Einen Notaus lösen oder bestätigen, dass Greifer und Druckbett leer sind, kannst nur du.')}
+              {tr('Die KI kann jetzt Drucke starten und die Farm fahren lassen. Es gelten dieselben Sperren wie in der Oberfläche. Einen Notaus lösen oder den Greifer als leer bestätigen kannst nur du. Das Druckbett darf sie nur freigeben, wenn du es unten erlaubst.')}
             </p>
           )}
           {cfg.mode !== 'off' && (
@@ -184,6 +185,7 @@ export default function AiAccess() {
     {cfg && cfg.mode !== 'off' && (
       <>
         <RightsTable rights={cfg.rights} mode={cfg.mode} onChange={setRight} />
+        <BedCheck />
         <p className="text-[12px] text-surface-400">
           {tr('Die Rechte gelten für den Zugriff mit dem Schlüssel. Ein KI-Programm, das auf deinem Rechner selbst Befehle ausführt, könnte Printloom im Heimnetz auch ohne Schlüssel ansprechen, solange keine Anmeldung davor sitzt.')}
         </p>

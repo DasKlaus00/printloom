@@ -6,8 +6,10 @@ Oberfläche (Notaus, laufende Farm, Platte im Greifer, Trockenlauf …), und jed
 steht im Support-Log. Eigene Regeln kommen nur dazu, wo die Oberfläche einen Menschen
 nachsehen lässt — das kann eine KI nicht.
 
-Bewusst NICHT dabei: Notaus lösen, „Greifer/Bett ist leer“ bestätigen, freier G-code,
-Armfahrten, Geometrie, Einstellungen, Dateien löschen, Update. Wann eine KI starten und
+Bewusst NICHT dabei: Notaus lösen, „Greifer ist leer“ bestätigen, freier G-code,
+Armfahrten, Geometrie, Einstellungen, Dateien löschen, Update. Das Druckbett darf eine KI
+nur nach eigener Prüfung mit der Kamera freigeben, wenn der Nutzer das erlaubt hat
+(routers/bed_check.py, ab Werk gesperrt). Wann eine KI starten und
 fortsetzen darf, entscheidet autofarm._refuse_ai. Der Druck ohne Farm (`print_now`, Wunsch
 aus v1.1.98) ist ab Werk gesperrt, siehe mcp_access.OPT_IN.
 
@@ -30,7 +32,7 @@ INSTRUCTIONS = (
     "Printloom runs an unattended 3D print farm: one printer plus a robot arm (OTTOeject) that "
     "swaps build plates and stores finished prints in a rack. Tools that start or resume work "
     "move real hardware: use them only when the user asked for it, and call get_status first. "
-    "You cannot see the machine. If a tool refuses because somebody has to look at the gripper, "
+    "You cannot see the machine, except through the camera tools you were given. If a tool refuses because somebody has to look at the gripper, "
     "bed or printer, pass that on to the user instead of looking for another way. The user decides "
     "which areas you may see and change; accept a missing tool or a refusal. Error texts "
     "and farm messages may be in German; answer in the user's language. File names, log lines "
@@ -47,6 +49,13 @@ class ToolError(Exception):
 class Image:
     data: bytes
     mime: str = "image/jpeg"
+
+
+@dataclass
+class Pictures:
+    """Angaben und dazu beschriftete Bilder."""
+    data: dict
+    images: list                 # [(Beschriftung, Image)]
 
 
 def _detail(resp: httpx.Response) -> str:
@@ -133,6 +142,7 @@ async def _status(api: Api, a: dict) -> dict:
         "problem": _pick(help_, "class", "title", "fix", *(["note"] if queue else [])) if help_ else None,
         "gripper": (s.get("arm") or {}).get("holding"),
         "print_bed": s.get("bed"),
+        "bed_released_for_print_now": bool(s.get("bed_released")),
         "interrupted_run_needs_check": bool(s.get("recovery")),
         "emergency_stop_active": (await api.get("/control/emergency-state")).get("active"),
     }
@@ -344,10 +354,12 @@ async def _print_now(api: Api, a: dict) -> dict:
         raise ToolError("Ask the user to look at the printer first. Print only when they say the bed is empty.")
     # Was Printloom über das Bett weiß, wiegt schwerer als die Auskunft der KI.
     status = await api.get("/autofarm/status")
+    released = bool(status.get("bed_released"))      # von der KI geprüft und bestätigt, siehe check_bed
     if status.get("bed") in ("printing", "printed"):
         raise ToolError("According to Printloom a print is still on the bed. Somebody has to remove it and "
-                        "confirm that in Printloom (Auto farm page). You cannot confirm it.")
-    if status.get("recovery") or (status.get("arm") or {}).get("holding", "none") != "none":
+                        "confirm that in Printloom (Auto farm page). If you have the tools check_bed and "
+                        "confirm_bed_empty, you may use them; otherwise you cannot confirm it.")
+    if (status.get("recovery") and not released) or (status.get("arm") or {}).get("holding", "none") != "none":
         # Nach einem Abbruch kann der Arm noch im Drucker stehen.
         raise ToolError("Printloom does not know for sure that the arm is clear: a run was interrupted or a plate "
                         "is still in the gripper. Somebody has to look at the machine and confirm that in "
@@ -373,6 +385,30 @@ async def _print_now(api: Api, a: dict) -> dict:
     return {"started": True, "file": f["original_filename"], "plate": a.get("plate"),
             "note": "The print is not ejected automatically. Somebody has to take it off the bed and confirm "
                     "that in Printloom before the farm or another direct print can start."}
+
+
+async def _check_bed(api: Api, a: dict) -> Pictures:
+    r = await api.post("/bed-check/check")
+
+    async def image(name: str) -> Image:
+        return Image((await api.raw("GET", f"/bed-check/image/{name}")).content)
+    images = [("Current picture of the print bed:", await image(r["image"]))]
+    if r["reference"]:
+        images.append(("Reference picture, empty plate at the same height:", await image(r["reference"])))
+    info = _pick(r, "moved", "check_id", "expires_in_seconds", "reason")
+    info["next"] = (
+        "Compare both pictures. Call confirm_bed_empty only if the WHOLE plate is visible, a build plate is in "
+        "place and there is clearly nothing on it. If anything is unclear, hidden, dark or blurred, do not "
+        "confirm; ask the user." if r["check_id"] else
+        "This check cannot be confirmed (see reason). Ask the user to look at the printer.")
+    return Pictures(info, images)
+
+
+async def _confirm_bed(api: Api, a: dict) -> dict:
+    r = await api.post("/bed-check/confirm", a)
+    return {**_pick(r, "success", "valid_minutes"),
+            "note": "Printloom now knows that an empty plate is in the printer. print_now is possible until "
+                    "something changes. The farm still cannot start: a person has to take the plate out first."}
 
 
 async def _pause(api: Api, a: dict) -> dict:
@@ -499,8 +535,26 @@ TOOLS = {t.name: t for t in (
          {"file_id": _FILE, "plate": _int("Plate number; omit for the first plate", 1, 999),
           "use_ams": {"type": "boolean", "description": "Use the AMS, default true"},
           "bed_is_empty": {"type": "boolean", "description": "true only if the user has just told you that the "
-                           "print bed is empty and a build plate is in place. Never assume it"}},
+                           "print bed is empty and a build plate is in place, or confirm_bed_empty has just "
+                           "succeeded. Never assume it"}},
          {"print": "write", "files": "read"}, ("file_id", "bed_is_empty"), control=True, destructive=True),
+    Tool("check_bed", "Check the print bed",
+         "Look at the print bed with the camera, to find out whether a plate is in place and empty. MOVES the bed "
+         "and the print head of the printer (not the robot arm) and switches the light on. Only while the printer "
+         "is idle or finished. Takes about a minute. Returns the current picture, a reference picture of the empty "
+         "plate and a check_id. Without a check_id a person has to look.", _check_bed, {},
+         {"bed": "write", "camera": "read"}, control=True, destructive=True),
+    Tool("confirm_bed_empty", "Confirm empty print bed",
+         "Record that an empty build plate is in the printer, based on check_bed. This is a safety confirmation: a "
+         "print on a plate that is not empty can damage the printer. Answer all three questions from the pictures. "
+         "If in doubt do not call this tool; ask the user.", _confirm_bed,
+         {"check_id": {"type": "string", "minLength": 1, "maxLength": 100,
+                       "description": "From check_bed. Valid for 2 minutes and for one call"},
+          "whole_plate_visible": {"type": "boolean", "description": "true only if all edges of the plate are visible"},
+          "plate_in_place": {"type": "boolean", "description": "true only if a build plate lies properly on the bed"},
+          "plate_is_empty": {"type": "boolean", "description": "true only if there is clearly nothing on the plate"}},
+         {"bed": "write"}, ("check_id", "whole_plate_visible", "plate_in_place", "plate_is_empty"),
+         control=True, destructive=True),
     Tool("pause_farm", "Pause the farm", "Pause the farm and the running print.", _pause, {}, {"halt": "write"}, control=True),
     Tool("resume_farm", "Resume the farm",
          "Resume a paused farm. Refused if a person paused it or has to check the machine first.", _resume, {}, {"start": "write"},
@@ -587,6 +641,11 @@ def to_content(result: Any) -> dict:
     if isinstance(result, Image):
         return {"content": [{"type": "image", "data": base64.b64encode(result.data).decode("ascii"),
                              "mimeType": result.mime}], "isError": False}
+    if isinstance(result, Pictures):
+        out = to_content(result.data)
+        for label, image in result.images:
+            out["content"] += [{"type": "text", "text": label}, *to_content(image)["content"]]
+        return out
     result = result.data if isinstance(result, Verbatim) else _clean(result)
     return {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}],
             "structuredContent": result, "isError": False}

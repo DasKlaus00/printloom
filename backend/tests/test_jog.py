@@ -36,6 +36,8 @@ class FakeQuery:
 
 
 class FakeDB:
+    def expire_all(self): pass
+
     def __init__(self, device=FakeKlipper()):
         self._d = device
 

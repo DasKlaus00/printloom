@@ -245,13 +245,13 @@ def _single_frame_oneshot(ip: str, access_code: str,
         _end_process(proc)
 
 
-def single_frame(ip: str, access_code: str) -> Optional[bytes]:
+def single_frame(ip: str, access_code: str, fresh: bool = False) -> Optional[bytes]:
     """Ein JPEG-Frame (Snapshots). Läuft gerade ein Hub, wird dessen aktuelles
     Frame genommen (kein zweiter RTSP-Zugriff); sonst kurzer One-Shot-ffmpeg."""
     _raise_if_disabled()
     hub = camera_hub.find_hub(_key(ip, access_code))
     if hub is not None:
-        img = hub.latest_frame()
+        img = hub.latest_frame(fresh=fresh)
         if img:
             return img
     return _single_frame_oneshot(ip, access_code)

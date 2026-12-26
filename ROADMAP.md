@@ -1,6 +1,6 @@
 # Printloom — Roadmap
 
-**Stand: 25.12.2026 (v1.1.100)**
+**Stand: 26.12.2026 (v1.1.101)**
 
 ## Wo Printloom heute steht
 

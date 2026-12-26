@@ -4,6 +4,21 @@
 
 export const CHANGELOG = [
   {
+    version: '1.1.101',
+    de: [
+      'KI-Zugriff: Die KI kann auf Wunsch nachsehen, ob das Druckbett leer ist, und es für einen Direktdruck freigeben (Bambu Lab X1, X1C und X1E). Der Schalter „KI darf das Druckbett freigeben“ ist ab Werk aus. Bestätigt wird nur eine sichtbar leere Platte, jede Bestätigung steht mit Bild und Uhrzeit im Protokoll. Vor dem Start der Farm nimmst du die Platte weiterhin selbst heraus.',
+      'Vorher legst du auf der Seite „KI-Zugriff“ die Prüfhöhe und ein Referenzbild fest. Stell dich dafür an den Drucker, das Bett fährt hoch. Ohne diese Angaben, nach einem Druck vom Display oder aus dem Slicer und bei zu hohen Drucken bleibt das Bett stehen: Dann bekommt die KI nur ein Foto und kann nichts bestätigen.',
+      'Noch nicht an einem echten Drucker erprobt: Bleib bei den ersten Prüfungen daneben. Printloom kann nicht erkennen, ob die KI das Bild richtig beurteilt.',
+      'KI-Zugriff: Hast du den Arm von Hand gefahren, hebt nur noch ein reines „Home“ die Sperre für den Direktdruck auf. Eine eigene Home-Sequenz, die danach weiterfährt, zählt nicht mehr.',
+    ],
+    en: [
+      'AI access: on request the AI can check whether the print bed is empty and release it for a direct print (Bambu Lab X1, X1C and X1E). The switch “AI may release the print bed” is off by default. Only a visibly empty plate is confirmed, and every confirmation is logged with picture and time. Before starting the farm you still take the plate out yourself.',
+      'First set the check height and a reference picture on the “AI access” page. Stand at the printer for this, the bed moves up. Without them, after a print from the display or the slicer, and with prints that are too tall, the bed stays still: the AI then only gets a photo and cannot confirm anything.',
+      'Not yet tried on a real printer: stay next to it for the first checks. Printloom cannot tell whether the AI judges the picture correctly.',
+      'AI access: if you moved the arm by hand, only a plain “Home” lifts the lock for direct printing. A custom home sequence that keeps moving afterwards no longer counts.',
+    ],
+  },
+  {
     version: '1.1.100',
     de: [
       'Sicherheit: Die Server-Bausteine (FastAPI, Starlette, Pydantic, python-multipart) sind auf dem aktuellen Stand. Damit entfallen 33 bekannte Sicherheitsmeldungen zu den alten Versionen. An der Bedienung ändert sich nichts.',

@@ -31,6 +31,7 @@ backend/                 FastAPI (Python 3.11), SQLite + JSON-Dateien unter db/
     control.py           OTTOeject: Bewegung, Geometrie, Notaus-Sperre
     system.py            Version, Update, Backup, Diagnose
     mcp.py               KI-Zugriff: MCP-Protokoll, Schlüssel, Hochlade-Links
+    bed_check.py         Druckbett-Prüfung: Sperren, Fahrt, Bild, Bestätigung
     rack_manager.py …    Regal, Dateien, Projekte, Profile, Filamente, Push
   app/services/          Logik ohne HTTP — hier gehört Neues hin
     bambu_manager.py     EINE persistente MQTT-Verbindung je Drucker
@@ -40,6 +41,7 @@ backend/                 FastAPI (Python 3.11), SQLite + JSON-Dateien unter db/
     rack_store.py        Regal-Datei mit Sperre
     mcp_tools.py         Werkzeuge für KI-Programme (rufen die eigenen Endpunkte auf)
     mcp_access.py        Betriebsart und Schlüssel (nur als Hash gespeichert)
+    bed_check.py         Druckbett-Prüfung: Fahrt berechnen, Druckhöhe, Referenzbild, Protokoll
     credentials.py       Was ist ein Geheimnis, Backup-Verschlüsselung
     updater.py           Update über den Docker-Socket (Helfer-Container)
   tests/                 pytest
@@ -172,15 +174,36 @@ in `TOOLS` (`services/mcp_tools.py`):
   Streift ein Werkzeug einen zweiten Bereich, lässt es dessen Angaben weg, wenn er gesperrt ist
   (`_status`). Ein neuer Bereich ist gesperrt, sobald jemand Rechte eingestellt hat; Bereiche in
   `mcp_access.OPT_IN` sind es immer, bis sie jemand freigibt.
-- Was nur ein Mensch vor der Anlage wissen kann (Greifer leer, Bett leer, Notaus lösen), wird
-  kein Werkzeug. `print_now` lässt sich das leere Bett vom Nutzer sagen und lehnt trotzdem ab,
+- Was nur ein Mensch vor der Anlage wissen kann (Greifer leer, Notaus lösen), wird kein Werkzeug.
+  Einzige Ausnahme ist das Druckbett, wenn der Nutzer es freigibt (siehe unten). `print_now` lässt sich das leere Bett vom Nutzer sagen und lehnt trotzdem ab,
   solange Printloom selbst einen Druck darauf gebucht hat. Wann eine KI starten und fortsetzen darf, entscheidet `autofarm._refuse_ai`;
   Fehlerklassen gelten als gesperrt, solange sie nicht in `farm_help.NO_LOOK` stehen.
 - Betriebsart und Schlüssel verwaltet `/api/system/ai-access`, nie ein Pfad unter `/api/mcp`:
   Der darf am Proxy von der Anmeldung ausgenommen sein.
 - Ausgaben laufen durch `support_log.clean`: Sie gehen an den Anbieter der KI.
 
-Tests: `backend/tests/test_mcp.py`, `frontend/src/services/mcpSetup.test.js`.
+### Druckbett-Prüfung
+
+`check_bed` fährt das Bett auf die Prüfhöhe und liefert Kamerabild, Referenzbild und eine Prüf-ID;
+`confirm_bed_empty` löst sie ein (2 Minuten, einmal). Recht „bed“, ab Werk gesperrt. Nur X1, X1C, X1E.
+
+- Reihenfolge der Fahrt: Bett ganz nach unten, Kopf nach hinten, Bett in Etappen hoch. Nie `G28`.
+- Das Bett fährt nur, wenn die Höhe des letzten Drucks bekannt ist und 20 mm Abstand bleiben. Bekannt
+  heißt: Name und Startzeit gehören zu dem Druck, den Printloom gesendet hat (`is_our_run`), und die
+  Höhe steht im Kopf des Slicers (`print_file.slicer_height`). Sonst gibt es nur ein Foto.
+- Der Drucker-Cache gilt erst nach einem Vollreport auf der laufenden Verbindung
+  (`bambu_manager.steady`, `fresh_report`). Ein Teil-Telegramm nach einem Abriss genügt nicht: Dann
+  steht dort noch der Druck von davor. Ändert sich während der Prüfung irgendetwas, hält das Bett an.
+- `clean` in `bed_print` sagt, ob das Bett vor dem Druck nachweislich frei war. „empty“ oder „plate“
+  allein beweist das nicht, denn einen Druck vom Display bucht Printloom nie. `plate_after` merkt sich
+  deshalb, welcher Druck der letzte war, bevor die Platte hineinkam.
+- Prüfhöhe und Referenzbild legt ein Mensch auf der Seite KI-Zugriff fest. Bis dahin wird die Fahrt nur
+  berechnet und ins Log geschrieben.
+- Bestätigt wird „plate“ (leere Platte liegt), nie „empty“: Sonst legte der Arm eine zweite darauf.
+  Frei ist nur der Direktdruck, 10 Minuten lang und nur, solange sich nichts ändert.
+- Printloom kann nicht prüfen, ob die KI das Bild richtig beurteilt.
+
+Tests: `backend/tests/test_mcp.py`, `backend/tests/test_bed_check.py`, `frontend/src/services/mcpSetup.test.js`.
 
 ## Regeln im Code
 

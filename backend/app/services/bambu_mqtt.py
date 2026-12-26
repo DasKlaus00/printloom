@@ -16,6 +16,10 @@ MQTT_CONNECT_RC = {1: "incorrect protocol version", 2: "invalid client id",
                    5: "not authorised — wrong access code or LAN mode off?"}
 
 
+# Stehen nur im Vollreport zusammen: was der Drucker zuletzt druckte und ob er referenziert ist.
+FULL_REPORT_KEYS = ("gcode_state", "subtask_name", "home_flag")
+
+
 def _deep_merge(a: dict, b: dict) -> dict:
     """Rekursives Merge: b überschreibt a, verschachtelte Dicts werden zusammengeführt.
     Bambu sendet nach 'pushall' einen Vollreport (inkl. 'ams'), danach nur Deltas, die
@@ -41,6 +45,10 @@ class BambuLabMQTT:
         # Wann kam das letzte Telegramm? Ein Cache-Zustand sagt sonst nicht, ob er
         # von eben ist oder von vor einer Stunde (printer_guard braucht frisch).
         self.last_message_ts = None
+        # Kam auf DIESER Verbindung schon ein Vollreport? Sonst kann der Cache noch den Stand
+        # von vor dem Abriss zeigen, auch wenn schon Teil-Telegramme eintrafen.
+        self.synced = False
+        self.full_reports = 0        # gezählt statt gestoppt: Die Uhr von Windows ist zu grob
         self._connected_event = threading.Event()
         # Persistenter Modus (bambu_manager): einmal verbinden, danach hält paho die
         # Verbindung per Auto-Reconnect. `_started` verhindert, dass parallel ein
@@ -289,6 +297,7 @@ class BambuLabMQTT:
         return self.publish_command(command)
 
     def _on_connect(self, client, userdata, flags, rc):
+        self.synced = False
         if rc == 0:
             self.connected = True
             logger.info(f"{getattr(self.device, 'name', '?')}: Bambu Lab MQTT connected to "
@@ -310,6 +319,7 @@ class BambuLabMQTT:
 
     def _on_disconnect(self, client, userdata, rc):
         self.connected = False
+        self.synced = False
         if rc != 0:
             logger.warning(f"{getattr(self.device, 'name', '?')}: unexpected MQTT disconnection: rc={rc}")
 
@@ -343,6 +353,10 @@ class BambuLabMQTT:
                 self.last_message = _deep_merge(self.last_message, payload)
             else:
                 self.last_message = payload
+            p = payload.get("print") if isinstance(payload, dict) else None
+            if isinstance(p, dict) and all(k in p for k in FULL_REPORT_KEYS):
+                self.full_reports += 1
+                self.synced = True
             if "print_progress" in self.callbacks:
                 self.callbacks["print_progress"](self.last_message)   # gemergter Vollzustand
             self._log_state()

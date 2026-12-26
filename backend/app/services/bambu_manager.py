@@ -145,6 +145,28 @@ def status_age(device) -> Optional[float]:
     return None if ts is None else time.monotonic() - ts
 
 
+def steady(device) -> bool:
+    """Zeigt der Cache den Drucker, wie er ist? Verbunden, und seit dem Verbinden kam ein
+    Vollreport. Danach meldet der Drucker jede Änderung von selbst."""
+    c = _clients.get(_key(device))
+    return bool(c and c.connected and getattr(c, "synced", False))
+
+
+def fresh_report(device, wait_s: float = 5.0) -> bool:
+    """Jetzt einen Vollreport holen und abwarten. False = keiner gekommen. Blockiert."""
+    if not ensure(device):
+        return False
+    c, since = get_client(device), time.monotonic()
+    seen = getattr(c, "full_reports", 0)
+    if not c.request_status():
+        return False
+    while not (steady(device) and c.full_reports != seen):
+        if time.monotonic() - since >= wait_s:
+            return False
+        time.sleep(0.1)
+    return True
+
+
 # Älter als das ist ein Telegramm nicht mehr „jetzt": Der Drucker gilt als nicht da.
 STATUS_FRESH_S = 60.0
 
@@ -249,8 +271,10 @@ def publish_command(device, command: dict) -> bool:
     return get_client(device).publish_command(command)
 
 
-def send_gcode(device, gcode: str) -> bool:
-    if not ensure(device):
+def send_gcode(device, gcode: str, reconnect: bool = True) -> bool:
+    """reconnect=False: nur, solange der Cache stimmt (steady). Sonst ginge eine Fahrt nach
+    einem Abriss in einen Druck, der inzwischen am Display gestartet wurde."""
+    if not (ensure(device) if reconnect else steady(device)):
         return False
     return get_client(device).send_gcode(gcode)
 

@@ -85,9 +85,13 @@ def _only_xz(script: str) -> bool:
 _STILL_LINE = re.compile(rf"(?:G9[01]|M400|M220S{_NUM})?", re.IGNORECASE | re.ASCII)
 
 
+def _move_lines(script: str) -> list:
+    lines = ("".join(line.split(";", 1)[0].split()) for line in script.splitlines())
+    return [line for line in lines if not _STILL_LINE.fullmatch(line)]
+
+
 def _moves(script: str) -> bool:
-    return not all(_STILL_LINE.fullmatch("".join(line.split(";", 1)[0].split()))
-                   for line in script.splitlines())
+    return bool(_move_lines(script))
 
 
 def _klipper(db: Session, bewegt: bool = False, greift: bool = True, faehrt: bool = True) -> Device:
@@ -767,6 +771,10 @@ async def jog_ottoeject(request: dict, db: Session = Depends(get_db)):
     except (TypeError, ValueError):
         feed = 1500
     script = f"G90\nG1 {axis.upper()}{target:g} F{feed}\nM400"
+    # Noch einmal prüfen und zählen: Während der Positionsabfrage kann die Farm gestartet, der
+    # Notaus ausgelöst oder „Home“ losgeschickt worden sein.
+    db.expire_all()
+    klipper = _klipper(db, bewegt=True, greift=axis == "y")
     running = await _fire_moonraker_script(f"{_base(klipper)}/printer/gcode/script", script)
     return {"success": True, "axis": axis, "from": round(current, 3), "to": target,
             "running": running}
@@ -809,7 +817,8 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
     from app.routers import autofarm
     stand = autofarm.hand_moves() + 1                  # _send_script zählt diese Fahrt mit
     script, running = await _send_script(db, script)
-    if _motion.canon_op(op) == "home" and "OTTOEJECT_HOME" in script and not running:
+    # Eine selbst geschriebene Referenzfahrt darf danach weiterfahren, auch in den Drucker.
+    if not running and [z.upper() for z in _move_lines(script)] == ["OTTOEJECT_HOME"]:
         autofarm.homed_by_hand(stand)
     return {"success": True, "op": op, "script": script, "running": running}
 

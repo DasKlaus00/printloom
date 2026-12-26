@@ -198,15 +198,23 @@ Do not forward Moonraker's port (7125) to the internet.
 
 1. **AI access** (own page in the sidebar): choose *Read only* or *Read and control*, then *Create key*.
    Below, a table sets for each area whether the AI does not see it, may read it or may also change it.
-   *Print directly* (one file, without queue and automatic ejecting) stays locked until you allow it there.
+   *Print directly* (one file, without queue and automatic ejecting) and *AI may release the print bed* stay locked
+   until you allow them there.
 2. Claude Code: run the command shown there in a terminal, e.g.
    `claude mcp add --transport http --scope user printloom http://<host>:8000/api/mcp --header "Authorization: Bearer <KEY>"`.
    Other programs: Streamable HTTP with the same address and header (the JSON is shown too).
 3. Ask, for example: *“What is the farm doing?”* or *“Upload bracket.gcode.3mf and queue it twice.”*
    or *“Create a folder ‘Brackets’ and move all bracket files into it.”*
 
+**Print bed check** (Bambu Lab X1, X1C, X1E; locked by default): the AI can look at the bed through the
+printer camera, compare it with your reference picture and confirm an empty plate, so that a direct print
+can start. First set the check height and the reference picture on the same page, standing at the printer:
+the bed moves up. Until then, and whenever the height of the last print is not certain, the bed stays
+still, the AI only gets a photo and cannot confirm anything. Every confirmation is logged with its picture.
+Printloom cannot verify that the AI judges the picture correctly.
+
 The AI works through the same checks as the interface. It cannot release an emergency stop,
-confirm that the gripper or bed is empty, resume a pause set by a person, send G-code, move
+confirm that the gripper is empty, resume a pause set by a person, send G-code, move
 the arm by hand, change settings or delete files. Uploading needs an AI program that can run
 `curl` (Claude Code can). Everything the AI reads, including file names, log and camera image,
 goes to the provider of your AI program. The table limits access with the key. An AI program that

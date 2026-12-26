@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import math
 import os
 import re
 import tempfile
@@ -1038,6 +1039,44 @@ def height_gcode(file_path: str) -> dict:
                 "source": "gcode_layer_calc"}
     return {"max_z_mm": round(move_z, 2), "layer_count": layer_count,
             "layer_height_mm": layer_height, "source": "gcode_move_scan"}
+
+
+_RE_TOTAL_Z = re.compile(r'^;\s*(?:max_layer_z|max_z_height)\s*[=:]\s*(.+)$', re.IGNORECASE)
+_RE_Z = re.compile(r'Z(-?\d*\.?\d+)')
+
+
+def slicer_height(path: str, file_type: str, plate=None) -> Optional[float]:
+    """Gesamthöhe, wie der Slicer sie in den Kopf geschrieben hat; None ohne diese Angabe.
+
+    Strenger als object_height: Fürs Regal genügt eine Schätzung, hier fährt danach das Bett
+    hoch. In einer .gcode zählt zusätzlich jede höhere Bahn mit Material (Datei von Hand
+    zusammengefügt oder geändert)."""
+    if file_type == ".3mf":
+        with zipfile.ZipFile(path) as zf, zf.open(plate_gcode_param(path, plate)) as gf:
+            lines = gf.read(HEADER_BYTES).decode("utf-8", errors="ignore").splitlines()
+        heights = [float(m.group(1)) for m in map(_RE_TOTAL_Z.match, lines) if m]
+    else:
+        heights, z, absolute, top = [], 0.0, True, 0.0
+        with open(path, encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                if line.startswith(";"):
+                    m = _RE_TOTAL_Z.match(line.strip())
+                    if m:
+                        heights.append(float(m.group(1)))
+                    continue
+                code = line.split(";", 1)[0].upper()
+                if "G9" in code:
+                    absolute = "G90" in code or (absolute and "G91" not in code)
+                if "Z" in code and (m := _RE_Z.search(code)):
+                    z = float(m.group(1)) if absolute else None      # relativ: unbekannt bis zum nächsten Z
+                if "E" in code and ("X" in code or "Y" in code):
+                    if z is None:
+                        return None
+                    top = max(top, z)
+        if heights:
+            heights.append(top)
+    h = max(heights, default=0.0)
+    return h if math.isfinite(h) and h > 0 else None
 
 
 def with_margin(raw_mm: float, margin_pct: float = 15.0) -> float:

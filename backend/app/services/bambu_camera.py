@@ -174,13 +174,13 @@ def stream(ip: str, access_code: str, read_timeout: float = 15.0) -> Iterator[by
     return hub.frames_iter()
 
 
-def single_frame(ip: str, access_code: str) -> Optional[bytes]:
+def single_frame(ip: str, access_code: str, fresh: bool = False) -> Optional[bytes]:
     """Ein JPEG-Frame (Snapshots). Läuft ein Hub, dessen aktuelles Frame nehmen
     (kein zweiter Client); sonst kurz selbst verbinden, ein Frame lesen, schließen."""
     _raise_if_disabled()
     hub = camera_hub.find_hub(_key(ip, access_code))
     if hub is not None:
-        img = hub.latest_frame()
+        img = hub.latest_frame(fresh=fresh)
         if img:
             return img
     prod = _BambuProducer(ip, access_code)

@@ -250,6 +250,13 @@ export const mcpService = {
   newKey:    ()     => api.post('/system/ai-access/key'),
 }
 
+export const bedCheckService = {
+  get:           ()       => api.get('/bed-check'),
+  photo:         (height) => api.post('/bed-check/photo', { height_mm: height, plate_is_empty: true }, { timeout: 180000 }),
+  saveReference: (image)  => api.post('/bed-check/reference', { image }),
+  imageUrl:      (name)   => withBase(`/api/bed-check/image/${encodeURIComponent(name)}`),
+}
+
 export const onlineService = {
   getSettings:  ()          => api.get('/online/settings'),
   saveSettings: (data)      => api.post('/online/settings', data),

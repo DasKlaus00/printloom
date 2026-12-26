@@ -91,12 +91,13 @@ def stream(device, settings: dict = None):
     return _backend_module(backend).stream(device.ip_address, device.access_code)
 
 
-def single_frame(device, settings: dict = None):
-    """Ein JPEG-Frame (Snapshots) für das passende Backend. None bei „aus"."""
+def single_frame(device, settings: dict = None, fresh: bool = False):
+    """Ein JPEG-Frame (Snapshots) für das passende Backend. None bei „aus".
+    `fresh`: kein zwischengespeichertes Bild einer laufenden Live-Ansicht."""
     backend = resolve_backend(device, settings)
     if backend == NONE:
         return None
-    return _backend_module(backend).single_frame(device.ip_address, device.access_code)
+    return _backend_module(backend).single_frame(device.ip_address, device.access_code, fresh=fresh)
 
 
 def stop_all() -> None:

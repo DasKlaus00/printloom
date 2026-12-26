@@ -584,7 +584,9 @@ def test_ausschalten_gilt_mitten_in_der_sammelanfrage(client, db, monkeypatch):
 
 def test_kein_werkzeug_loest_notaus_oder_bestaetigt():
     """Bewusste Grenze: Das kann nur ein Mensch, der vor der Anlage steht."""
-    names = " ".join(mcp_tools.TOOLS)
+    # Einzige Ausnahme: das Druckbett, nach eigener Prüfung und nur mit Freigabe (test_bed_check).
+    assert "bed" in mcp_access.OPT_IN and mcp_tools.TOOLS["confirm_bed_empty"].needs == {"bed": "write"}
+    names = " ".join(set(mcp_tools.TOOLS) - {"confirm_bed_empty"})
     assert not any(w in names for w in ("release", "confirm", "dismiss", "gcode", "delete", "update"))
 
 
@@ -614,15 +616,15 @@ def test_jedes_werkzeug_haengt_an_einem_recht():
 
 def test_ohne_einstellung_bleibt_alles_wie_bisher(client):
     key = _key()
-    # Nur der Druck ohne Farm braucht immer eine ausdrückliche Freigabe, auch nach einem Update.
-    assert _names(client, key) == set(mcp_tools.TOOLS) - {"print_now"}
-    assert {a for a, x in mcp_access.rights().items() if x == "none"} == {"print"}
+    # Druck ohne Farm und Freigabe des Druckbetts brauchen immer eine ausdrückliche Freigabe, auch nach einem Update.
+    assert _names(client, key) == set(mcp_tools.TOOLS) - {"print_now", "check_bed", "confirm_bed_empty"}
+    assert {a for a, x in mcp_access.rights().items() if x == "none"} == {"print", "bed"}
 
 
 @pytest.mark.parametrize("area", list(mcp_access.AREAS))
 def test_gesperrter_bereich_ist_weg_und_wird_abgelehnt(client, db, area):
     key = _key()
-    _rights(client, print="write")
+    _rights(client, print="write", bed="write")
     assert _rights(client, **{area: "none"})[area] == "none"
     zu = {t.name for t in mcp_tools.TOOLS.values() if area in t.needs}
     assert zu and _names(client, key) == set(mcp_tools.TOOLS) - zu
@@ -807,6 +809,15 @@ def test_sperre_geht_nach_home_von_hand_wieder_auf(client, db, monkeypatch):
         autofarm.refuse_ai_print()
     op("home")
     autofarm.refuse_ai_print()
+    # Eigene Referenzfahrt, die danach weiterfährt oder „Home“ nur im Kommentar nennt.
+    for eigen in ("OTTOEJECT_HOME\nG1 Y300 F3000", "G1 Y300 ; statt OTTOEJECT_HOME"):
+        with monkeypatch.context() as m:
+            m.setattr(control._motion, "build_op", lambda *a, **k: eigen)
+            op("home")
+        with pytest.raises(HTTPException):
+            autofarm.refuse_ai_print()
+        op("home")
+        autofarm.refuse_ai_print()
     # Eine zweite Fahrt, während „Home“ noch läuft: Danach steht der Arm woanders.
     stand = autofarm.hand_moves()
     autofarm.hand_move()
@@ -817,6 +828,57 @@ def test_sperre_geht_nach_home_von_hand_wieder_auf(client, db, monkeypatch):
     # Magazin leer geht den Direktdruck nichts an.
     monkeypatch.setitem(autofarm._farm, "error_class", "magazine_empty")
     autofarm.refuse_ai_print()
+
+
+@pytest.mark.parametrize("home_endet", ["vor dem Senden der Handfahrt", "nach der Handfahrt"])
+def test_handfahrt_aus_zweitem_tab_waehrend_home_bleibt_bekannt(db, monkeypatch, home_endet):
+    """Tab 1 schickt „Home“, Tab 2 fährt von Hand: Egal, was zuerst fertig ist, die Lage
+    des Arms bleibt danach ungeklärt."""
+    from app.routers import control
+    from fastapi import HTTPException
+    gesendet = []
+
+    async def home():
+        return await control.execute_macro(control.MacroExecutionRequest(macro_name="OTTOEJECT_HOME"), db)
+
+    async def jog():
+        return await control.jog_ottoeject({"axis": "x", "delta": 5}, db)
+
+    class Moon:
+        def __init__(self, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, **kw):
+            # Die Handfahrt hat sich schon angemeldet und liest die Position: jetzt kommt „Home“.
+            if home_endet.startswith("vor"):
+                assert (await home()).success
+                assert autofarm._farm["hand_moved"] is False
+            return httpx.Response(200, json={"result": {"status": {"toolhead": {
+                "position": [100.0, 100.0, 100.0, 0.0], "homed_axes": "xyz"}}}})
+
+        async def post(self, url, json=None):
+            gesendet.append(json["script"])
+            # „Home“ läuft noch: Währenddessen kommt die ganze Handfahrt.
+            if home_endet.startswith("nach") and "OTTOEJECT_HOME" in json["script"]:
+                assert (await jog())["success"]
+            return httpx.Response(200, json={"result": "ok"})
+    monkeypatch.setattr(control.httpx, "AsyncClient", Moon)
+    monkeypatch.setattr(autofarm, "_persist_state", lambda: True)
+    monkeypatch.setitem(autofarm._farm, "needs_home", True)
+    _arm(db)
+
+    asyncio.run(jog() if home_endet.startswith("vor") else home())
+    assert any("OTTOEJECT_HOME" in s for s in gesendet) and any("G1 X105" in s for s in gesendet)
+    assert autofarm._farm["hand_moved"] is True
+    monkeypatch.setattr(mcp_access, "is_acting", lambda: True)
+    with pytest.raises(HTTPException):
+        autofarm.refuse_ai_print()
 
 
 def test_json_ohne_content_type_und_null_gehen_weiter(client, db):

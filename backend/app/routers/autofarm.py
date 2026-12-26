@@ -14,6 +14,7 @@ import threading
 import time as _time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import List, Literal, Optional
 
 import httpx
@@ -30,7 +31,7 @@ from app.services.timestamps import aware_iso, as_aware, as_aware_iso, now_iso
 from app.services.farm_history import read as _read_history, record as _record_duration
 from app.services.homing_3mf import build_homing_3mf as _build_homing_3mf
 from app.services.homing_3mf import homing_gcode_klipper as _homing_gcode_klipper
-from app.services import crash_check, farm_help, print_file, printer_guard, rack_store, storage
+from app.services import bed_check, crash_check, farm_help, print_file, printer_guard, rack_store, storage
 from app.services import geometry_check as _geometry_check
 from app.services import ottoeject_motion as _motion
 from app.services import rack_logic as _rack_logic
@@ -110,6 +111,13 @@ _farm: dict = {
     # und legte nach einem übersprungenen oder fehlgeschlagenen Job eine Platte auf
     # die alte. Gebucht von _book_op, _do_send_file und _wait_print.
     "bed":              "empty",
+    # Zuletzt von Printloom gestarteter Druck: {"name", "height_mm", "device_id", "sent_at",
+    # "clean"} (note_bed_print). Höhe None = unbekannt. Danach richtet sich, wie hoch die
+    # Druckbett-Prüfung das Bett fahren darf.
+    "bed_print":        None,
+    # Der letzte Druck, bevor zuletzt eine leere Platte in den Drucker kam (bed_check.run_id).
+    # Keine Uhrzeit: Die Uhren von Server und Drucker können auseinandergehen oder springen.
+    "plate_after":      None,
     # Nach Notaus/Abbruch ist die Position unbekannt → vor der nächsten Bewegung homen.
     "needs_home":       False,
     # Von Hand gefahren: Klipper kennt die Position, Printloom nicht, ob der Arm im Drucker
@@ -378,6 +386,8 @@ def _persist_state() -> bool:
             "step_label":     _farm.get("seq_step_label") or "",
             "arm":            _farm.get("arm") or dict(_ARM_EMPTY),
             "bed":            _farm.get("bed") or "empty",
+            "bed_print":      _farm.get("bed_print"),
+            "plate_after":    _farm.get("plate_after"),
             "needs_home":     bool(_farm.get("needs_home")),
             "hand_moved":     bool(_farm.get("hand_moved")),
             "paused_by":      _farm.get("paused_by"),
@@ -398,12 +408,23 @@ def _clear_state():
         # nächste leere Platte liegen.
         storage.write_json(STATE_PATH, {"running": False, "arm": dict(_ARM_EMPTY),
                                         "bed": _farm.get("bed") or "empty",
+                                        "bed_print": _farm.get("bed_print"),
+                                        "plate_after": _farm.get("plate_after"),
                                         "paused_by": _farm.get("paused_by"),
                                         "storing": _farm.get("_storing"),
                                         "hand_moved": bool(_farm.get("hand_moved")),
                                         "needs_home": bool(_farm.get("needs_home"))})
     except Exception as e:
         logger.warning(f"farm state clear failed: {e}")
+
+
+def _clean_bed_print(s: dict) -> None:
+    """Beschädigte Angaben zum letzten Druck gelten als unbekannt (auch NaN: Damit ließe sich
+    der Status nicht mehr als JSON ausgeben)."""
+    after = s.get("plate_after")
+    s["bed_print"] = bed_check.valid_booking(s.get("bed_print"))
+    s["plate_after"] = after if isinstance(after, list) and len(after) == 3 and bed_check.run_id(
+        after[0], {"print": {"subtask_name": after[1], "gcode_start_time": after[2]}}) == after else None
 
 
 def _load_recovery() -> dict | None:
@@ -423,18 +444,59 @@ def _load_recovery() -> dict | None:
     s["arm"] = arm
     if (s.get("bed") or "empty") not in BED_STATES:
         s["bed"] = "printing"
+    _clean_bed_print(s)
     if (not s.get("running") and arm.get("holding", "none") == "none"
             and (s.get("bed") or "empty") == "empty" and not s.get("storing")):
         return None
     return s
 
 
-def _set_bed(state: str) -> None:
-    """Druckbett-Merker setzen und mitschreiben."""
+def _set_bed(state: str) -> bool:
+    """Druckbett-Merker setzen und mitschreiben. False: nicht gespeichert."""
     if state not in BED_STATES:
         raise ValueError(f"Unbekannter Bett-Zustand {state!r}")
+    global _bed_changes
+    _bed_changes += 1
+    _farm.pop("_bed_release", None)      # eine Freigabe durch die KI gilt nur bis hier
     _farm["bed"] = state
-    _persist_state()
+    return _persist_state()
+
+
+_bed_changes = 0
+
+
+def bed_changes() -> int:
+    """Zahl der Buchungen am Druckbett: So fällt auch auf, was hin und zurück gebucht wurde."""
+    return _bed_changes
+
+
+def _note_plate(device_id) -> None:
+    """Eben kam eine leere Platte in den Drucker, oder die KI hat sie gesehen. Nur dann
+    aufrufen, nie beim Zurückbuchen."""
+    dev = SimpleNamespace(id=device_id)
+    _farm["plate_after"] = (bed_check.run_id(device_id, bambu_manager.last_status(dev))
+                            if device_id is not None and bambu_manager.steady(dev) else None)
+
+
+def note_bed_print(device, name: str, height_mm: Optional[float]) -> None:
+    """Vor dem Startbefehl: was gleich gedruckt wird. Lag laut Buchung noch ein Druck auf dem
+    Bett, zählt der höhere von beiden, und eine unbekannte Höhe bleibt unbekannt.
+
+    `clean`: War das Bett davor nachweislich frei? Ein Druck vom Display wird nie gebucht;
+    war er der letzte, ist „empty“ kein Beweis, und „plate“ nur, wenn die Platte erst nach
+    seinem Start eingelegt oder gesehen wurde."""
+    # Nur ein Status, der sicher den letzten Druck zeigt (nach einem Abriss sonst den davor).
+    alt = _farm.get("bed_print")
+    status = bambu_manager.last_status(device) if bambu_manager.steady(device) else None
+    bed, unser = _farm.get("bed") or "empty", bed_check.is_our_run(alt, device.id, status)
+    clean = unser or (
+        bed == "plate" and _farm.get("plate_after") is not None
+        and bed_check.run_id(device.id, status) == _farm["plate_after"])
+    if bed in ("printing", "printed"):
+        vorher = bed_check.last_height(alt, device.id, status)
+        height_mm = max(height_mm, vorher) if height_mm and vorher else None
+    _farm["bed_print"] = {"name": name, "height_mm": height_mm, "device_id": device.id,
+                          "sent_at": _time.time(), "clean": clean}
 
 
 def _set_arm(holding: str, from_slot: str = "", job_id=None):
@@ -560,6 +622,11 @@ def _record_hms(code: str, severity: str, text: str, action: str = ""):
         logger.warning(f"hms history write failed: {e}")
 
 
+def _load_bed_print(s: dict) -> None:
+    _clean_bed_print(s)
+    _farm["bed_print"], _farm["plate_after"] = s["bed_print"], s["plate_after"]
+
+
 def _init_recovery():
     """Beim Start des Backends prüfen, ob ein Lauf unterbrochen wurde (Neustart,
     Update, Absturz). Das Ergebnis landet in _farm["recovery"] und wird der UI
@@ -570,6 +637,7 @@ def _init_recovery():
         # Auch ohne Platte: Nach einem Hänger ist die Lage des Arms weiter unbekannt, und
         # die Pause eines Menschen darf eine KI nicht über einen Neustart umgehen.
         s = storage.read_json(STATE_PATH, {}) or {}
+        _load_bed_print(s)
         _farm["needs_home"] = bool(s.get("needs_home"))
         _farm["hand_moved"] = bool(s.get("hand_moved"))
         _farm["paused_by"] = "user" if s.get("paused_by") == "user" else None
@@ -579,6 +647,7 @@ def _init_recovery():
     _farm["recovery"] = rec
     _farm["arm"] = rec.get("arm") or dict(_ARM_EMPTY)
     _farm["bed"] = rec.get("bed") or "empty"
+    _load_bed_print(rec)
     _farm["needs_home"] = True      # Position nach dem Abbruch unbekannt
     logger.warning("Interrupted farm run found: %s (step: %s)",
                    rec.get("job_name") or "?", rec.get("step_label") or "?")
@@ -964,14 +1033,15 @@ def _needs_look() -> bool:
     return bool(_farm.get("paused") and cls and cls not in farm_help.NO_LOOK)
 
 
-def _refuse_ai(what: str, magazin: bool = True) -> None:
+def _refuse_ai(what: str, magazin: bool = True, bett_offen: bool = False) -> None:
     """Eine KI sieht die Anlage nicht: Sie hebt weder die Pause eines Menschen auf noch
     einen Halt, nach dem jemand nachsehen muss. Hier und nicht im Werkzeug, damit zwischen
-    Prüfen und Handeln nichts passieren kann."""
+    Prüfen und Handeln nichts passieren kann.
+    `bett_offen`: Dass nur noch das Druckbett ungeklärt ist, hält hier nicht auf."""
     if _farm.get("paused_by") == "user":
         raise HTTPException(409, f"{what} abgelehnt: Ein Mensch hat die Farm pausiert — "
                                  "nur er macht in Printloom weiter")
-    if _farm.get("recovery"):
+    if _farm.get("recovery") and not (bett_offen and _only_bed_open()):
         raise HTTPException(409, f"{what} abgelehnt: Ein Lauf wurde unterbrochen — erst muss jemand "
                                  "nachsehen und den Hinweis in Printloom bestätigen")
     if _farm.get("paused") and _farm.get("needs_home"):
@@ -981,6 +1051,11 @@ def _refuse_ai(what: str, magazin: bool = True) -> None:
     cls = help_["class"] if help_ else _farm.get("error_class")
     if magazin and cls == "magazine_empty" and _magazine_count() <= 0:
         raise HTTPException(409, f"{what} abgelehnt: Es sind noch keine leeren Platten eingetragen")
+    if cls == "bed_unknown" and bett_offen and not _farm.get("running"):
+        # Die Karte zeigt „Druckbett“ auch dann, wenn die Farm aus einem anderen Grund steht.
+        cls = _farm.get("error_class")
+        cls = None if cls == "bed_unknown" else cls
+        help_ = _help_for_class(cls, True)
     if cls and cls not in farm_help.NO_LOOK:
         # Nie der rohe Fehlertext: Er kann nennen, was der Nutzer für die KI gesperrt hat.
         grund = f"{help_['title']}. {help_['fix']}" if help_ else f"Grund: {cls}"
@@ -1035,18 +1110,83 @@ def homed_by_hand(stand: int) -> None:
         _persist_state()
 
 
-def refuse_ai_print() -> None:
+def refuse_ai_print(device_id=None) -> None:
     """Direktdruck durch eine KI: dieselben Sperren wie beim Start der Farm, dazu bekannte
     Lage von Arm und Bett. Nach einem Stopp oder Notaus kann der Arm noch im Drucker stehen."""
     if not mcp_access.is_acting():
         return
-    _refuse_ai(AI_PRINT, magazin=False)
-    if _plate_left():
+    frei = bed_released(device_id)
+    _refuse_ai(AI_PRINT, magazin=False, bett_offen=frei)
+    if _plate_left() and not frei:
         raise HTTPException(409, AI_PRINT_REFUSED + "Auf dem Druckbett oder am Greifer liegt noch eine Platte — erst "
                                  "muss jemand nachsehen und das in Printloom bestätigen")
     if (_farm.get("needs_home") or _farm.get("hand_moved")) and _has_arm():
+        if _farm.get("recovery"):
+            raise HTTPException(409, AI_PRINT_REFUSED + ACK_THEN_HOME)
         raise HTTPException(409, AI_PRINT_REFUSED + "Die Lage des Arms ist nicht geklärt — erst muss jemand an der "
                                  "Anlage nachsehen und den OTTOeject referenzieren (Steuerung → Home)")
+
+
+AI_BED = "Druckbett-Prüfung"
+AI_BED_RELEASE_S = 600           # so lange darf eine KI nach ihrer Bestätigung direkt drucken
+
+
+def _only_bed_open() -> bool:
+    """Ist vom letzten Stand nur das Druckbett offen (fertiger Direktdruck, Ende der Farm)?
+    Ein mitten in der Bewegung unterbrochener Lauf ist es nicht."""
+    rec = _farm.get("recovery")
+    return (isinstance(rec, dict) and not rec.get("running") and not rec.get("storing")
+            and isinstance(rec.get("arm"), dict) and rec["arm"].get("holding") == "none"
+            and rec.get("bed") in BED_STATES)
+
+
+ACK_THEN_HOME = ("Die Lage des Arms ist nicht geklärt — erst muss jemand an der Anlage nachsehen, den Hinweis "
+                 "auf der Seite Auto Farm bestätigen und den OTTOeject referenzieren (Steuerung → Home)")
+
+
+def refuse_ai_bed() -> None:
+    """Darf eine KI das Druckbett prüfen oder bestätigen? Nur, wenn sonst nichts offen ist:
+    Greifer leer, Lage des Arms bekannt, keine Störung, keine Pause eines Menschen."""
+    _refuse_ai(AI_BED, magazin=False, bett_offen=True)
+    assert_arm_clear()
+
+
+def assert_arm_clear() -> None:
+    """Vor einer Bettfahrt, auch eines Menschen: Steht der Arm im Drucker, träfe ihn das Bett."""
+    if (_farm.get("arm") or {}).get("holding", "none") != "none":
+        raise HTTPException(409, f"{AI_BED} abgelehnt: Der Greifer ist laut Printloom nicht leer — erst muss "
+                                 "jemand nachsehen und das in Printloom bestätigen")
+    if (_farm.get("needs_home") or _farm.get("hand_moved")) and _has_arm():
+        if _farm.get("recovery"):
+            raise HTTPException(409, f"{AI_BED} abgelehnt: {ACK_THEN_HOME}")
+        raise HTTPException(409, f"{AI_BED} abgelehnt: Die Lage des Arms ist nicht geklärt — erst muss jemand an "
+                                 "der Anlage nachsehen und den OTTOeject referenzieren (Steuerung → Home)")
+
+
+def confirm_plate_by_ai(device_id, stamp) -> None:
+    """Eine KI hat gesehen: leere Platte im Drucker. Gebucht als „plate“, nicht „empty“ —
+    sonst legte der Arm beim nächsten Farmstart eine zweite Platte darauf. Frei ist damit
+    nur der Direktdruck, und nur solange `stamp()` denselben Zustand liefert."""
+    vorher, seit = _farm.get("bed") or "empty", _farm.get("plate_after")
+    _note_plate(device_id)
+    if _set_bed("plate") is False:           # einmal speichern: Danach gilt es, oder es gilt nicht
+        _farm["bed"], _farm["plate_after"] = vorher, seit
+        raise HTTPException(507, STATE_UNSAVED)
+    _farm["recovery"] = _load_recovery()
+    _farm["_bed_release"] = {"device_id": device_id, "until": _time.monotonic() + AI_BED_RELEASE_S, "stamp": stamp, "was": stamp()}
+    _log("✓ von KI bestätigt — eine leere Platte liegt im Drucker (Bild unter KI-Zugriff)",
+         en="✓ confirmed by AI — an empty plate is in the printer (picture under AI access)")
+
+
+def bed_released(device_id=None) -> bool:
+    """Gilt die Bestätigung der KI noch? Jede Buchung am Bett, jede Handfahrt, jeder andere
+    Druckerzustand und ein entzogenes Recht beenden sie."""
+    rel = _farm.get("_bed_release")
+    if rel and device_id is not None and rel["device_id"] != device_id:
+        return False
+    return bool(rel and _farm.get("bed") == "plate" and _time.monotonic() < rel["until"]
+                and bambu_manager.steady(SimpleNamespace(id=rel["device_id"]))
+                and rel["stamp"]() == rel["was"])
 
 
 def _stop_propagated() -> None:
@@ -1328,6 +1468,9 @@ def motion_owner(include_paused: bool = False, ignore_farm: bool = False) -> Opt
     den Drucker: Dort kann der Arm noch im Bauraum stehen (include_paused=True)."""
     if _farm.get("_returning"):
         return "Eine Platte wird gerade zurückgelegt — bitte warten"
+    pruefung = _farm.get("_bed_check")       # True, nach einem Abbruch die Zeit, zu der das Bett steht
+    if pruefung is True or (pruefung and _time.monotonic() < pruefung):
+        return "Das Druckbett wird gerade geprüft — bitte warten"
     if maintenance_reason():
         return f"{maintenance_reason()} — bitte warten"
     if _stress.get("running") or (_stress_task is not None and not _stress_task.done()):
@@ -1639,11 +1782,12 @@ async def _do_send_file(job: dict, device: Device, use_ams: bool, book_bed: bool
         raise RuntimeError("FTP-Upload fehlgeschlagen")
     _log(f"Plate-GCode: {plate_param or 'n/a'}", en=f"Plate G-code: {plate_param or 'n/a'}")
 
+    height = await loop.run_in_executor(None, bed_check.file_height, file.file_path, file.file_type, job.get("plate"))
     await asyncio.sleep(5)
     # Kam während des Uploads Stopp oder Notaus, geht kein Druckstart mehr raus.
     _assert_may_command_printer("Druck starten")
     if book_bed:
-        _note_sent_print(job, device, print_name)
+        _note_sent_print(job, device, print_name, height)
     ok = await loop.run_in_executor(
         bambu_manager.executor,
         lambda: bambu_manager.start_print(device, print_name, use_ams=use_ams,
@@ -2716,8 +2860,12 @@ async def _stop_print_for_skip() -> None:
 FINISH_GRACE_S = 60.0
 
 
-def _note_sent_print(job: dict, device, name: str) -> None:
+def _note_sent_print(job: dict, device, name: str, height_mm: Optional[float] = None) -> None:
     """Vor dem Startbefehl merken, was gesendet wird und was der Drucker davor meldete."""
+    note_bed_print(device, name, height_mm)
+    # Vor dem Start speichern: Nach einem Neustart gälte sonst die Höhe des vorigen Drucks.
+    if _persist_state() is False:
+        raise RuntimeError(STATE_UNSAVED)
     raw = printer_link.last_status(device) or {}
     _farm["_sent_print"] = {"job_id": job.get("id"), "name": name,
                             "before": (raw.get("print") or {}).get("subtask_name")}
@@ -3544,6 +3692,7 @@ def _book_op(op: Optional[str], job: dict, rack=None, slot=None) -> None:
     elif op in ("place", "load"):
         # Leere Platte ist im Drucker abgesetzt → Arm frei, auf dem Bett liegt sie.
         _set_arm("none")
+        _note_plate(_farm.get("bambu_id"))
         _set_bed("plate")
 
 
@@ -5175,12 +5324,13 @@ def _validate_sequences(seq_data: dict) -> list:
     return problems
 
 
-async def _assert_arm_idle_for_start() -> None:
+async def _assert_arm_idle_for_start(strict: bool = False) -> None:
     """Start nur, wenn der OTTOeject gerade nichts ausführt. Handfahrten (Drucker-Tab,
     Joggen, Makro) laufen an arm_access vorbei; ein Start währenddessen reihte den
     ersten Griff hinter die Handfahrt ein, und er begann an deren Endposition. Klipper
     meldet „Printing", solange es G-code abarbeitet. Nicht erreichbar: nicht sperren,
-    die erste Bewegung meldet den Fehler selbst."""
+    die erste Bewegung meldet den Fehler selbst. `strict`: Ohne Antwort wird gesperrt, für
+    Bettfahrten — sie merken nichts von einem Arm im Drucker."""
     db = SessionLocal()
     try:
         klipper = db.query(Device).filter(Device.device_type == PrinterType.KLIPPER).first()
@@ -5195,7 +5345,9 @@ async def _assert_arm_idle_for_start() -> None:
         state = (((r.json().get("result") or {}).get("status") or {}).get("idle_timeout") or {}).get("state")
     except (httpx.HTTPError, ValueError, AttributeError) as e:
         logger.info(f"Klipper state before start not readable: {e}")
-        return
+        state = None
+    if strict and not state:
+        raise HTTPException(409, "OTTOeject antwortet nicht — ob der Arm steht, ist unbekannt")
     if state == "Printing":
         raise HTTPException(409, "OTTOeject fährt gerade (Handfahrt) — warten, bis die Bewegung fertig ist")
 
@@ -5901,6 +6053,11 @@ def _public_status() -> dict:
     data["deferred_count"] = sum(1 for j in _farm["jobs"]
                                  if j.get("status") == "pending" and j.get("deferred"))
     data["error_help"] = _error_help()
+    try:
+        data["bed_released"] = bed_released()
+    except storage.BrokenFile as e:        # eine kaputte Rechte-Datei hält die Anzeige nicht auf
+        logger.warning(f"bed release not readable: {e}")
+        data["bed_released"] = False
     return data
 
 

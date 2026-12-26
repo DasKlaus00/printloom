@@ -37,6 +37,7 @@ AREAS = {
     "halt":    ("none", "write"),
     "start":   ("none", "write"),
     "print":   ("none", "write"),
+    "bed":     ("none", "write"),
     "queue":   ("none", "read", "write"),
     "files":   ("none", "read", "write"),
     "upload":  ("none", "write"),
@@ -68,8 +69,8 @@ def mode() -> str:
 
 
 # Nur mit ausdrücklicher Freigabe, auch ohne eingestellte Rechte: Ein Druck ohne Farm setzt
-# voraus, dass jemand das Druckbett angesehen hat.
-OPT_IN = ("print",)
+# voraus, dass jemand das Druckbett angesehen hat. Mit „bed“ darf das eine KI sein.
+OPT_IN = ("print", "bed")
 
 
 def _rights(data: dict) -> dict:

@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from app.db.database import get_db, SessionLocal
 from app.models.models import Device, PrinterType, UploadedFile
-from app.services import (ams_match, bambu_manager, camera, device_settings, mcp_access, moonraker_printer,
+from app.services import (ams_match, bambu_manager, bed_check, camera, device_settings, mcp_access, moonraker_printer,
                           print_file, storage)
 from app.services.timestamps import as_aware_iso, now_iso
 from app.services.credentials import scrub
@@ -537,7 +537,8 @@ async def _assert_printer_may_move(db: Session, device, allow_pause: bool = Fals
         raise HTTPException(409, grund)
     loop = asyncio.get_running_loop()
     state = await loop.run_in_executor(bambu_manager.executor, printer_guard.live_state, device)
-    grund = printer_guard.busy_reason(state, allow_pause=allow_pause)
+    # Die Abfrage dauert Sekunden: Inzwischen kann etwas anderes losgefahren sein.
+    grund = printer_guard.busy_reason(state, allow_pause=allow_pause) or _motion_reason(device, allow_pause)
     if grund:
         raise HTTPException(409, grund)
 
@@ -569,12 +570,29 @@ async def _assert_may_still_start(db: Session, device) -> None:
     grund = _motion_reason(device)
     if grund:
         raise HTTPException(409, grund)
-    autofarm.refuse_ai_print()       # während des Sendens kann jemand gestoppt oder pausiert haben
+    autofarm.refuse_ai_print(device.id)       # während des Sendens kann jemand gestoppt oder pausiert haben
     mcp_access.check_acting()
 
 
 # Nach dem Startbefehl meldet der Drucker noch einige Sekunden den alten Zustand („frei“).
 DIRECT_SETTLE_S = 30.0
+MOVE_SETTLE_S = 120.0
+_moved_at: dict = {}             # device_id → letzter Fahrbefehl von Hand (G-code, Kalibrierung, AMS)
+
+
+def note_move(device_id) -> None:
+    _moved_at[device_id] = time.monotonic()
+
+
+def moved_recently(device_id) -> bool:
+    """Arbeitet der Drucker vielleicht noch an einem Befehl? Bei G-code meldet er weiter IDLE."""
+    from app.routers import autofarm
+    last = [_moved_at.get(device_id)]
+    if autofarm._farm.get("bambu_id") == device_id:
+        last.append(autofarm._farm.get("_last_gcode_time"))
+    return any(t is not None and time.monotonic() - t < MOVE_SETTLE_S for t in last)
+
+
 _direct_until: dict = {}         # device_id → so lange ist ein Direktdruck unterwegs
 
 
@@ -594,7 +612,7 @@ def _one_direct_print(device_id: int):
     _direct_until[device_id] = time.monotonic() + DIRECT_SETTLE_S
 
 
-def _book_direct_print(device):
+def _book_direct_print(device, name: str = "", height_mm: Optional[float] = None):
     """Der Direktdruck belegt das Druckbett. Ohne diese Buchung startete die Farm danach
     und legte die nächste Platte auf den fertigen Druck (bis v1.1.46).
 
@@ -607,15 +625,17 @@ def _book_direct_print(device):
     farm = autofarm._farm
     if farm.get("running") and farm.get("bambu_id") not in (None, device.id):
         return lambda: None
-    vorher, hinweis = farm.get("bed") or "empty", farm.get("recovery")
+    vorher, hinweis, druck = farm.get("bed") or "empty", farm.get("recovery"), farm.get("bed_print")
+    autofarm.note_bed_print(device, name, height_mm)
     autofarm._set_bed("printing")
     farm["recovery"] = autofarm._load_recovery()
     if not autofarm._persist_state():
         # Nach einem Neustart wüsste niemand mehr vom Druck auf dem Bett.
-        farm["bed"], farm["recovery"] = vorher, hinweis
+        farm["bed"], farm["recovery"], farm["bed_print"] = vorher, hinweis, druck
         raise HTTPException(507, autofarm.STATE_UNSAVED)
 
     def undo():
+        farm["bed_print"] = druck
         autofarm._set_bed(vorher)
         farm["recovery"] = autofarm._load_recovery()
     return undo
@@ -742,7 +762,7 @@ async def _send_direct(device_id: int, file_id: int, use_ams: bool, ams_slot: Op
                        plate: Optional[int], db: Session) -> dict:
     from app.routers import autofarm
     from app.services import farm_settings
-    autofarm.refuse_ai_print()
+    autofarm.refuse_ai_print(device_id)
     moon = _moonraker_device(device_id, db)
     if moon is not None:
         return await _send_to_moonraker(moon, file_id, db)
@@ -848,6 +868,8 @@ async def _send_direct(device_id: int, file_id: int, use_ams: bool, ams_slot: Op
         raise HTTPException(status_code=502, detail="FTP-Upload zum Drucker fehlgeschlagen")
     _diag_add(sess, "FTP-Upload", [f"Dateiname: {print_name}", "OK"])
 
+    height = await loop.run_in_executor(None, bed_check.file_height, file.file_path, file.file_type, plate)
+
     # ── Druckstart (über die persistente Verbindung) ─────────────
     await asyncio.sleep(3)
     try:
@@ -857,7 +879,7 @@ async def _send_direct(device_id: int, file_id: int, use_ams: bool, ams_slot: Op
         _diag_finish(sess, "error")
         raise
     # MQTT kennt keine Ablehnung: Ohne Quittung bleibt offen, ob der Druck läuft.
-    _book_direct_print(device)
+    _book_direct_print(device, print_name, height)
     print_ok = await loop.run_in_executor(
         bambu_manager.executor,
         lambda: bambu_manager.start_print(device, print_name, use_ams=use_ams,
@@ -904,6 +926,7 @@ async def send_gcode(device_id: int, gcode: str, db: Session = Depends(get_db)):
     loop = asyncio.get_running_loop()
 
     # Über die persistente Verbindung (bambu_manager) senden — kein eigener Connect.
+    note_move(device.id)
     ok = await loop.run_in_executor(bambu_manager.executor, bambu_manager.send_gcode, device, gcode)
     await asyncio.sleep(2)
     response = bambu_manager.last_status(device)
@@ -1241,6 +1264,7 @@ async def calibrate_printer(device_id: int, body: Optional[dict] = None, db: Ses
     except ValueError as e:
         raise HTTPException(400, str(e))
     loop = asyncio.get_running_loop()
+    note_move(device.id)
     ok = await loop.run_in_executor(bambu_manager.executor,
                                     bambu_manager.publish_command, device, cmd)
     if not ok:
@@ -1260,6 +1284,7 @@ async def get_send_diagnostics():
 # ── AMS-Aktionen (Steuerung): Slot neu einlesen, Filament laden/entladen ─────
 
 async def _ams_publish(device, cmd: dict) -> None:
+    note_move(device.id)
     loop = asyncio.get_running_loop()
     ok = await loop.run_in_executor(bambu_manager.executor, bambu_manager.publish_command, device, cmd)
     if not ok:

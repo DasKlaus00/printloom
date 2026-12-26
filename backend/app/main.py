@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
-from app.routers import (files, devices, control, printer, rack_manager, system, autofarm,
+from app.routers import (bed_check, files, devices, control, printer, rack_manager, system, autofarm,
                          project, profiles, filaments, push, folders, online, slicer, dry_run, mcp)
 from app.db.database import init_db, SessionLocal
 from app import paths
@@ -271,6 +271,7 @@ app.include_router(folders.router,       prefix="/api/folders",         tags=["F
 app.include_router(online.router,        prefix="/api/online",          tags=["Online-Dienste"])
 app.include_router(slicer.router,        prefix="/api/slicer",          tags=["OrcaSlicer-Plugin"])
 app.include_router(mcp.router,           prefix="/api/mcp",             tags=["KI-Zugriff (MCP)"])
+app.include_router(bed_check.router,     prefix="/api/bed-check",       tags=["Druckbett-Prüfung"])
 app.include_router(mcp.admin,            prefix="/api/system/ai-access", tags=["KI-Zugriff (MCP)"])
 
 

@@ -346,6 +346,7 @@ def test_nur_quittieren_behaelt_die_platte(state, bett, monkeypatch):
         **default, "schema_version": autofarm.SEQ_SCHEMA_VERSION,
         "seq_new": [], "seq_next": [{"type": "send_file"}, {"type": "wait_print"}]})
     monkeypatch.setattr(autofarm.rack_store, "load", lambda: {})
+    monkeypatch.setattr(autofarm.rack_store, "exists", lambda: True)
     monkeypatch.setattr(autofarm, "_assert_printer_geometry", lambda bid: None)
     monkeypatch.setattr(autofarm, "_assert_released", lambda: None)
     with pytest.raises(HTTPException) as e:

@@ -6,6 +6,7 @@ export const AREA_TEXT = {
   halt:    { title: 'Farm anhalten', desc: 'Pausieren, stoppen und Notaus auslösen' },
   start:   { title: 'Farm starten und fortsetzen', desc: 'Drucker und Arm bewegen sich. Die Sperren der Farm gelten weiter.' },
   print:   { title: 'Direkt drucken', desc: 'Sendet eine Datei sofort an den Drucker, ohne Warteschlange und Auswerfen. Ab Werk gesperrt. Das Druckbett muss leer sein.' },
+  bed:     { title: 'KI darf das Druckbett freigeben', desc: 'Ab Werk gesperrt. Die KI bewegt Bett und Druckkopf, sieht mit der Kamera nach und bestätigt eine leere Platte. Braucht auch „Kamerabild“.' },
   queue:   { title: 'Warteschlange', desc: 'Lesen: Jobs und laufender Druck. Ändern: einreihen (braucht auch „Dateien und Ordner“), umsortieren, wiederholen, entfernen.' },
   files:   { title: 'Dateien und Ordner', desc: 'Lesen: Dateinamen, Platten, Druckzeit, Filament. Ändern: Ordner anlegen und Dateien verschieben. Löschen geht nie.' },
   upload:  { title: 'Dateien hochladen', desc: 'Neue Druckdateien in die Bibliothek legen' },
