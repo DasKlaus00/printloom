@@ -156,6 +156,8 @@ def _schichten(bis, von=0, zeile="G1 Z{z} F600"):
     ("; max_z_height: 10\n; max_z_height: 200\n", 200.0),
     ("; max_z_height: 50\nG91\nG1 Z300\nG90\n" + _schichten(50), 50.0),
     ("; max_z_height: 10\nG91\nG1 Z50\nG90\nG1 X1 Y1 E1\n", None),               # Höhe der Bahn unklar
+    ("; max_z_height: 10\nG1 Z5\nG92 Z0\nG1 X1 Y1 E1\n", None),
+    ("; max_z_height: 10\nG92 E0\nM73 P9\n" + _schichten(10), 10.0),
     (_schichten(20) + ";END gcode for filament\n" + _schichten(200, 30), None),   # ohne Slicer-Angabe: unbekannt
     ("; print height: 5\n" + _schichten(200), None), ("; total layer number: 9\n; layer_height: 0.2\n", None),
     ("; max_z_height: 1.2.3\n", None), ("; max_z_height: 0\n", None), ("; max_z_height: nan\n", None),
@@ -173,7 +175,8 @@ def test_hoehe_genau_der_gedruckten_platte(tmp_path):
         z.writestr("Metadata/plate_1.gcode", "; max_z_height: 10.00\n")
         z.writestr("Metadata/plate_2.gcode", _schichten(200))
         z.writestr("Metadata/plate_3.gcode", "; max_z_height: 30.00\n")
-    assert [bed_check.file_height(str(f), ".3mf", p) for p in (None, 1, 2, 3)] == [10, 10, None, 30]
+        z.writestr("Metadata/plate_4.gcode", "; max_z_height: 30.00\n" + _schichten(200))      # Kopf stimmt nicht
+    assert [bed_check.file_height(str(f), ".3mf", p) for p in (None, 1, 2, 3, 4)] == [10, 10, None, 30, 200]
     f.write_bytes(b"PK kaputt")
     assert bed_check.file_height(str(f), ".3mf") is None
 
@@ -325,6 +328,9 @@ def test_ohne_quittung_bleibt_gesperrt_bis_das_bett_steht(client, fake, monkeypa
     monkeypatch.setattr(router.bambu_manager, "send_gcode", lambda d, g, **k: False)
     assert _tool(client, fake.key, "check_bed")["isError"]
     assert "geprüft" in autofarm.motion_owner()
+    for pfad in ("/api/autofarm/start", "/api/autofarm/stress-test"):
+        r = client.post(pfad, json={"bambu_id": 1, "jobs": []})
+        assert r.status_code == 409 and "geprüft" in r.json()["detail"], pfad
     monkeypatch.setitem(autofarm._farm, "_bed_check", time.monotonic() - 1)
     assert autofarm.motion_owner() is None
 

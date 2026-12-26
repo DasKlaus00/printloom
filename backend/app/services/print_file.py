@@ -1042,6 +1042,7 @@ def height_gcode(file_path: str) -> dict:
 
 
 _RE_TOTAL_Z = re.compile(r'^;\s*(?:max_layer_z|max_z_height)\s*[=:]\s*(.+)$', re.IGNORECASE)
+_RE_MOVE = re.compile(r'^\s*(?:N\d+\s*)?G0*(?:[0-3]|92)(?!\d)', re.IGNORECASE)
 _RE_Z = re.compile(r'Z(-?\d*\.?\d+)')
 
 
@@ -1049,33 +1050,45 @@ def slicer_height(path: str, file_type: str, plate=None) -> Optional[float]:
     """Gesamthöhe, wie der Slicer sie in den Kopf geschrieben hat; None ohne diese Angabe.
 
     Strenger als object_height: Fürs Regal genügt eine Schätzung, hier fährt danach das Bett
-    hoch. In einer .gcode zählt zusätzlich jede höhere Bahn mit Material (Datei von Hand
-    zusammengefügt oder geändert)."""
-    if file_type == ".3mf":
-        with zipfile.ZipFile(path) as zf, zf.open(plate_gcode_param(path, plate)) as gf:
-            lines = gf.read(HEADER_BYTES).decode("utf-8", errors="ignore").splitlines()
-        heights = [float(m.group(1)) for m in map(_RE_TOTAL_Z.match, lines) if m]
-    else:
-        heights, z, absolute, top = [], 0.0, True, 0.0
+    hoch. Dem Kopf allein wird nicht geglaubt (Datei zusammengefügt oder geändert): Es zählt
+    auch jede höhere Bahn mit Material."""
+    if file_type != ".3mf":
         with open(path, encoding="utf-8", errors="ignore") as f:
-            for line in f:
-                if line.startswith(";"):
-                    m = _RE_TOTAL_Z.match(line.strip())
-                    if m:
-                        heights.append(float(m.group(1)))
-                    continue
-                code = line.split(";", 1)[0].upper()
-                if "G9" in code:
-                    absolute = "G90" in code or (absolute and "G91" not in code)
-                if "Z" in code and (m := _RE_Z.search(code)):
-                    z = float(m.group(1)) if absolute else None      # relativ: unbekannt bis zum nächsten Z
-                if "E" in code and ("X" in code or "Y" in code):
-                    if z is None:
-                        return None
-                    top = max(top, z)
-        if heights:
-            heights.append(top)
-    h = max(heights, default=0.0)
+            return _checked_height(f)
+    with zipfile.ZipFile(path) as zf:
+        info = zf.getinfo(plate_gcode_param(path, plate))
+        if info.file_size > ZIP_MAX_TOTAL:
+            return None
+        with zf.open(info) as raw:
+            return _checked_height(io.TextIOWrapper(raw, encoding="utf-8", errors="ignore"))
+
+
+def _checked_height(lines) -> Optional[float]:
+    """Höhe aus Kopf und Bahnen; None, wenn eine Bahn auf unbekannter Höhe liegt."""
+    heights, z, top, absolute = [], 0.0, 0.0, True
+    for line in lines:
+        if line.startswith(";"):
+            m = _RE_TOTAL_Z.match(line.strip()) if "_" in line else None
+            if m:
+                heights.append(float(m.group(1)))
+            continue
+        higher = z is None or z > top            # nur dann ist eine Bahn ohne Z interessant
+        if not higher and "Z" not in line and "z" not in line and "9" not in line:
+            continue
+        code = line.split(";", 1)[0].upper()
+        if "G90" in code or "G91" in code:
+            absolute = "G90" in code
+        if not _RE_MOVE.match(code):
+            continue
+        if "Z" in code:
+            m = _RE_Z.search(code)
+            # Relativ oder neu gesetzt (G92): unbekannt bis zur nächsten absoluten Höhe.
+            z = float(m.group(1)) if m and absolute and "G92" not in code else None
+        if "E" in code and ("X" in code or "Y" in code) and "G92" not in code:
+            if z is None:
+                return None
+            top = max(top, z)
+    h = max(*heights, top) if heights else 0.0
     return h if math.isfinite(h) and h > 0 else None
 
 

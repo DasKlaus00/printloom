@@ -190,7 +190,7 @@ in `TOOLS` (`services/mcp_tools.py`):
 - Reihenfolge der Fahrt: Bett ganz nach unten, Kopf nach hinten, Bett in Etappen hoch. Nie `G28`.
 - Das Bett fährt nur, wenn die Höhe des letzten Drucks bekannt ist und 20 mm Abstand bleiben. Bekannt
   heißt: Name und Startzeit gehören zu dem Druck, den Printloom gesendet hat (`is_our_run`), und die
-  Höhe steht im Kopf des Slicers (`print_file.slicer_height`). Sonst gibt es nur ein Foto.
+  Höhe steht im Kopf des Slicers und passt zu den Bahnen (`print_file.slicer_height`). Sonst nur ein Foto.
 - Der Drucker-Cache gilt erst nach einem Vollreport auf der laufenden Verbindung
   (`bambu_manager.steady`, `fresh_report`). Ein Teil-Telegramm nach einem Abriss genügt nicht: Dann
   steht dort noch der Druck von davor. Ändert sich während der Prüfung irgendetwas, hält das Bett an.

@@ -1459,6 +1459,15 @@ def maintenance_reason() -> Optional[str]:
     return what or None
 
 
+BED_CHECK_BUSY = "Das Druckbett wird gerade geprüft — bitte warten"
+
+
+def _bed_check_busy() -> bool:
+    """`_bed_check` ist True, nach einem Abbruch die Zeit, zu der das Bett sicher steht."""
+    v = _farm.get("_bed_check")
+    return v is True or bool(v and _time.monotonic() < v)
+
+
 def motion_owner(include_paused: bool = False, ignore_farm: bool = False) -> Optional[str]:
     """Wer bewegt den Arm gerade? None = niemand, eine Handfahrt darf los.
 
@@ -1468,9 +1477,8 @@ def motion_owner(include_paused: bool = False, ignore_farm: bool = False) -> Opt
     den Drucker: Dort kann der Arm noch im Bauraum stehen (include_paused=True)."""
     if _farm.get("_returning"):
         return "Eine Platte wird gerade zurückgelegt — bitte warten"
-    pruefung = _farm.get("_bed_check")       # True, nach einem Abbruch die Zeit, zu der das Bett steht
-    if pruefung is True or (pruefung and _time.monotonic() < pruefung):
-        return "Das Druckbett wird gerade geprüft — bitte warten"
+    if _bed_check_busy():
+        return BED_CHECK_BUSY
     if maintenance_reason():
         return f"{maintenance_reason()} — bitte warten"
     if _stress.get("running") or (_stress_task is not None and not _stress_task.done()):
@@ -5388,6 +5396,8 @@ def _exclusive_start():
     from app.services import compact_dry_run
     if compact_dry_run.active():
         raise HTTPException(409, compact_dry_run.OWNER)
+    if _bed_check_busy():            # abgebrochene Prüfung: Das Bett fährt vielleicht noch
+        raise HTTPException(409, BED_CHECK_BUSY)
     _start_pending = True
     try:
         yield
