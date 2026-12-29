@@ -22,7 +22,7 @@ REMOVABLE = ("pending", "error", "done")
 REASON_STOPPED = "Abgebrochen"
 REASON_RESTART = "Unterbrochen (Neustart/Update) — Platte prüfen"
 # Was die Farm unterwegs an einem Job mitführt und behalten muss.
-_CARRY = ("needs_ams", "ams_missing", "printer", "snapshot")
+_CARRY = ("needs_ams", "ams_missing", "printer", "snapshot", "print_height_mm", "height_exact", "by_hand")
 
 
 def _int(v, default=None):

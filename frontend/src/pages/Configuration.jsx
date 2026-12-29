@@ -648,6 +648,9 @@ function ErrorStrategy() {
   const [retries, setRetries]   = useState(0)
   // Zeitlimit EINER OTTOeject-Bewegung — danach gilt sie als hängend (Phase 3.3).
   const [moveTimeout, setMoveTimeout] = useState(180)
+  // Höchster Druck, den der Arm holt; `endLimit` = was mit der Auswurf-Sequenz wirklich gilt.
+  const [endZ, setEndZ]         = useState(200)
+  const [endLimit, setEndLimit] = useState(null)
   const [saving, setSaving]     = useState(false)
   const [status, setStatus]     = useState(null)
   const [loaded, setLoaded]     = useState(false)
@@ -662,10 +665,13 @@ function ErrorStrategy() {
       setStrategy({ ...d, ...saved })
       setRetries(r.data.failed_retries ?? 0)
       setMoveTimeout(r.data.move_timeout_s ?? 180)
+      setEndZ(r.data.end_z_mm ?? 200)
+      setEndLimit(r.data.end_limit_mm ?? null)
       setLoaded(true)
     }).catch(e => setStatus({ ok: false, msg: tr('Nicht geladen: {0} — „Speichern“ bleibt gesperrt.', apiError(e)) }))
   }, []) // eslint-disable-line react-hooks/exhaustive-deps -- einmal laden
 
+  const endZmm = Math.max(50, Math.min(350, Math.round(Number(endZ) || 200)))
   const save = async () => {
     setSaving(true); setStatus(null)
     try {
@@ -673,7 +679,11 @@ function ErrorStrategy() {
         error_strategy: strategy,
         failed_retries: Math.max(0, Math.round(Number(retries) || 0)),
         move_timeout_s: Math.max(30, Math.min(900, Math.round(Number(moveTimeout) || 180))),
+        end_z_mm: endZmm,
       })
+      setEndZ(endZmm)
+      autofarmService.getSettings().then(r => setEndLimit(r.data.end_limit_mm ?? null))
+        .catch(e => console.warn('Wirksame Höhengrenze nicht geladen:', e?.message || e))
       setStatus({ ok: true, msg: tr('Gespeichert.') })
     } catch (e) {
       setStatus({ ok: false, msg: apiError(e) })
@@ -734,6 +744,24 @@ function ErrorStrategy() {
             </select>
           </div>
         ))}
+        <div className="flex items-center gap-3 py-1.5">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs text-surface-200">{tr('Höchster Druck, den der Arm holt')}</p>
+            <p className="text-[11px] text-surface-400 leading-snug">
+              {tr('Höhere Drucke werden gedruckt, aber nicht ausgeworfen: Nichts fährt, die Farm wartet und meldet sich, bis du den Druck herausgenommen hast. Erst nach eigenen Testdrucken höher stellen.')}
+            </p>
+            {endLimit != null && endLimit < endZmm && (
+              <p className="text-[11px] text-amber-300 leading-snug">
+                {tr('Es gelten {0} mm: Tiefer fährt das Bett in deiner Auswurf-Sequenz nicht.', Math.round(endLimit))}
+              </p>
+            )}
+          </div>
+          <label className="flex items-center gap-1.5 shrink-0 text-[11px] text-surface-400">
+            <input type="number" min="50" max="350" step="5" value={endZ} disabled={!loaded}
+              aria-label={tr('Höchster Druck, den der Arm holt')}
+              onChange={e => setEndZ(e.target.value)} className="w-20 font-mono text-xs" /> mm
+          </label>
+        </div>
       </div>
       <div className="flex items-center gap-2">
         <button onClick={save} disabled={saving || !loaded} className="btn btn-secondary btn-sm">{tr('Speichern')}</button>

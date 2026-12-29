@@ -59,7 +59,7 @@ def test_alle_entscheidungswerte_sind_dabei(settings_file):
         "hms_ignore", "conn_alarm", "progress_stall_min", "error_strategy",
         "failed_retries", "operating_hours_enabled", "move_timeout_s",
         "operating_schedule", "operating_tz", "exact_color_only",
-        "use_ams", "poll_interval", "min_print_minutes",
+        "use_ams", "poll_interval", "min_print_minutes", "end_z_mm",
     }
 
 

@@ -7,6 +7,7 @@ pytest.importorskip("fastapi")
 
 from fastapi import HTTPException  # noqa: E402
 
+from height_mock import nichts_messbar  # noqa: E402
 from app.routers import autofarm as af  # noqa: E402
 from app.routers import control  # noqa: E402
 from app.services import rack_store, storage  # noqa: E402
@@ -319,6 +320,8 @@ def _lauf(monkeypatch, sequenz, **ersetzt):
     monkeypatch.setattr(af, "_exec_sequence", sequenz)
     monkeypatch.setattr(af, "_pick_job", ersetzt.get("wahl", naechster))
     monkeypatch.setattr(af, "_crash_gate", nichts)
+    monkeypatch.setattr(af, "_ensure_ams_ready", nichts)
+    monkeypatch.setattr(af, "_measure_job", nichts_messbar)
     monkeypatch.setattr(af, "_read_energy_kwh", nichts)
     monkeypatch.setattr(af, "_read_sequences", lambda: None)
     monkeypatch.setattr(af, "_refresh_live_settings", lambda: None)

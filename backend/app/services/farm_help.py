@@ -12,7 +12,7 @@ from typing import Optional
 # Feste Kennungen; POST /autofarm/recovery-action nimmt nur angebotene davon an.
 ACTIONS = ("resume", "confirm_gripper_empty", "confirm_bed_empty", "confirm_both_empty",
            "return_plate", "refill_magazine", "open_rack", "open_ams", "open_files",
-           "open_drucker", "skip_job", "stop")
+           "open_drucker", "skip_job", "plate_clean", "swap_plate", "stop")
 
 _RESUME_STOP = ("resume", "stop")
 
@@ -24,8 +24,9 @@ CLASSES = {
         _RESUME_STOP),
     "print_failed": (
         "Druck fehlgeschlagen",
-        "Drucker und Platte prüfen. Fortsetzen sendet die Datei erneut.",
-        _RESUME_STOP),
+        "Drucker und Platte prüfen, dann wählen: auf derselben Platte neu drucken oder die Platte "
+        "tauschen. Liegen noch Reste darauf, stößt der Druckkopf dagegen.",
+        ("plate_clean", "swap_plate", "confirm_bed_empty") + _RESUME_STOP),
     "eject_failed": (
         "Auswurf misslungen",
         "Die Platte von Hand aus Drucker und Greifer nehmen, dann fortsetzen.",
@@ -33,6 +34,11 @@ CLASSES = {
     "connection_lost": (
         "Verbindung zum Drucker verloren",
         "Strom und Netzwerk des Druckers prüfen, dann fortsetzen.",
+        ("open_drucker",) + _RESUME_STOP),
+    "send_failed": (
+        "Datei nicht zum Drucker übertragen",
+        "Strom, Netzwerk und Speicherkarte des Druckers prüfen, dann fortsetzen: Printloom sendet "
+        "erneut. Eine schon eingelegte leere Platte bleibt liegen.",
         ("open_drucker",) + _RESUME_STOP),
     "progress_stall": (
         "Kein Druckfortschritt",
@@ -79,6 +85,12 @@ CLASSES = {
         "Druck ist zu hoch für das Regal",
         "Den Druck von Hand aus dem Drucker nehmen, dann bestätigen und fortsetzen.",
         ("confirm_bed_empty", "open_files") + _RESUME_STOP),
+    "too_tall_end": (
+        "Druck ist zu hoch zum Auswerfen",
+        "Der Arm kann diesen Druck nicht holen, es fährt nichts. Den Druck von Hand aus dem Drucker "
+        "nehmen, dann bestätigen und fortsetzen.",
+        # Kein „Fortsetzen“: Solange der Druck auf dem Bett steht, hielte die Farm nur wieder an.
+        ("confirm_bed_empty", "stop")),
     "file_broken": (
         "Datendatei oder Regal-Daten unlesbar",
         "Unter System → Datenspeicher und im Regal prüfen, dann fortsetzen.",
@@ -133,7 +145,7 @@ def after_confirm(cls: Optional[str], holding: str, bed: str) -> Optional[str]:
     """Ist der Handgriff bestätigt, darf die Karte ihn nicht weiter verlangen."""
     if cls in ("gripper_unknown", "gripper_full") and holding == "none":
         return "confirmed"
-    if cls in ("bed_unknown", "too_tall") and bed == "empty":
+    if cls in ("bed_unknown", "too_tall", "too_tall_end", "print_failed") and bed == "empty":
         return "confirmed"
     return cls
 
@@ -141,7 +153,8 @@ def after_confirm(cls: Optional[str], holding: str, bed: str) -> Optional[str]:
 def help_for(cls: Optional[str], context: Optional[dict] = None) -> Optional[dict]:
     """→ {class, title, fix, note, actions} oder None ohne bekannte Klasse.
 
-    context: running, paused, holding, bed, can_return, note, returning. Fehlende
+    context: running, paused, holding, bed, can_return, note, returning, choose_plate (nach
+    einem Fehldruck muss jemand über die Platte entscheiden), can_swap. Fehlende
     Angaben gelten als „nicht erfüllt": Dann gibt es den Knopf nicht."""
     entry = CLASSES.get(cls or "")
     if not entry:
@@ -157,6 +170,12 @@ def help_for(cls: Optional[str], context: Optional[dict] = None) -> Optional[dic
         if ctx.get("returning") and a != "stop":
             continue                                   # der Arm fährt gerade
         if a in ("resume", "skip_job") and not (running and paused):
+            continue
+        if a == "resume" and ctx.get("choose_plate"):
+            continue                                   # erst wählen, was mit der Platte ist
+        if a in ("plate_clean", "swap_plate") and not (running and paused and ctx.get("choose_plate")):
+            continue
+        if a == "swap_plate" and not ctx.get("can_swap"):
             continue
         if a == "stop" and not running:
             continue

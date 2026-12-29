@@ -6,6 +6,7 @@ import { pushToast } from '../services/toast'
 import { apiError } from '../services/apiError'
 import Icon from './Icon'
 import HoldButton from './HoldButton'
+import { usePageActive } from '../services/useAutoRefresh'
 import { trFarmText } from '../services/faultHelp'
 
 /* Unterbrochener Lauf / Platte noch im Greifer oder Drucker (Phase 3.1, v1.1.47)
@@ -24,6 +25,7 @@ import { trFarmText } from '../services/faultHelp'
    dann neu fragen, damit der Hinweis ohne Neuladen der Seite erscheint. */
 export default function RecoveryBanner({ onDismissed, reloadKey, hidden = false }) {
   const { tr } = useLanguage()
+  const active = usePageActive()
   const [rec, setRec]       = useState(null)
   const [busy, setBusy]     = useState(false)
   const [short, setShort]   = useState(false)
@@ -35,6 +37,15 @@ export default function RecoveryBanner({ onDismissed, reloadKey, hidden = false 
   }, [])
 
   useEffect(() => { load() }, [load, reloadKey])
+
+  // Ob der Druck noch läuft, weiß Printloom erst, wenn der Drucker wieder verbunden ist —
+  // nach einem Neustart also später als dieser Hinweis. Und er kann inzwischen enden.
+  const interrupted = !!rec && rec.interrupted !== false
+  useEffect(() => {
+    if (!interrupted || !active || hidden) return
+    const t = setInterval(load, 5000)
+    return () => clearInterval(t)
+  }, [interrupted, active, hidden, load])
 
   // hidden: Die Fehlerkarte klärt den Zustand gerade selbst — nicht doppelt fragen.
   if (!rec || hidden) return null
@@ -57,6 +68,26 @@ export default function RecoveryBanner({ onDismissed, reloadKey, hidden = false 
     } finally { setBusy(false) }
   }
 
+  const adopt = async () => {
+    setBusy(true)
+    try {
+      await autofarmService.adoptPrint()
+      setRec(null)
+      onDismissed?.()
+    } catch (e) {
+      console.warn('Übernehmen fehlgeschlagen:', e?.message || e)
+      pushToast(trFarmText(apiError(e)), 'error')
+      load()
+    } finally { setBusy(false) }
+  }
+
+  const adoptBtn = rec.can_adopt && (
+    <HoldButton onConfirm={adopt} disabled={busy} targetKey={`adopt:${rec.job}`}
+      hint={tr('Die Farm wartet auf das Druckende, wirft die Platte aus und macht mit der Warteschlange weiter.')}>
+      {tr('Laufenden Druck übernehmen')}
+    </HoldButton>
+  )
+
   const confirmBtn = (
     <HoldButton onConfirm={() => dismiss(true)} disabled={busy} targetKey={`${h.armFull}:${h.bedFull}`}
       hint={tr(h.bedFull && !h.armFull ? 'Nur bestätigen, wenn du nachgesehen hast: Auf dem Druckbett liegt nichts.'
@@ -71,6 +102,7 @@ export default function RecoveryBanner({ onDismissed, reloadKey, hidden = false 
         <span className="text-[12px] text-amber-300 flex-1">
           <Icon name="hand" /> {[h.armFull && tr(h.arm.key, ...h.arm.args), h.bedFull && tr(h.bed.key, ...h.bed.args)].filter(Boolean).join(' · ')}
         </span>
+        {adoptBtn}
         {confirmBtn}
       </div>
     )
@@ -102,12 +134,18 @@ export default function RecoveryBanner({ onDismissed, reloadKey, hidden = false 
             {h.bedFull ? <><Icon name="hand" />{' '}</> : '✓ '}{tr(h.bed.key, ...h.bed.args)}
           </p>
           {rec.slot_hint && <p className="text-[12px] text-amber-300">{trFarmText(rec.slot_hint)}</p>}
+          {rec.can_adopt && (
+            <p className="text-[12px] text-amber-100">
+              {tr('Der Drucker meldet noch genau diesen Druck. Du kannst ihn übernehmen, ohne etwas herauszunehmen.')}
+            </p>
+          )}
           <p className="text-[11px] text-surface-400">
             {tr('Erst nachsehen: Steht eine Platte im Greifer oder im Drucker? Danach hier bestätigen — die Farm referenziert vor der nächsten Bewegung selbst.')}
           </p>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        {adoptBtn}
         {!h.clean && confirmBtn}
         <button onClick={() => dismiss(h.clean)} disabled={busy}
           className="btn btn-secondary btn-sm text-xs disabled:opacity-50">

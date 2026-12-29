@@ -12,7 +12,7 @@ from app.services import ottoeject_motion as motion
 _RACK_OPS = ("grab", "grab_magazine", "store")
 
 
-def _step_op(step: dict, kind_of):
+def step_op(step: dict, kind_of):
     t, v = step.get("type"), str(step.get("value") or "")
     if t == "app_op":
         return motion.canon_op(v)
@@ -24,7 +24,7 @@ def driven_ops(steps: list, geom: dict, printer, kind_of) -> set:
     `steps` sind die aktiven Schritte, `kind_of` erkennt die Art eines Geräte-Macros."""
     ops = set()
     for st in steps:
-        op = _step_op(st, kind_of)
+        op = step_op(st, kind_of)
         if op and (st.get("type") == "app_op" or motion.op_uses_gcode(geom, op, printer)):
             ops.add(op)
     if motion.is_compact(geom):     # Greifen und Ablegen fahren dort immer als G-code
@@ -108,7 +108,7 @@ def structure_problems(geom: dict, ops: set, printer) -> list:
 
 def closes_door(steps: list, kind_of) -> bool:
     """Schließt überhaupt ein Schritt die Tür? Ohne das gibt es nichts zu prüfen."""
-    return any(_step_op(st, kind_of) == "close_door" for st in steps)
+    return any(step_op(st, kind_of) == "close_door" for st in steps)
 
 
 def door_at_eject(seq_new: list, seq_next: list, geom: dict, printer, kind_of):
@@ -125,7 +125,7 @@ def door_at_eject(seq_new: list, seq_next: list, geom: dict, printer, kind_of):
     result = None
     for st in [*seq_new, *seq_next, *seq_next]:
         t = st.get("type")
-        op = _step_op(st, kind_of)
+        op = step_op(st, kind_of)
         ours = bool(op) and (t == "app_op" or motion.op_uses_gcode(geom, op, printer))
         override = ours and bool(motion.op_override(geom, op, printer))
         maybe = bool((st.get("condition") or {}).get("check"))

@@ -56,6 +56,9 @@ DEFAULTS = {"poll_interval": 20, "min_print_minutes": 0, "use_ams": True,
             # zweiter Versuch auf derselben Platte geht nur, solange noch nichts
             # gedruckt wurde (das prüft die Farm selbst).
             "failed_retries":        0,
+            # Höchster Druck, den der Arm noch holt (end_height): Das Bett fährt danach auf
+            # seine Auswurfhöhe. Höhere Drucke bleiben im Drucker, bis sie jemand herausnimmt.
+            "end_z_mm":              200,
             # Zeitzone des Nutzers (IANA, z. B. "Europe/Berlin") — der Container
             # läuft i. d. R. in UTC; die Betriebszeiten müssen aber in der lokalen
             # Zeit des Nutzers ausgewertet werden. Frontend liefert sie automatisch.
@@ -97,6 +100,7 @@ _RANGES = {
     "move_timeout_s":        (30, 900),       # dieselben Grenzen wie in der Farm
     "progress_stall_min":    (0, 100000),
     "failed_retries":        (0, 20),
+    "end_z_mm":              (50, 350),
     "power_price_eur_kwh":   (0, 100000),
     "machine_rate_eur_h":    (0, 100000),
     "filament_price_eur_kg": (0, 100000),

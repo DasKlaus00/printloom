@@ -316,6 +316,7 @@ export const autofarmService = {
   dryRunNext:       (step) => api.post('/autofarm/dry-run/next', { step }, { timeout: 3660000 }),
   dryRunStop:       ()     => api.post('/autofarm/dry-run/stop'),
   getRecovery:      ()     => api.get('/autofarm/recovery'),
+  adoptPrint:       ()     => api.post('/autofarm/recovery/adopt'),
   dismissRecovery:  (body) => api.post('/autofarm/recovery/dismiss', body || {}),
   getHmsHistory:    (limit) => api.get('/autofarm/hms-history', { params: { limit: limit || 100 } }),
   clearHmsHistory:  ()     => api.delete('/autofarm/hms-history'),

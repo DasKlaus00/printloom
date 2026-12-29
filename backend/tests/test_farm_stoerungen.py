@@ -492,8 +492,10 @@ def test_neuer_versuch_erbt_nichts_vom_alten(farm, monkeypatch):
             assert (await start(c)).status_code == 200
             assert await bis(lambda: af._farm["paused"])
             assert af._farm["error_class"] == "print_failed"
-            farm.bett, farm.drucker["state"] = "leer", "IDLE"      # der Nutzer legt eine Platte ein
-            await c.post("/api/autofarm/pause", json={"paused": False})
+            farm.bett, farm.drucker["state"] = "leer", "IDLE"      # der Nutzer räumt die Platte frei
+            r = await c.post("/api/autofarm/recovery-action",
+                             json={"action": "plate_clean", "error_class": "print_failed"})
+            assert r.status_code == 200, r.text
             assert await bis(lambda: fertig() or af._farm["paused"])
             assert not af._farm["paused"], af._farm["error"]
             await ende(c)

@@ -9,6 +9,7 @@ pytest.importorskip("fastapi")
 import httpx  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 
+from height_mock import nichts_messbar  # noqa: E402
 from app.routers import autofarm as af  # noqa: E402
 from app.services import farm_help, printer_guard, rack_store, storage  # noqa: E402
 
@@ -282,10 +283,11 @@ def test_platte_am_arm_nach_gescheitertem_job_haelt_die_farm_an(lage, monkeypatc
         return (offen[0] if offen else None), not offen
     monkeypatch.setattr(af, "_exec_sequence", sequenz)
     monkeypatch.setattr(af, "_pick_job", wahl)
-    for name in ("_crash_gate", "_read_energy_kwh"):
+    for name in ("_crash_gate", "_ensure_ams_ready", "_read_energy_kwh"):
         monkeypatch.setattr(af, name, nichts)
     for name in ("_record_event", "_record_failure", "_record_completed", "_rack_update", "_release_reserved"):
         monkeypatch.setattr(af, name, lambda *a, **kw: None)
+    monkeypatch.setattr(af, "_measure_job", nichts_messbar)
     monkeypatch.setattr(af, "_read_sequences", lambda: None)
     monkeypatch.setattr(af, "_refresh_live_settings", lambda: None)
     monkeypatch.setattr(af, "_now_in_operating_window", lambda *a: True)

@@ -7,7 +7,7 @@ describe('Fehlerkarte', () => {
     expect(visibleActions(null)).toEqual([])
   })
   it('Bestätigungen, Fahrten, Überspringen und Stopp werden gehalten', () => {
-    for (const a of ['confirm_gripper_empty', 'confirm_bed_empty', 'confirm_both_empty', 'return_plate', 'skip_job', 'stop'])
+    for (const a of ['confirm_gripper_empty', 'confirm_bed_empty', 'confirm_both_empty', 'return_plate', 'plate_clean', 'swap_plate', 'skip_job', 'stop'])
       expect(needsHold(a, 'hms'), a).toBe(true)
     expect(needsHold('resume', 'hms')).toBe(false)
     expect(needsHold('resume', 'crash_risk')).toBe(true)
@@ -25,6 +25,7 @@ describe('Fehlerkarte', () => {
   it('lässt Meldungen mit Werten lesbar (deutsch = Quelltext)', () => {
     expect(trFarmText('120 mm ist zu hoch für das Regal')).toBe('120 mm ist zu hoch für das Regal')
     expect(trFarmText('2 Jobs warten: a.3mf (kein freies Fach für 40 mm)')).toBe('2 Jobs warten: a.3mf (kein freies Fach für 40 mm)')
+    expect(trFarmText('235 mm hoch, der Arm holt höchstens 200 mm')).toBe('235 mm hoch, der Arm holt höchstens 200 mm')
     expect(trFarmText('Regal voll')).toBe('Regal voll')
   })
 })

@@ -31,3 +31,11 @@ export function mergeServerJobs(prev, serverJobs) {
 export function pendingOrder(jobs) {
   return (jobs || []).filter(j => j.status === 'pending').map(j => j.id)
 }
+
+/* Holt der Arm diesen Druck nicht (höher als die Grenze der Farm)? Ohne Höhe oder
+   Grenze: null = unbekannt, nicht „passt“. */
+export function needsHand(job, limitMm) {
+  if (job?.by_hand) return true
+  if (!(job?.print_height_mm > 0) || !(limitMm > 0)) return null
+  return job.print_height_mm > limitMm
+}

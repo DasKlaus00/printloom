@@ -31,7 +31,7 @@ from app.services.timestamps import aware_iso, as_aware, as_aware_iso, now_iso
 from app.services.farm_history import read as _read_history, record as _record_duration
 from app.services.homing_3mf import build_homing_3mf as _build_homing_3mf
 from app.services.homing_3mf import homing_gcode_klipper as _homing_gcode_klipper
-from app.services import bed_check, crash_check, farm_help, print_file, printer_guard, rack_store, storage
+from app.services import bed_check, crash_check, end_height, farm_help, print_file, printer_guard, rack_store, storage
 from app.services import geometry_check as _geometry_check
 from app.services import ottoeject_motion as _motion
 from app.services import rack_logic as _rack_logic
@@ -190,6 +190,7 @@ def _live_settings(s: dict) -> dict:
         "progress_stall_min":      _int_setting(s, "progress_stall_min"),
         "error_strategy":          _dict_setting(s, "error_strategy"),
         "failed_retries":          max(0, _int_setting(s, "failed_retries")),
+        "end_z_mm":                _int_setting(s, "end_z_mm") or int(end_height.DEFAULT_MM),
         "operating_hours_enabled": bool(s.get("operating_hours_enabled", False)),
         "move_timeout_s":          _int_setting(s, "move_timeout_s") or 180,
         "operating_schedule":      _operating_schedule(s),
@@ -398,6 +399,7 @@ def _persist_state() -> bool:
             "step_idx":       _farm.get("seq_step_idx"),
             "step_total":     _farm.get("seq_step_total"),
             "step_label":     _farm.get("seq_step_label") or "",
+            "waits_for_print": bool(_farm.get("_waits_for_print")),
             "arm":            _farm.get("arm") or dict(_ARM_EMPTY),
             "bed":            _farm.get("bed") or "empty",
             "bed_print":      _farm.get("bed_print"),
@@ -1252,9 +1254,100 @@ def _too_tall(height_mm: float) -> bool:
     return bool(data) and not _rack_logic.storable(height_mm, data)["ok"]
 
 
+class _TakenByHand(RuntimeError):
+    """Jemand hat den Druck in der Pause selbst herausgenommen: nichts mehr einzulagern."""
+
+
+def _saved_cycle(fallback: Optional[list] = None) -> list:
+    """Der gespeicherte Zyklus, nur gelesen (auch für GET); unlesbar: der des Laufs."""
+    d = storage.read_json(SEQ_PATH, None)
+    steps = d.get("seq_next") if isinstance(d, dict) else None
+    return steps if isinstance(steps, list) and steps else (fallback or [])
+
+
+def end_limit_mm(cycle: Optional[list] = None) -> float:
+    """Bis zu welcher Druckhöhe holt der Arm die Platte? (end_height.limit_mm)"""
+    setting = {**_DEFAULT_SETTINGS, **farm_settings.read()}.get("end_z_mm")
+    # Ein Zyklus, der während des Drucks geändert wurde, gilt ab dem Druckende: der
+    # strengere von beiden.
+    limits = [end_height.limit_mm(setting, _saved_cycle(cycle))]
+    if cycle:
+        limits.append(end_height.limit_mm(setting, cycle))
+    return min(limits)
+
+
+def _print_height(job: Optional[dict]) -> float:
+    """Höhe des Drucks auf dem Bett: bewiesen ohne, geschätzt mit Zuschlag."""
+    return float((job or {}).get("print_height_mm") or (job or {}).get("object_height_mm") or 0.0)
+
+
+def _needs_hand(job: dict) -> bool:
+    return _print_height(job) > end_limit_mm(_farm.get("_cycle"))
+
+
+class _FinishedByHand(_TakenByHand):
+    """Der Druck ist fertig und wurde von Hand herausgenommen: kein Fehler, kein Fach."""
+
+
+async def _hold_tall_print(job: dict) -> None:
+    """Zu hoch für die Auswurfstellung: nichts fahren, warten, bis das Bett frei gemeldet ist."""
+    text = (f"{_print_height(job):.0f} mm hoch, der Arm holt höchstens "
+            f"{end_limit_mm(_farm.get('_cycle')):.0f} mm")
+    while (_farm.get("bed") or "empty") != "empty":
+        await _hold_until_resumed(text, f"✋ Printloom — Druck von Hand entnehmen\n{job.get('fileName', '')}\n{text}",
+                                  cls="too_tall_end")
+
+
+async def _bed_move_gate(step: dict, job: dict, what: str) -> None:
+    """Letzte Sperre vor jeder Bettfahrt: Liegt ein Druck auf dem Bett, der höher ist als
+    das Ziel, drückte ihn die Fahrt in den Druckkopf."""
+    target = end_height.bed_target(step)
+    if target is None or (_farm.get("bed") or "empty") not in ("printing", "printed"):
+        return
+    if _print_height(job) > min(target, end_limit_mm(_farm.get("_cycle"))):
+        _log(f"🛑 {what}: {_print_height(job):.0f} mm hoher Druck auf dem Bett — keine Fahrt",
+             en=f"🛑 {what}: a print {_print_height(job):.0f} mm tall is on the bed — no move")
+        await _hold_tall_print(job)
+        raise _TakenByHand("Druck von Hand entnommen — nicht eingelagert")
+
+
+def _handover_steps(cycle: list) -> list:
+    """Die Schritte, mit denen der Zyklus das Bett nach dem Druck auf Übergabehöhe bringt
+    (samt Warten), bis zum Auswerfen. Leer = dieser Zyklus bewegt das Bett nicht."""
+    steps = [s for s in cycle or [] if not s.get("disabled")]
+    wait = next((i for i, s in enumerate(steps) if s.get("type") == "wait_print"), None)
+    found = []
+    for s in steps[wait + 1:] if wait is not None else []:
+        if start_checks.step_op(s, _macro_kind) == "eject":
+            break
+        if end_height.bed_target(s) is not None:
+            found.append({**s, "nowait": False, "prep": False, "parallel": False})
+        elif found and s.get("type") in ("wait_bambu_idle", "delay"):
+            found.append(s)              # G-code meldet kein Ende: die Wartezeit gehört dazu
+    return found if any(end_height.bed_target(s) is not None for s in found) else []
+
+
+async def _bed_to_handover(job: dict, device: Device) -> None:
+    """Vor dem Einlegen: Nach einem Druck, den jemand von Hand herausgenommen hat, steht das
+    Bett noch, wo der Druck endete. Der Arm legte die Platte daneben oder rammte das Bett."""
+    if not _farm.get("_bed_off"):
+        return
+    steps = _handover_steps(_farm.get("_cycle"))
+    if steps:
+        _log("↕ Bett auf Übergabehöhe fahren — der letzte Druck wurde von Hand entnommen",
+             en="↕ Moving the bed to handover height — the last print was removed by hand")
+    for s in steps:
+        await _exec_step(s, job, device, False, 1, 0, [])
+    _farm["_bed_off"] = False
+
+
 async def _assign_slot_while_printing(job: dict, height_mm: float) -> None:
     """Fach schon im Druck reservieren. Ist er zu hoch, wird erst am Druckende angehalten:
     Vorher gibt es nichts, was jemand herausnehmen könnte."""
+    if _needs_hand(job):
+        _log("✋ Kein Fach reserviert — dieser Druck wird von Hand entnommen",
+             en="✋ No slot reserved — this print is removed by hand")
+        return
     if _too_tall(height_mm):
         _log(f"⚠ Objekt {height_mm:.0f}mm zu hoch für das Regal — Farm hält nach dem Druck an",
              en=f"⚠ Object {height_mm:.0f}mm too tall for the rack — the farm stops after the print")
@@ -1568,10 +1661,6 @@ def _carries_plate() -> bool:
             or bool(_farm.get("_moving_plate")))
 
 
-class _TakenByHand(RuntimeError):
-    """Jemand hat den Druck in der Pause selbst herausgenommen: nichts mehr einzulagern."""
-
-
 class _NotHomed(RuntimeError):
     """Vor der Fahrt wäre eine Referenzfahrt nötig, die hier nicht sein darf.
     Gesendet wurde nichts."""
@@ -1726,7 +1815,63 @@ def _job_manual_map(job: dict) -> str:
     return (job.get("amsMap") or "").strip() or ams_match.file_map(job.get("fileId"))
 
 
+# Wartezeit vor dem 2. und 3. Versuch, eine Datei zum Drucker zu übertragen.
+SEND_WAITS_S = (10.0, 30.0)
+
+
+class _SendFailed(RuntimeError):
+    """Übertragung oder Startbefehl kam beim Drucker nicht an; gedruckt wird nichts."""
+
+
+async def _with_send_retries(attempt, before_resume=None):
+    """Einen Sendeversuch wiederholen. Bis v1.1.102 beendete ein einziger Netzfehler den Job,
+    während seine leere Platte schon im Drucker lag; der nächste Job blieb daran hängen.
+    Scheitern alle Versuche, wartet die Farm: Danach geht es mit derselben Platte weiter."""
+    while True:
+        for wait in (*SEND_WAITS_S, None):
+            try:
+                return await attempt()
+            except _SendFailed as e:
+                reason = str(e)
+            if wait is None:
+                break
+            _log(f"⚠ {reason} — neuer Versuch in {wait:.0f} s", en=f'⚠ "{reason}" — trying again in {wait:.0f} s')
+            for _ in range(int(wait * 2)):
+                if _farm["stopping"]:
+                    break
+                await asyncio.sleep(0.5)
+            await _sleep_while_paused()
+            if _farm["stopping"]:
+                raise RuntimeError("Gestoppt")
+        if _estrat("connection_lost") == "stop" and _farm.get("running"):
+            _halt("send_failed", reason, stop=True)
+            await _notify(f"🛑 Printloom — Datei nicht übertragen, Farm gestoppt\n{reason}")
+            raise RuntimeError("Gestoppt")
+        await _hold_until_resumed(reason, f"⏸ Printloom — Datei nicht übertragen\n{reason}",
+                                  cls="send_failed")
+        if before_resume is not None:
+            await before_resume()
+
+
+async def _started_anyway(device, name: str) -> bool:
+    """Der Startbefehl wurde nicht bestätigt: Druckt der Drucker die Datei trotzdem? Dann
+    darf sie nicht ein zweites Mal gesendet werden."""
+    loop = asyncio.get_running_loop()
+    state = await loop.run_in_executor(printer_link.executor, printer_guard.live_state, device)
+    p = (printer_link.last_status(device) or {}).get("print") or {}
+    return state in printer_guard.BUSY_STATES and p.get("subtask_name") == name
+
+
 async def _do_send_file(job: dict, device: Device, use_ams: bool, book_bed: bool = True):
+    """Druckdatei des Jobs senden und starten, bei Netzfehlern mit Wiederholung."""
+    async def recheck():
+        # Während der Pause kann jemand eine Spule getauscht haben.
+        if book_bed:
+            await _ensure_ams_ready(job, device, use_ams)
+    await _with_send_retries(lambda: _send_file_once(job, device, use_ams, book_bed), recheck)
+
+
+async def _send_file_once(job: dict, device: Device, use_ams: bool, book_bed: bool = True):
     """Druckdatei des Jobs hochladen und starten. AMS-Zuordnung: manuell (Job/Datei)
     oder Live-Abgleich; ob überhaupt gedruckt werden DARF, hat _ensure_ams_ready
     vorher geprüft."""
@@ -1744,7 +1889,7 @@ async def _do_send_file(job: dict, device: Device, use_ams: bool, book_bed: bool
 
     print_name = print_file.make_print_name(file.original_filename, file.file_type)
     if not await loop.run_in_executor(bambu_manager.executor, bambu_manager.ensure, device):
-        raise RuntimeError("MQTT-Verbindung fehlgeschlagen")
+        raise _SendFailed("Drucker nicht erreichbar")
     # Nie eine Datei in einen laufenden Druck starten. FAILED gilt als frei, der
     # Wiederholungs-Versuch nach einem Druckfehler geht also durch.
     await _printer_gate(device, "Datei senden")
@@ -1801,7 +1946,7 @@ async def _do_send_file(job: dict, device: Device, use_ams: bool, book_bed: bool
             except OSError:
                 pass
     if not up:
-        raise RuntimeError("FTP-Upload fehlgeschlagen")
+        raise _SendFailed("Übertragung zum Drucker fehlgeschlagen")
     _log(f"Plate-GCode: {plate_param or 'n/a'}", en=f"Plate G-code: {plate_param or 'n/a'}")
 
     height = await loop.run_in_executor(None, bed_check.file_height, file.file_path, file.file_type, job.get("plate"))
@@ -1815,8 +1960,8 @@ async def _do_send_file(job: dict, device: Device, use_ams: bool, book_bed: bool
         lambda: bambu_manager.start_print(device, print_name, use_ams=use_ams,
                                           ams_mapping=ams_mapping, plate_param=plate_param))
     await asyncio.sleep(2)
-    if not ok:
-        raise RuntimeError("Druckstart fehlgeschlagen")
+    if not ok and not await _started_anyway(device, print_name):
+        raise _SendFailed("Druckstart kam beim Drucker nicht an")
     # Ab jetzt liegt ein Druck auf dem Bett (bis v1.1.54 nie gebucht: Hinweise nach
     # Skip oder Neustart sagten „leere Platte", obwohl ein Druck darauf lag).
     if book_bed:
@@ -1866,7 +2011,8 @@ async def _do_send_file_moonraker(job: dict, device: Device, file, book_bed: boo
     try:
         remote = await moonraker_printer.upload(device, path, name)
     except (httpx.HTTPError, PermissionError, OSError) as e:
-        raise RuntimeError(f"Upload zum Drucker fehlgeschlagen ({type(e).__name__}: {e})")
+        logger.warning(f"Upload to the printer failed ({type(e).__name__}: {e})")
+        raise _SendFailed("Übertragung zum Drucker fehlgeschlagen")
     finally:
         if tmp:
             try:
@@ -1882,7 +2028,9 @@ async def _do_send_file_moonraker(job: dict, device: Device, file, book_bed: boo
     try:
         await moonraker_printer.start_print(device, remote)
     except (httpx.HTTPError, PermissionError) as e:
-        raise RuntimeError(f"Druckstart fehlgeschlagen ({type(e).__name__}: {e})")
+        logger.warning(f"Print start not confirmed ({type(e).__name__}: {e})")
+        if not await _started_anyway(device, remote):
+            raise _SendFailed("Druckstart kam beim Drucker nicht an")
     if book_bed:
         _set_bed("printing")
     _log(f"'{file.original_filename}' gestartet (auf dem Drucker: {remote})", en=f"'{file.original_filename}' started (on the printer: {remote})")
@@ -2062,15 +2210,30 @@ def _note_plates_removed(holding_before, bed_before) -> None:
         _farm.pop("_plate_ready", None)
 
 
+async def _wait_for_plates(with_mag: bool) -> None:
+    """Farm pausieren, bis jemand fortsetzt. Ob jetzt Platten da sind, prüft der Aufrufer."""
+    _halt("magazine_empty",
+          "Magazin leer — Platten auffüllen, Zähler anpassen, dann fortsetzen"
+          if with_mag else
+          "Keine leeren Platten in den Fächern — einlegen und im Regal-Panel "
+          "als bestückt markieren, dann fortsetzen", pause=True)
+    await _wait_while_paused()
+
+
 async def _magazine_gate() -> tuple:
     """Vor einem Griff: Magazin leer → OTTOeject PARKEN, Farm pausieren und auf
     Auffüllen + Fortsetzen warten; danach neu HOMEN. Gibt das DANN aktive Magazin
     (stack_rack, stack_slot) zurück — nach dem Auffüllen kann ein ANDERES Regal
     aktiv sein als vor der Pause (der vorab aufgelöste Wert schickte den Arm
     sonst z. B. zu R3, obwohl nur R1 aufgefüllt wurde)."""
-    with_mag = _magazine_slot_cfg() > 0
     was_empty = False
-    if _magazine_count() <= 0:
+    while _magazine_count() <= 0:
+        with_mag = _magazine_slot_cfg() > 0
+        if was_empty:
+            # Fortgesetzt, ohne etwas einzutragen: Bis v1.1.102 galt der Job dann als Fehler.
+            _log("📦 Weiter kein Bestand eingetragen — die Farm wartet", en="📦 Still no stock entered — the farm keeps waiting")
+            await _wait_for_plates(with_mag)
+            continue
         was_empty = True
         _log("📦 Magazin leer — OTTOeject parkt. Platten auffüllen, Magazin-Zähler setzen, dann fortsetzen."
              if with_mag else
@@ -2083,19 +2246,9 @@ async def _magazine_gate() -> tuple:
             await _do_macro("PARK_OTTOEJECT")
         except Exception as e:
             _log(f"⚠ Parken fehlgeschlagen ({e}) — pausiere trotzdem", en=f'⚠ Parking failed ("{e}") — pausing anyway')
-        _halt("magazine_empty",
-              "Magazin leer — Platten auffüllen, Zähler anpassen, dann fortsetzen"
-              if with_mag else
-              "Keine leeren Platten in den Fächern — einlegen und im Regal-Panel "
-              "als bestückt markieren, dann fortsetzen", pause=True)
-    while _farm["paused"] and not _farm["stopping"]:
-        await asyncio.sleep(0.5)
-    if _farm["stopping"]:
-        raise RuntimeError("Gestoppt")
-    if _magazine_count() <= 0:
-        raise RuntimeError("Magazin leer — abgebrochen" if with_mag
-                           else "Keine leeren Platten in den Fächern — abgebrochen")
-    _clear_error()
+        await _wait_for_plates(with_mag)
+    # Auch ohne leeres Magazin: Eine Pause des Nutzers gilt vor dem Griff.
+    await _wait_while_paused()
     if was_empty:
         _log("📦 Nachschub da — Referenzfahrt vor dem Griff…", en="📦 Plates refilled — homing before the grab…")
         await _do_macro("OTTOEJECT_HOME")
@@ -2579,6 +2732,10 @@ class _EjectRecovered(RuntimeError):
     weitermachen (der lädt automatisch eine frische Platte und startet)."""
 
 
+class _PlateSwapped(RuntimeError):
+    """Der Fehldruck liegt im Regal, die Platte ist getauscht: Der Job beginnt neu."""
+
+
 def _eject_recovery_steps(seq_next: list) -> list:
     """Bergungs-Sequenz für die aktuelle (fehlgeschlagene) Platte = alle Schritte NACH
     dem wait_print-Schritt des Zyklus (Z200 → homen → auswerfen → einlagern), mit einem
@@ -2904,6 +3061,85 @@ def _finish_is_ours(job: dict, report: dict) -> bool:
             and report.get("subtask_name") == sent.get("name"))
 
 
+async def _hold_failed_plate(job: dict, used: bool, can_swap: bool) -> str:
+    """Nach einem Fehldruck anhalten, bis entschieden ist, was mit der Platte geschieht.
+    → „clean“ (darauf neu drucken), „swap“ (der Arm tauscht sie), „removed“ (von Hand weg).
+    Bis v1.1.102 druckte „Fortsetzen“ ohne Nachfrage auf die Reste."""
+    _log("🔴 Druck fehlgeschlagen — pausiert (Strategie)", en="🔴 Print failed — paused (strategy)")
+    if _needs_hand(job):
+        can_swap = False
+    _farm["_failed_plate"] = {"ask": used, "can_swap": can_swap, "choice": None}
+    try:
+        _halt("print_failed", "Druck fehlgeschlagen — wählen, was mit der Platte geschieht" if used
+              else "Druck fehlgeschlagen — prüfen, dann fortsetzen (neuer Versuch)", pause=True)
+        await _notify(f"🔴 Printloom — Druck fehlgeschlagen, pausiert\n{job['fileName']}"
+                      + _handgriff("print_failed"))
+        await _wait_while_paused()
+        choice = _farm["_failed_plate"]["choice"]
+    finally:
+        _farm.pop("_failed_plate", None)
+    if (_farm.get("bed") or "empty") == "empty":
+        return "removed"
+    if choice == "swap":
+        return "swap"
+    if used:
+        # Vom Nutzer angesehen und für sauber erklärt: wie eine eben eingelegte leere Platte.
+        _note_plate(_farm.get("bambu_id"))
+        _set_bed("plate")
+        _log("✓ Bestätigt — die Platte ist sauber", en="✓ Confirmed — the plate is clean")
+    return "clean"
+
+
+def _must_choose_plate() -> bool:
+    """Wartet die Farm auf die Entscheidung über die Platte eines Fehldrucks?"""
+    p = _farm.get("_failed_plate")
+    return bool(p and p["ask"] and not p["choice"] and (_farm.get("bed") or "empty") != "empty")
+
+
+async def _recover_failed_plate(job: dict, device: Device, poll_sec: int, min_min: int,
+                                fail_steps: list) -> bool:
+    """Fehlgeschlagene Platte bergen: Z200, Tür öffnen, auswerfen, einlagern. Ohne das lüde
+    der nächste Zyklus blind auf die alte Platte. False: jemand hat sie herausgenommen."""
+    if _needs_hand(job):
+        await _hold_tall_print(job)
+        return False
+    _log("🔴 Druck fehlgeschlagen — Auswurf-Sequenz (Platte bergen)…", en="🔴 Print failed — eject sequence (recovering the plate)…")
+    # Bergung nach der JETZT gespeicherten Sequenz — wurde während des Drucks etwa ein
+    # Abkühl-Schritt eingefügt, gilt er auch hier.
+    now = _read_sequences()
+    steps = (_eject_recovery_steps(now["seq_next"]) if now else None) or fail_steps
+    # Ohne Fach (FAILED vor der ersten Restzeit-Meldung) würde das Einlagern abbrechen:
+    # erst ein Fach suchen, wie bei FINISH.
+    if job.get("slot") in (None, "", "1-0"):
+        await _assign_slot_for_height(job, job.get("object_height_mm") or 0.0)
+    try:
+        await _exec_sequence(steps, job, device, False, poll_sec, min_min, [], [])
+    except (_MoveTimeout, _RestartJob):
+        # Arm hängt: nicht als „Auswurf misslungen" verbuchen, die Farm hat dafür eine
+        # eigene Pause mit Neu-Homen (bis v1.1.54 hier verschluckt).
+        raise
+    except _TakenByHand:
+        return False              # schon bestätigt: nicht ein zweites Mal danach fragen
+    except Exception as e:
+        if isinstance(e, RuntimeError) and str(e) == "Gestoppt":
+            raise
+        # Auswurf misslungen → NICHT blind weiterfahren (Kollisionsgefahr) → pausieren.
+        _log(f"🛑 Auswurf-Sequenz fehlgeschlagen: {e} — pausiert", en=f'🛑 Eject sequence failed: "{e}" — paused')
+        _halt("eject_failed", f"Auswurf nach Druckfehler misslungen ({e}) — Platte "
+                              "manuell entnehmen, dann fortsetzen", pause=True)
+        await _notify(f"🛑 Printloom — Auswurf misslungen\n{job['fileName']}\n{e}"
+                      + _handgriff("eject_failed"))
+        await _wait_while_paused()
+        # „Fortsetzen" heißt hier: Platte ist von Hand entnommen. Sonst stünde Greifer/Bett
+        # weiter auf „unbekannt" bzw. „Druck", und das nächste Tor hielte die Farm grundlos
+        # noch einmal an.
+        _set_arm("none")
+        _set_bed("empty")
+        _log("✓ Fortgesetzt — Platte gilt als entnommen", en="✓ Resumed — plate counts as removed")
+        return False
+    return True
+
+
 async def _wait_print(job: dict, device: Device, poll_sec: int, min_min: int,
                        prep_steps: list, fail_steps: list = []) -> bool:
     _set_job(job["id"], {"status": "printing"})
@@ -2916,8 +3152,11 @@ async def _wait_print(job: dict, device: Device, poll_sec: int, min_min: int,
     idle_lost, lost = 0, False   # Drucker mitten im Druck im Leerlauf (Neustart, Stromausfall)
     confirmed = False       # der Nutzer hat den Druck nach einer Pause bestätigt
     prep_task: Optional[asyncio.Task] = None
-    was_running = False
-    started = False              # seit dem Senden als laufend gesehen
+    # Übernommen nach einem Neustart: Dass es unser Druck ist und er begonnen hat, ist
+    # bewiesen (_adoptable).
+    adopted = _farm.pop("_adopted_job", None) == job.get("id")
+    was_running = adopted
+    started = adopted            # seit dem Senden als laufend gesehen
     unproven_since = None        # erstes FINISH ohne gesehenen Start
     unproven_polls = 0
     max_pct = 0
@@ -3084,9 +3323,12 @@ async def _wait_print(job: dict, device: Device, poll_sec: int, min_min: int,
                             # Derselbe Zuschlag wie beim Einreihen (#52): bis v1.1.48 ohne.
                             # Nie unter die Höhe aus der Datei: Bei variabler Schichthöhe ist
                             # Schichtzahl × nominale Höhe zu klein.
-                            actual_h  = max(print_file.with_margin(
-                                total_layers * layer_h, (_rack_data() or {}).get("height_margin_pct", 15.0)),
-                                float(job.get("object_height_mm") or 0.0))
+                            # Ist die Höhe bewiesen, zählt nur sie: Bei nacheinander gedruckten
+                            # Teilen meldet der Drucker die Schichten aller Teile zusammen.
+                            actual_h  = float(job.get("object_height_mm") or 0.0)
+                            if not (job.get("height_exact") and actual_h > 0):
+                                actual_h = max(actual_h, print_file.with_margin(
+                                    total_layers * layer_h, (_rack_data() or {}).get("height_margin_pct", 15.0)))
                             _set_job(job["id"], {"estimatedMinutes": rem, "object_height_mm": actual_h})
                             if min_min > 0 and rem < min_min:
                                 await _stop_print_for_skip()
@@ -3125,7 +3367,8 @@ async def _wait_print(job: dict, device: Device, poll_sec: int, min_min: int,
                     if state != "FAILED":
                         fail_count = 0
 
-                if not prep_started and state == "RUNNING" and rem > 0 and rem <= 1:
+                if not prep_started and state == "RUNNING" and rem > 0 and rem <= 1 \
+                        and not _needs_hand(job):
                     prep_started = True
                     _log("⚡ ~1 min — Vorstart-Sequenz…", en="⚡ ~1 min — pre-start sequence…")
                     prep_task = asyncio.create_task(_run_prep(prep_steps, job["slot"], device))
@@ -3151,6 +3394,10 @@ async def _wait_print(job: dict, device: Device, poll_sec: int, min_min: int,
                     if state != "FINISH":
                         _log(f"Druck fertig erkannt ({state} {pct}%, max {max_pct}%)", en=f"Print end detected ({state} {pct}%, max {max_pct}%)")
                     _set_bed("printed")
+                    if _needs_hand(job):
+                        # Auch kein Bild der Kamera abwarten: Der Druck bleibt ja liegen.
+                        await _hold_tall_print(job)
+                        raise _FinishedByHand("Druck fertig und von Hand entnommen")
                     # Spätestens jetzt ein Fach: Ein kurzer Druck ohne Restzeit-Meldung kam
                     # bis v1.1.48 mit „1-0" hier an, und der Arm legte in Fach 0 ab. Ohne
                     # freies Fach wartet die Platte im Drucker (wie bei „Regal voll").
@@ -3207,17 +3454,15 @@ async def _wait_print(job: dict, device: Device, poll_sec: int, min_min: int,
                                       + _handgriff("print_failed"))
                         raise RuntimeError("Gestoppt")
                     if action == "pause":
-                        _log("🔴 Druck fehlgeschlagen — pausiert (Strategie)", en="🔴 Print failed — paused (strategy)")
-                        _halt("print_failed", "Druck fehlgeschlagen — prüfen, dann fortsetzen (neuer Versuch)",
-                              pause=True)
-                        await _notify(f"🔴 Printloom — Druck fehlgeschlagen, pausiert\n{job['fileName']}"
-                                      + _handgriff("print_failed"))
-                        while _farm["paused"] and not _farm["stopping"]:
-                            await asyncio.sleep(0.5)
-                        if _farm["stopping"]:
-                            raise RuntimeError("Gestoppt")
-                        # Nach Fortsetzen erneut senden und weiter beobachten.
-                        _clear_error()
+                        used = was_running or max_pct > 0 or confirmed
+                        choice = await _hold_failed_plate(job, used, bool(fail_steps))
+                        if choice == "removed":
+                            raise _RestartJob("Platte von Hand entnommen — der Job beginnt neu")
+                        if choice == "swap":
+                            if not await _recover_failed_plate(job, device, poll_sec, min_min, fail_steps):
+                                raise _RestartJob("Platte von Hand entnommen — der Job beginnt neu")
+                            raise _PlateSwapped("Fehldruck ausgeworfen & eingelagert — der Job beginnt neu")
+                        # Saubere Platte: erneut senden und weiter beobachten.
                         retries = 0
                         fail_count = 0
                         _set_job(job["id"], {"status": "sending", "progress": 0, "remaining": 0})
@@ -3228,52 +3473,11 @@ async def _wait_print(job: dict, device: Device, poll_sec: int, min_min: int,
                         new_attempt()
                         continue
                     if action == "eject" and fail_steps:
-                        # Bergen: fehlgeschlagene Platte auf Z200 heben, Tür öffnen, auswerfen
-                        # und ins vorgesehene Fach einlagern — dann weiter mit dem nächsten Job.
-                        # Ohne diese Bergung würde der nächste Zyklus blind auf die alte Platte
-                        # laden (Kollision) — genau der gemeldete Fehler.
-                        _log("🔴 Druck fehlgeschlagen — Auswurf-Sequenz (Platte bergen)…", en="🔴 Print failed — eject sequence (recovering the plate)…")
                         await _notify(f"🔴 Printloom — Druck fehlgeschlagen\n{job['fileName']}\n"
-                                      "Platte wird ausgeworfen & eingelagert, dann weiter.")
-                        # Bergung nach der JETZT gespeicherten Sequenz — wurde während des
-                        # Drucks etwa ein Abkühl-Schritt eingefügt, gilt er auch hier.
-                        _jetzt = _read_sequences()
-                        bergung = (_eject_recovery_steps(_jetzt["seq_next"]) if _jetzt else None) \
-                            or fail_steps
-                        # Ohne Fach (FAILED vor der ersten Restzeit-Meldung) würde das Einlagern
-                        # abbrechen: erst ein Fach suchen, wie bei FINISH.
-                        if job.get("slot") in (None, "", "1-0"):
-                            await _assign_slot_for_height(job, job.get("object_height_mm") or 0.0)
-                        try:
-                            await _exec_sequence(bergung, job, device, False, poll_sec, min_min, [], [])
-                        except (_MoveTimeout, _RestartJob):
-                            # Arm hängt: nicht als „Auswurf misslungen" verbuchen, die Farm hat dafür
-                            # eine eigene Pause mit Neu-Homen (bis v1.1.54 hier verschluckt).
-                            raise
-                        except _TakenByHand as fe:
-                            # Schon bestätigt: nicht ein zweites Mal danach fragen.
-                            raise RuntimeError(f"Druck fehlgeschlagen (FAILED) — {fe}") from fe
-                        except Exception as fe:
-                            if isinstance(fe, RuntimeError) and str(fe) == "Gestoppt":
-                                raise
-                            # Auswurf misslungen → NICHT blind weiterfahren (Kollisionsgefahr) → pausieren.
-                            _log(f"🛑 Auswurf-Sequenz fehlgeschlagen: {fe} — pausiert", en=f'🛑 Eject sequence failed: "{fe}" — paused')
-                            _halt("eject_failed", f"Auswurf nach Druckfehler misslungen ({fe}) — Platte "
-                                                  "manuell entnehmen, dann fortsetzen", pause=True)
-                            await _notify(f"🛑 Printloom — Auswurf misslungen\n{job['fileName']}\n{fe}"
-                                          + _handgriff("eject_failed"))
-                            while _farm["paused"] and not _farm["stopping"]:
-                                await asyncio.sleep(0.5)
-                            if _farm["stopping"]:
-                                raise RuntimeError("Gestoppt")
-                            # „Fortsetzen" heißt hier: Platte ist von Hand entnommen. Sonst stünde
-                            # Greifer/Bett weiter auf „unbekannt" bzw. „Druck", und das nächste Tor
-                            # hielte die Farm grundlos noch einmal an.
-                            _set_arm("none")
-                            _set_bed("empty")
-                            _clear_error()
-                            _log("✓ Fortgesetzt — Platte gilt als entnommen", en="✓ Resumed — plate counts as removed")
-                            raise RuntimeError("Druck fehlgeschlagen (FAILED)")
+                                      + ("Platte bleibt im Drucker, der Druck ist zu hoch." if _needs_hand(job)
+                                         else "Platte wird ausgeworfen & eingelagert, dann weiter."))
+                        if not await _recover_failed_plate(job, device, poll_sec, min_min, fail_steps):
+                            raise RuntimeError("Druck fehlgeschlagen (FAILED) — Platte von Hand entnommen")
                         raise _EjectRecovered(
                             "Druck fehlgeschlagen (FAILED) — Platte ausgeworfen & eingelagert")
                     # skip: Job als Fehler markieren, nächster Job. ACHTUNG: die fehlgeschlagene
@@ -3756,6 +3960,11 @@ def _book_op(op: Optional[str], job: dict, rack=None, slot=None) -> None:
 
 
 async def _start_homing_print(device: Device) -> None:
+    """Homing starten, bei Netzfehlern mit Wiederholung (_with_send_retries)."""
+    await _with_send_retries(lambda: _start_homing_once(device))
+
+
+async def _start_homing_once(device: Device) -> None:
     """Homing-.3mf hochladen und starten (G28 + Bett auf Z200). Wartet NICHT auf
     das Ende — dafür ist `_wait_bambu_finish` da.
 
@@ -3792,11 +4001,11 @@ async def _start_homing_print(device: Device) -> None:
     ftp = BambuFTP(device.ip_address, device.access_code)
     up = await loop.run_in_executor(bambu_manager.executor, ftp.upload_file, HOMING_3MF_PATH, homing_name)
     if not up:
-        raise RuntimeError("Homing FTP-Upload fehlgeschlagen")
+        raise _SendFailed("Übertragung zum Drucker fehlgeschlagen")
     # Über die persistente Verbindung (bambu_manager) starten — kein eigener Connect.
     connected = await loop.run_in_executor(bambu_manager.executor, bambu_manager.ensure, device)
     if not connected:
-        raise RuntimeError("MQTT-Verbindung fehlgeschlagen")
+        raise _SendFailed("Drucker nicht erreichbar")
     await asyncio.sleep(5)
     _assert_may_command_printer("Homing starten")
     ok = await loop.run_in_executor(
@@ -3804,8 +4013,8 @@ async def _start_homing_print(device: Device) -> None:
         lambda: bambu_manager.start_print(device, homing_name, use_ams=False, ams_mapping=[], plate_param="")
     )
     await asyncio.sleep(2)
-    if not ok:
-        raise RuntimeError("Homing-Druck Start fehlgeschlagen")
+    if not ok and not await _started_anyway(device, homing_name):
+        raise _SendFailed("Druckstart kam beim Drucker nicht an")
 
 
 def _after_grab(job: dict, rack, slot) -> None:
@@ -3949,8 +4158,11 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
     t = step.get("type", "")
 
     if t == "gcode":
+        await _bed_move_gate(step, job, "Drucker-G-code")
         _log(f"[GCode] {step.get('label', val[:40])}", en=f"[GCode] {step.get('label', val[:40])}")
         await _do_bambu_gcode(val, device)
+        if end_height.bed_target(step) is not None:
+            _farm["_bed_off"] = False
         # Record when this gcode was sent so wait_bambu_idle can compute elapsed time
         _farm["_last_gcode_time"] = asyncio.get_running_loop().time()
 
@@ -4001,6 +4213,7 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
             val = _subst(step.get("value"), rack_num, slot_num, stack_rack, stack_slot)
         elif kind == "place":
             await _printer_gate(device, "Platte einlegen", need_bed_empty=True)
+            await _bed_to_handover(job, device)
         elif kind == "eject":
             await _eject_gates(device)
         elif kind == "store":
@@ -4059,6 +4272,7 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
             return
         if op in ("place", "load"):
             await _printer_gate(device, "Platte einlegen", need_bed_empty=True)
+            await _bed_to_handover(job, device)
         elif op == "eject":
             await _eject_gates(device)
         elif is_store:
@@ -4105,7 +4319,9 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
                               label=step.get("label") or "Abkühlen")
 
     elif t == "send_homing_file":
+        await _bed_move_gate(step, job, "Homing senden")
         await _start_homing_print(device)
+        _farm["_bed_off"] = False
         timeout = float(step.get("seconds") or 180)
         if step.get("nowait"):
             # Nicht blockieren: der Drucker homet im Hintergrund, das OTTOeject kann
@@ -4140,6 +4356,7 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
         # the FINISH timeout so the eject ran before the bed was in position. Raw
         # gcode_line executes immediately; since it gives no gcode_state feedback we
         # can't poll FINISH, so we wait a short computed settle instead.
+        await _bed_move_gate(step, job, "Bett-Fahrt")
         z    = int(step.get("z", 200) or 200)
         feed = int(step.get("feed", 3000) or 3000)
         loop = asyncio.get_running_loop()
@@ -4149,6 +4366,7 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
         ok = await loop.run_in_executor(printer_link.executor, printer_link.send_gcode, device, f"G90\nG1 Z{z} F{feed}")
         if not ok:
             raise RuntimeError("Z-Bewegung (G-Code) fehlgeschlagen")
+        _farm["_bed_off"] = False
         # Settle = worst-case Z travel / feed + buffer (capped). z.B. F3000 → ~8s.
         wait_s = min(30.0, max(5.0, 256.0 / max(1.0, feed / 60.0) + 3.0))
         _log(f"… Z{z}: G-Code gesendet, warte {wait_s:.0f}s bis Position erreicht…", en=f"… Z{z}: G-code sent, waiting {wait_s:.0f}s until the position is reached…")
@@ -4167,6 +4385,7 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
         # Block printing until filaments confidently match the live AMS (or manual map set).
         await _ensure_ams_ready(job, device, use_ams)
         _log(f"[↑] Datei senden: {job['fileName']}", en=f"[↑] Sending file: {job['fileName']}")
+        _farm["_bed_off"] = True         # ab jetzt fährt der Druck das Bett, wohin er will
         await _do_send_file(job, device, use_ams)
 
     elif t == "send_file_fixed":
@@ -4502,7 +4721,8 @@ async def _run_step_checked(st: dict, job: dict, device: Device, use_ams: bool, 
     label = st.get("label") or st.get("type") or "?"
     try:
         await _exec_step(st, job, device, use_ams, poll_sec, min_min, prep_steps, fail_steps)
-    except (_MoveTimeout, _RestartJob, _TakenByHand, asyncio.CancelledError):
+    except (_MoveTimeout, _RestartJob, _TakenByHand, _EjectRecovered, _PlateSwapped,
+            asyncio.CancelledError):
         raise
     except RuntimeError as e:
         if str(e) == "Gestoppt" or not st.get("optional"):
@@ -4588,6 +4808,8 @@ async def _exec_sequence(steps: list, job: dict, device: Device, use_ams: bool,
         _farm["seq_step_idx"] = gi
         _farm["seq_step_total"] = total
         _farm["seq_step_label"] = label
+        # Nur an dieser Stelle steht der Arm leer neben einem laufenden Druck (_adoptable).
+        _farm["_waits_for_print"] = any(s.get("type") == "wait_print" for s in group)
         # Bei JEDEM Schritt mitschreiben: bricht die App hier ab, weiß man danach
         # genau, wo es aufgehört hat (Phase 3.1).
         _persist_state()
@@ -4613,6 +4835,7 @@ async def _exec_sequence(steps: list, job: dict, device: Device, use_ams: bool,
     _farm["seq_step_idx"] = 0
     _farm["seq_step_total"] = 0
     _farm["seq_step_label"] = ""
+    _farm["_waits_for_print"] = False
 
 
 # ── Slot availability check ──────────────────────────────────
@@ -4764,9 +4987,44 @@ def _end_deferred_wait() -> bool:
     return waited
 
 
+async def _check_before_job(job: dict, device: Device, use_ams: bool, cycle: list) -> None:
+    """Alles, was vor der ersten Bewegung eines Jobs feststehen muss: Höhe, Kollision, Filament."""
+    # Höhe VOR jeder Bewegung: Ohne Höhe gibt es kein passendes Fach. Bis
+    # v1.1.48 galt dann 1 mm (ein Fach), und ein hohes Teil landete in einem
+    # zu niedrigen Fach. Noch hat sich nichts bewegt → Job-Fehler, weiter.
+    # Immer neu gemessen: In der Warteschlange stehen auch Höhen aus älteren
+    # Versionen, und die Datei kann sich seit dem Einreihen geändert haben.
+    measured = {k: v for k, v in (await _measure_job(job)).items() if v or k == "height_exact"}
+    if measured:
+        _set_job(job["id"], measured)
+    elif not (job.get("object_height_mm") or 0) > 0:
+        await _notify(f"❌ Printloom — Höhe nicht ermittelbar\n{job['fileName']}")
+        raise RuntimeError("Höhe nicht ermittelbar — nicht gedruckt")
+    height = job.get("object_height_mm") or 0
+    if _too_tall(height):
+        await _notify(f"❌ Printloom — zu hoch für das Regal\n{job['fileName']}")
+        raise RuntimeError(f"{height:.0f} mm ist zu hoch für das Regal — nicht gedruckt")
+    await _crash_gate(job, device)
+    limit = end_limit_mm(cycle)
+    if _print_height(job) > limit:
+        # Kein Fehler, aber die Farm bleibt danach stehen: vorher sagen.
+        _log(f"⚠ {_print_height(job):.0f} mm hoch, der Arm holt höchstens {limit:.0f} mm — "
+             "nach dem Druck wartet die Farm, bis jemand ihn herausnimmt",
+             en=f"⚠ {_print_height(job):.0f} mm tall, the arm takes at most {limit:.0f} mm — "
+                "after the print the farm waits until someone removes it")
+        await _notify(f"⚠ Printloom — Druck muss von Hand entnommen werden\n{job['fileName']}\n"
+                      f"{_print_height(job):.0f} mm hoch, der Arm holt höchstens {limit:.0f} mm. "
+                      "Die Farm wartet nach dem Druck.")
+    # Filament VOR dem Griff prüfen: Bis v1.1.102 fiel es erst auf, wenn die leere
+    # Platte schon im Drucker lag, und der Job ließ sich nicht mehr überspringen.
+    # Vor dem Senden wird noch einmal geprüft.
+    await _ensure_ams_ready(job, device, bool(_live("use_ams", use_ams)))
+
+
 # ── Main farm coroutine (continuous loop) ────────────────────
 async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
-                     seq_new: list, seq_next: list):
+                     seq_new: list, seq_next: list, adopt=None):
+    """`adopt`: ID eines Jobs, dessen Druck nach einem Neustart von Printloom noch läuft."""
     db = SessionLocal()
     try:
         device = db.query(Device).filter(
@@ -4781,7 +5039,9 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
     completed = 0
     aborted = False          # Task abgebrochen (Force-Reset)
     cur_slot: Optional[str] = None
-    first_start_done = False
+    # Nach einem übernommenen Druck geht es mit dem Rest des Zyklus weiter, wie zwischen zwei Jobs.
+    first_start_done = adopt is not None
+    _farm["_bed_off"] = adopt is not None      # _bed_to_handover
     # Reste aus einem früheren Lauf entsorgen (Greifer-Merker, Homing-Monitor).
     _farm.pop("_plate_ready", None)
     _farm["_in_first_start"] = False
@@ -4829,7 +5089,7 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
 
             # Find next pending job
             pending = [j for j in _farm["jobs"] if j["status"] == "pending"]
-            if not pending:
+            if not pending and adopt is None:
                 _end_deferred_wait()
                 # KEIN Auto-Stop mehr: leere Warteschlange → Leerlauf, bis ein neuer
                 # Job kommt (oder manuell gestoppt / per Update neugestartet wird).
@@ -4859,11 +5119,16 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
             # 2.5 Betriebszeiten: einen NEUEN Job nur im Zeitfenster starten.
             # Außerhalb wird gewartet; danach zurück an den Schleifenanfang, damit
             # Pause/Stop/Queue erneut geprüft werden.
-            if not _now_in_operating_window():
+            adopting = adopt is not None
+            if not adopting and not _now_in_operating_window():
                 await _wait_operating_window()
                 continue
             # Erst wählen (ohne Bewegung), dann ggf. Countdown und Referenzfahrt.
-            job, interrupted = await _pick_job(device, use_ams)
+            if adopting:
+                job, interrupted = next((j for j in _farm["jobs"] if j["id"] == adopt), None), True
+                adopt = None
+            else:
+                job, interrupted = await _pick_job(device, use_ams)
             if job is None:
                 if not interrupted:
                     await _wait_deferred()
@@ -4875,7 +5140,7 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
             # Aus dem Leerlauf heraus: 15-Sekunden-Countdown vor dem nächsten Job
             # (im Header sichtbar). Direkt aufeinanderfolgende Jobs (idle == False)
             # starten ohne Extra-Countdown — der Auswurf-Zyklus liegt dazwischen.
-            if _farm["idle"] or waited:
+            if (_farm["idle"] or waited) and not adopting:
                 if not await _prestart_countdown():
                     continue   # gestoppt oder Job entfernt → Schleife neu bewerten
                 # Während des Countdowns kann der Nutzer die Reihenfolge ändern
@@ -4917,26 +5182,22 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
             # Ein altes Fach am Job (nach „↺ Reset", Neustart, Bergung) zeigte bis
             # v1.1.64 womöglich auf ein inzwischen belegtes Fach — dort hätte der Arm
             # die fertige Platte abgelegt.
-            _set_job(job["id"], {"status": "running", "slot": "1-0"})
-            cur_slot = "1-0"
+            if adopting:
+                cur_slot = job.get("slot") or "1-0"      # für diesen Druck schon reserviert
+                _set_job(job["id"], {"status": "printing", "slot": cur_slot, "reason": ""})
+                _farm["_adopted_job"] = job["id"]
+                _log(f"↻ Laufender Druck übernommen: {job['fileName']}", en=f"↻ Took over the running print: {job['fileName']}")
+            else:
+                _set_job(job["id"], {"status": "running", "slot": "1-0"})
+                cur_slot = "1-0"
             job_started_at = datetime.now()   # wall-clock for the per-file history (B.2)
+            if adopting:
+                job_started_at = datetime.fromtimestamp(_farm["bed_print"]["sent_at"])
             job_start_kwh  = await _read_energy_kwh(bambu_id)   # plug energy counter (3.1)
 
             try:
-                # Höhe VOR jeder Bewegung: Ohne Höhe gibt es kein passendes Fach. Bis
-                # v1.1.48 galt dann 1 mm (ein Fach), und ein hohes Teil landete in einem
-                # zu niedrigen Fach. Noch hat sich nichts bewegt → Job-Fehler, weiter.
-                if not (job.get("object_height_mm") or 0) > 0:
-                    h, lh = await _job_height(job)
-                    if h <= 0:
-                        await _notify(f"❌ Printloom — Höhe nicht ermittelbar\n{job['fileName']}")
-                        raise RuntimeError("Höhe nicht ermittelbar — nicht gedruckt")
-                    _set_job(job["id"], {"object_height_mm": h, **({"layerHeightMm": lh} if lh else {})})
-                height = job.get("object_height_mm") or 0
-                if _too_tall(height):
-                    await _notify(f"❌ Printloom — zu hoch für das Regal\n{job['fileName']}")
-                    raise RuntimeError(f"{height:.0f} mm ist zu hoch für das Regal — nicht gedruckt")
-                await _crash_gate(job, device)
+                if not adopting:
+                    await _check_before_job(job, device, use_ams, seq_next)
                 # First Start runs exactly ONCE before the first job's cycle
                 # (one-time homing + Z200). `seq_new` = First Start, `seq_next` = cycle.
                 if not first_start_done:
@@ -4953,6 +5214,9 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
                 # pulled out and handed to _wait_print so they fire ~1 min before
                 # the print ends (pre-positioning) instead of in their normal slot.
                 cycle_normal, cycle_prep = _split_prep(seq_next)
+                if adopting:
+                    at = next(i for i, s in enumerate(cycle_normal) if s.get("type") == "wait_print")
+                    cycle_normal = cycle_normal[at:]
                 # Übergabe: hat der First Start die Platte schon geholt, startet Job 1
                 # direkt hinter dem Zyklus-Griff (inkl. „Tür öffnen" davor — Tür ist
                 # offen, Arm steht mit Platte vor dem Drucker).
@@ -4961,8 +5225,16 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
                 # Bergungs-Sequenz für die 'eject'-Strategie bei Druckfehler (Z200 → Tür →
                 # Auswurf → Einlagern der fehlgeschlagenen Platte). Bei Erfolg ungenutzt.
                 eject_recovery = _eject_recovery_steps(seq_next)
-                await _exec_sequence(cycle_normal, job, device, use_ams, poll_sec, min_min,
-                                     cycle_prep, eject_recovery, started_with=seq_next)
+                _farm["_cycle"] = seq_next
+                by_hand = False
+                try:
+                    await _exec_sequence(cycle_normal, job, device, use_ams, poll_sec, min_min,
+                                         cycle_prep, eject_recovery, started_with=seq_next)
+                except _FinishedByHand:
+                    by_hand = True       # fertig, liegt aber in keinem Fach
+                    if job.get("slot") not in (None, "", "1-0"):
+                        _release_reserved(job["slot"])
+                    _set_job(job["id"], {"slot": "1-0", "by_hand": True})
                 completed += 1
                 actual_min = (datetime.now() - job_started_at).total_seconds() / 60.0
                 end_kwh  = await _read_energy_kwh(bambu_id)
@@ -4970,7 +5242,8 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
                 if job_start_kwh is not None and end_kwh is not None and end_kwh >= job_start_kwh:
                     used_kwh = round(end_kwh - job_start_kwh, 4)
                 _set_job(job["id"], {"status": "done"})
-                _rack_update(job["slot"], "done")
+                if not by_hand:
+                    _rack_update(job["slot"], "done")
                 # Projekt-Fortschritt abhaken (Job trägt tag "proj:<itemId>").
                 tag = job.get("tag") or ""
                 # Bei Mehr-Platten-Dateien ist ein Stück erst mit seiner letzten Platte
@@ -4985,14 +5258,16 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
                 used_g = await _job_filament_g(job)
                 _record_success(round(actual_min) or job.get("estimatedMinutes") or 0,
                                 used_kwh, used_g)
-                _record_duration(job.get("fileId"), actual_min, used_kwh)
-                _record_event("print_done", job.get("fileName", ""), f"Fach {job['slot']}")
+                if not adopting:      # sonst fehlte der Strom vor dem Neustart in der Schätzung
+                    _record_duration(job.get("fileId"), actual_min, used_kwh)
+                where = "von Hand entnommen" if by_hand else f"Fach {job['slot']}"
+                _record_event("print_done", job.get("fileName", ""), where)
                 _record_completed(job, "done", job_started_at, datetime.now(), actual_min)
                 cur_slot = None
                 _farm["current_job_id"] = None
                 _log(f"✓ Fertig: {job['fileName']}", en=f"✓ Done: {job['fileName']}")
                 await _notify(
-                    f"✅ Printloom — Druck fertig\n{job['fileName']}\nFach {job['slot']}"
+                    f"✅ Printloom — Druck fertig\n{job['fileName']}\n{where}"
                 )
 
             except _EjectRecovered as e:
@@ -5012,6 +5287,17 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
                 _clear_error()
                 await _notify(f"➡️ Printloom — weiter nach Druckfehler\n{job['fileName']}\n"
                               "Platte eingelagert, nächster Job startet.")
+
+            except _PlateSwapped as e:
+                _log(f"↻ {e}", en="↻ Failed print ejected & stored — the job starts over")
+                _record_failure("Druck fehlgeschlagen (FAILED)")
+                _record_completed(job, "ejected", job_started_at, datetime.now(),
+                                  (datetime.now() - job_started_at).total_seconds() / 60.0, str(e))
+                _rack_update(job["slot"], "done", job.get("fileName", ""))
+                _set_job(job["id"], {"status": "pending", "slot": "1-0", "progress": 0, "remaining": 0})
+                cur_slot = None
+                _farm["current_job_id"] = None
+                _clear_error()
 
             except storage.BrokenFile as e:
                 # Eine Datendatei (Regal, Geometrie, …) ist unlesbar. Kein Job-Fehler und
@@ -5084,7 +5370,7 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
                 cur_slot = None
                 _farm["current_job_id"] = None
                 _clear_error()
-                _log(f"↻ {e}", en="↻ The plate was put back — the job starts over")
+                _log(f"↻ {e}", en="↻ The plate was removed or put back — the job starts over")
 
             except RuntimeError as e:
                 msg = str(e)
@@ -5269,6 +5555,7 @@ class SettingsPayload(BaseModel):
     progress_stall_min:    int   = 0
     error_strategy:        dict  = {}
     failed_retries:        int   = farm_settings.DEFAULTS["failed_retries"]
+    end_z_mm:              int   = farm_settings.DEFAULTS["end_z_mm"]
     timezone:                str  = ""         # IANA-TZ des Nutzers (z. B. "Europe/Berlin")
     operating_hours_enabled: bool = False
     operating_schedule:      List[dict] = []   # 7 Einträge [{enabled,start,end}], Index 0=Mo
@@ -5280,7 +5567,7 @@ class SettingsPayload(BaseModel):
 
     @field_validator("poll_interval", "min_print_minutes", "power_price_eur_kwh", "machine_rate_eur_h",
                      "filament_price_eur_kg", "idle_off_min", "move_timeout_s", "progress_stall_min",
-                     "failed_retries", mode="before")
+                     "failed_retries", "end_z_mm", mode="before")
     @classmethod
     def _kein_bool(cls, v):
         if isinstance(v, bool):         # pydantic machte aus True sonst eine 1
@@ -5492,7 +5779,8 @@ async def start_farm(req: StartRequest):
         return await _start_farm(req)
 
 
-async def _start_farm(req: StartRequest):
+async def _start_farm(req: StartRequest, adopt=None):
+    """`adopt`: Job eines laufenden Drucks, den _adoptable gerade geprüft hat."""
     global _task
     if _farm["running"]:
         raise HTTPException(409, "Auto Farm läuft bereits")
@@ -5537,7 +5825,7 @@ async def _start_farm(req: StartRequest):
     door_warning = _assert_drivable(req.bambu_id, seq_data)
     _assert_overrides_absolute()
     _assert_bed_width_known(req.bambu_id, _settings)
-    if _plate_left():
+    if adopt is None and _plate_left():
         # Bis v1.1.46 setzte der Start Greifer und Bett einfach auf leer.
         _farm["recovery"] = _load_recovery() or _farm.get("recovery")
         raise HTTPException(409, "Laut letztem Stand liegt noch eine Platte im Greifer oder "
@@ -5550,7 +5838,10 @@ async def _start_farm(req: StartRequest):
     if not _persist_state():
         raise HTTPException(507, STATE_UNSAVED)
     await _assert_arm_idle_for_start()
-    await _assert_printer_idle_for_start(req.bambu_id)
+    if adopt is None:
+        await _assert_printer_idle_for_start(req.bambu_id)
+    elif not await _adoptable(fresh=True):       # der Druck kann inzwischen beendet oder ersetzt sein
+        raise HTTPException(409, NOT_ADOPTABLE)
     _assert_queue_ok()
     mcp_access.check_acting()        # die Geräte zu fragen dauert Sekunden; ab hier kein await mehr
     known = {j["id"] for j in _farm["jobs"]}
@@ -5561,6 +5852,7 @@ async def _start_farm(req: StartRequest):
             _farm["jobs"] + fremd, farm_queue.next_id(_farm["jobs"], _farm.get("_queue_next_id")))
         _jobs_changed()
 
+    was_paused = bool((_farm.get("recovery") or {}).get("paused"))
     _farm.update({
         "running":         True,
         "stopping":        False,
@@ -5599,6 +5891,8 @@ async def _start_farm(req: StartRequest):
 
     _farm.pop("_no_slot_logged", None)   # „Regal voll"-Log-Dedup nicht über Läufe schleppen
     _farm.pop("_settings_mtime", None)   # nächster Durchlauf liest die Einstellungen frisch
+    if adopt is not None and was_paused:
+        _farm.update(paused=True, paused_by="user")      # auch der Drucker steht dann noch
     job_count = len([j for j in _farm["jobs"] if j.get("status") == "pending"])
     _record_event("farm_start", "", f"{job_count} Jobs")
 
@@ -5609,6 +5903,7 @@ async def _start_farm(req: StartRequest):
         min_min=req.min_print_minutes,
         seq_new=seq_data.get("seq_new", []),
         seq_next=seq_data.get("seq_next", []),
+        adopt=adopt,
     ))
 
     return {"success": True, "message": "Auto Farm gestartet", "job_count": job_count}
@@ -5616,7 +5911,14 @@ async def _start_farm(req: StartRequest):
 
 async def _job_height(job: dict) -> tuple:
     """(Höhe mit Zuschlag, Schichthöhe) aus der Datei des Jobs, plattengenau.
-    (0.0, 0.0), wenn nichts ermittelbar ist. Eine Stelle für Einreihen und Job-Beginn."""
+    (0.0, 0.0), wenn nichts ermittelbar ist."""
+    m = await _measure_job(job)
+    return m.get("object_height_mm", 0.0), m.get("layerHeightMm", 0.0)
+
+
+async def _measure_job(job: dict) -> dict:
+    """Höhenangaben aus der Datei des Jobs, plattengenau, als Felder des Jobs ({} = nicht
+    ermittelbar). Eine Stelle für Einreihen und Job-Beginn."""
     db = SessionLocal()
     try:
         f = db.query(UploadedFile).filter(UploadedFile.id == job.get("fileId")).first()
@@ -5624,12 +5926,15 @@ async def _job_height(job: dict) -> tuple:
     finally:
         db.close()
     if not path or not os.path.exists(path) or ftype not in (".3mf", ".gcode"):
-        return 0.0, 0.0
+        return {}
     margin = (_rack_data() or {}).get("height_margin_pct", 15.0)
     result = await asyncio.get_running_loop().run_in_executor(
         None, print_file.object_height, path, ftype, job.get("plate"), margin)
     lh = result["layer_height_mm"] if result.get("layer_count", 0) > 0 and result.get("layer_height_mm", 0) > 0 else 0.0
-    return float(result.get("computed_height_mm") or 0.0), float(lh)
+    if not result.get("computed_height_mm"):
+        return {}
+    return {"object_height_mm": float(result["computed_height_mm"]), "layerHeightMm": float(lh),
+            "print_height_mm": float(result["print_height_mm"]), "height_exact": bool(result["exact"])}
 
 
 async def _assert_fits_farm_printer(file_id, plate) -> None:
@@ -5687,12 +5992,11 @@ async def _prepare_job(job: EnqueueRequest) -> dict:
     # based on the LIVE rack state (handles slots freed while the farm is running).
     layer_h = job.layerHeightMm or 0.0
     obj_h   = job.object_height_mm
+    measured: dict = {}
     try:
-        h, lh = await _job_height({"fileId": job.fileId, "plate": job.plate})
-        if h > 0:
-            obj_h = h
-        if lh > 0:
-            layer_h = lh
+        measured = await _measure_job({"fileId": job.fileId, "plate": job.plate})
+        obj_h = measured.get("object_height_mm") or obj_h
+        layer_h = measured.get("layerHeightMm") or layer_h
     except (OSError, ValueError) as e:
         logger.warning(f"enqueue height analysis failed for file {job.fileId}: {e}")
     return {
@@ -5707,6 +6011,7 @@ async def _prepare_job(job: EnqueueRequest) -> dict:
         "amsMap":           job.amsMap or "",
         "layerHeightMm":    layer_h,
         "object_height_mm": obj_h,
+        **{k: measured[k] for k in ("print_height_mm", "height_exact") if k in measured},
         "plate":            job.plate,
         "plateTotal":       job.plateTotal,
         "plateName":        job.plateName or "",
@@ -6048,7 +6353,8 @@ def _help_for_class(cls: Optional[str], fresh: bool) -> Optional[dict]:
     arm = _farm.get("arm") or {}
     context = {"running": _farm.get("running"), "paused": _farm.get("paused"),
                "holding": arm.get("holding", "none"), "bed": _farm.get("bed") or "empty",
-               "returning": bool(_farm.get("_returning"))}
+               "returning": bool(_farm.get("_returning")), "choose_plate": _must_choose_plate(),
+               "can_swap": bool((_farm.get("_failed_plate") or {}).get("can_swap"))}
     if context["holding"] == "empty" and "return_plate" in entry[2] and not context["returning"]:
         slot, note = _cached_return_target(fresh)
         context["can_return"], context["note"] = slot is not None, note
@@ -6149,6 +6455,13 @@ async def recovery_action(body: RecoveryActionBody):
     elif action == "skip_job":
         _farm["_skip_job"] = True
         await pause_farm(PauseBody(paused=False))
+    elif action in ("plate_clean", "swap_plate"):
+        _farm["_failed_plate"]["choice"] = "clean" if action == "plate_clean" else "swap"
+        try:
+            await pause_farm(PauseBody(paused=False))
+        except HTTPException:
+            _farm["_failed_plate"]["choice"] = None      # z. B. Notaus: später neu wählen
+            raise
     elif action == "return_plate":
         await _return_plate()
     elif action.startswith("confirm_"):
@@ -6692,6 +7005,8 @@ async def pause_farm(body: Optional[PauseBody] = None):
         if by == "ai":
             _refuse_ai("Fortsetzen")
         _assert_released()
+    if not ziel and _must_choose_plate():
+        raise HTTPException(409, "Erst auf der Karte wählen: Ist die Platte sauber, oder soll sie getauscht werden?")
     if not ziel and _farm.get("_returning"):
         raise HTTPException(409, "Eine Platte wird gerade zurückgelegt — bitte warten")
     _farm["paused"] = ziel
@@ -6855,11 +7170,65 @@ async def get_recovery():
         "arm": arm,
         "arm_hint": hint,
         "slot_hint": rec.get("slot_hint"),
+        "can_adopt": await _adoptable() is not None,
         "saved_at": as_aware_iso(rec.get("saved_at")),
         "advice": ("Erst nachsehen: Steht eine Platte im Greifer oder im Drucker? "
                    "Danach hier bestätigen — die Farm referenziert vor der nächsten "
                    "Bewegung selbst."),
     }
+
+
+NOT_ADOPTABLE = ("Der Druck lässt sich nicht übernehmen: Der Drucker meldet nicht (mehr) den Druck, "
+                 "den Printloom gestartet hat")
+
+
+async def _adoptable(fresh: bool = False) -> Optional[dict]:
+    """Läuft der Druck des unterbrochenen Laufs noch, und kann die Farm ihn weiterführen?
+    → der Job, sonst None. Nur wenn alles feststeht: Der Lauf wartete auf das Druckende, der
+    Greifer war leer, und der Drucker meldet genau den Druck, den Printloom gestartet hat."""
+    rec = _farm.get("recovery")
+    if (not isinstance(rec, dict) or not rec.get("running") or not rec.get("waits_for_print")
+            or rec.get("storing") or _farm.get("running") or _farm.get("bed") != "printing"
+            or (_farm.get("arm") or {}).get("holding", "none") != "none"):
+        return None
+    job = next((j for j in _farm["jobs"] if j.get("id") == rec.get("current_job_id")), None)
+    booked = _farm.get("bed_print")
+    if job is None or not booked or booked.get("device_id") != rec.get("bambu_id"):
+        return None
+    db = SessionLocal()
+    try:
+        device = db.query(Device).filter(
+            Device.id == rec["bambu_id"], Device.device_type.in_(printer_link.FARM_PRINTER_TYPES)).first()
+        if device is None:
+            return None
+        _ = (device.serial_number, device.ip_address, device.access_code, device.id)
+        db.expunge(device)
+    finally:
+        db.close()
+    if fresh:
+        state = await asyncio.get_running_loop().run_in_executor(
+            printer_link.executor, printer_guard.live_state, device)
+        if not state:
+            return None
+    status = printer_link.last_status(device) or {}
+    state = str((status.get("print") or {}).get("gcode_state") or "").upper()
+    if state not in printer_guard.BUSY_STATES and state not in ("FINISH", "FAILED"):
+        return None
+    return job if bed_check.is_our_run(booked, device.id, status) else None
+
+
+@router.post("/recovery/adopt")
+async def adopt_print():
+    """Nach einem Neustart von Printloom: den laufenden Druck weiterführen, auf sein Ende
+    warten, auswerfen und mit der Warteschlange weitermachen. Nur auf Knopfdruck."""
+    with _exclusive_start():
+        job = await _adoptable(fresh=True)
+        if job is None:
+            raise HTTPException(409, NOT_ADOPTABLE)
+        s = {**_DEFAULT_SETTINGS, **_read_checked(SETTINGS_PATH, {})}
+        return await _start_farm(StartRequest(
+            bambu_id=_farm["recovery"]["bambu_id"], use_ams=s["use_ams"], poll_interval=s["poll_interval"],
+            min_print_minutes=s["min_print_minutes"]), adopt=job["id"])
 
 
 @router.post("/recovery/dismiss")
@@ -7105,6 +7474,7 @@ async def get_settings():
     # Vorgaben der Fehlerstrategie aus EINER Quelle; die Oberfläche hatte eine eigene
     # Kopie, die mit der Zeit auseinanderlief.
     s["error_strategy_defaults"] = dict(farm_settings.ERROR_DEFAULTS)
+    s["end_limit_mm"] = end_limit_mm()      # gilt wirklich: Einstellung und Bettfahrten der Sequenz
     return s
 
 @router.put("/settings")

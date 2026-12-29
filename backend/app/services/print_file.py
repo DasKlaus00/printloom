@@ -18,7 +18,10 @@ import re
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from collections import deque
+from contextlib import contextmanager
+from functools import lru_cache
 from typing import Optional
 
 logger = logging.getLogger(__name__)
@@ -1052,20 +1055,38 @@ def slicer_height(path: str, file_type: str, plate=None) -> Optional[float]:
     Strenger als object_height: Fürs Regal genügt eine Schätzung, hier fährt danach das Bett
     hoch. Dem Kopf allein wird nicht geglaubt (Datei zusammengefügt oder geändert): Es zählt
     auch jede höhere Bahn mit Material."""
+    with _gcode_lines(path, file_type, plate) as lines:
+        return _checked_height(lines) if lines is not None else None
+
+
+@contextmanager
+def _gcode_lines(path: str, file_type: str, plate=None):
+    """Zeilen des G-codes, der gedruckt wird; None, wenn er entpackt zu groß wäre."""
     if file_type != ".3mf":
         with open(path, encoding="utf-8", errors="ignore") as f:
-            return _checked_height(f)
+            yield f
+        return
     with zipfile.ZipFile(path) as zf:
         info = zf.getinfo(plate_gcode_param(path, plate))
         if info.file_size > ZIP_MAX_TOTAL:
-            return None
+            yield None
+            return
         with zf.open(info) as raw:
-            return _checked_height(io.TextIOWrapper(raw, encoding="utf-8", errors="ignore"))
+            yield io.TextIOWrapper(raw, encoding="utf-8", errors="ignore")
 
 
 def _checked_height(lines) -> Optional[float]:
     """Höhe aus Kopf und Bahnen; None, wenn eine Bahn auf unbekannter Höhe liegt."""
-    heights, z, top, absolute = [], 0.0, 0.0, True
+    header, top, complete = _scan_height(lines)
+    if not complete or header is None:
+        return None
+    h = max(header, top)
+    return h if math.isfinite(h) and h > 0 else None
+
+
+def _scan_height(lines) -> tuple:
+    """→ (Höhe laut Kopf oder None, höchste Bahn mit Material, alle Höhen bekannt?)."""
+    heights, z, top, absolute, complete = [], 0.0, 0.0, True, True
     for line in lines:
         if line.startswith(";"):
             m = _RE_TOTAL_Z.match(line.strip()) if "_" in line else None
@@ -1086,10 +1107,10 @@ def _checked_height(lines) -> Optional[float]:
             z = float(m.group(1)) if m and absolute and "G92" not in code else None
         if "E" in code and ("X" in code or "Y" in code) and "G92" not in code:
             if z is None:
-                return None
-            top = max(top, z)
-    h = max(*heights, top) if heights else 0.0
-    return h if math.isfinite(h) and h > 0 else None
+                complete = False
+            else:
+                top = max(top, z)
+    return (max(heights) if heights else None), top, complete
 
 
 def with_margin(raw_mm: float, margin_pct: float = 15.0) -> float:
@@ -1102,16 +1123,40 @@ def object_height(file_path: str, file_type: str, plate=None, margin_pct: float 
     """Höhe eines Drucks für die Fachwahl, mit Sicherheitszuschlag.
 
     → {max_z_mm, layer_count, layer_height_mm, source, computed_height_mm}.
-    `computed_height_mm` = größerer Wert aus Schichtzahl × Schichthöhe und max. Z
-    × (1 + Zuschlag). Das Größere zählt: Bei variabler Schichthöhe liegt die Rechnung
-    mit der nominalen Höhe zu tief, und der Druck stieße an die Platte darüber.
-    0, wenn nichts ermittelbar ist. Stand bis v1.1.34 zweimal ausgeschrieben im
-    Code — in der Regalverwaltung und beim Einreihen in die Farm."""
+    Stimmen Kopf und Bahnen zusammen (`exact`), gilt die wirkliche Höhe. Sonst zählt der
+    größte Wert aus Schichtzahl × Schichthöhe, max. Z und höchster Bahn: lieber zu hoch
+    geschätzt als an die Platte darüber gestoßen. Bis v1.1.102 galt die Schichtrechnung
+    immer; bei nacheinander gedruckten Teilen zählt der Slicer aber die Schichten aller
+    Teile zusammen, und drei Teile von 100 mm galten als 300 mm hoch.
+    `print_height_mm` = Höhe ohne Zuschlag, wenn sie bewiesen ist, sonst mit.
+    0, wenn nichts ermittelbar ist."""
     result = height_3mf(file_path, plate) if file_type == ".3mf" else height_gcode(file_path)
     lc, lh, mz = result.get("layer_count", 0), result.get("layer_height_mm", 0.0), result.get("max_z_mm", 0.0)
-    raw = max(lc * lh if lc > 0 and lh > 0 else 0.0, mz)
+    header, top, complete = _file_scan(file_path, file_type, plate)
+    # Ohne eine einzige Bahn mit Material ist der Kopf nicht belegt.
+    exact = bool(complete and header and top > 0)
+    raw = max(header, top) if exact else max(lc * lh if lc > 0 and lh > 0 else 0.0, mz, header or 0.0, top)
+    if not math.isfinite(raw):
+        raw, exact = 0.0, False
     computed = with_margin(raw, margin_pct) if raw > 0 else 0.0
-    return {**result, "computed_height_mm": computed}
+    return {**result, "computed_height_mm": computed, "exact": exact,
+            "print_height_mm": round(raw, 2) if exact else computed}
+
+
+def _file_scan(file_path: str, file_type: str, plate) -> tuple:
+    """_scan_height einer Datei; die ganze Datei wird je Stand nur einmal gelesen."""
+    try:
+        st = os.stat(file_path)
+        return _scan_cached(file_path, file_type, plate, st.st_mtime_ns, st.st_size)
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError) as e:
+        logger.info(f"Height scan not possible: {type(e).__name__}")
+        return None, 0.0, False
+
+
+@lru_cache(maxsize=64)
+def _scan_cached(file_path: str, file_type: str, plate, mtime_ns: int, size: int) -> tuple:
+    with _gcode_lines(file_path, file_type, plate) as lines:
+        return _scan_height(lines) if lines is not None else (None, 0.0, False)
 
 
 # ── Drucker mit Moonraker (Snapmaker U1, seit v1.1.87) ───────────────────────

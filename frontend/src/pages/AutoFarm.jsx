@@ -19,7 +19,7 @@ import { useFarmStatusStream } from '../services/useFarmStatusStream'
 import { usePageActive, useAutoRefresh } from '../services/useAutoRefresh'
 import { useLanguage, tr as translate, locale } from '../services/i18n'
 import RecoveryBanner from '../components/RecoveryBanner'
-import { mergeServerJobs, pendingOrder } from '../services/queueModel'
+import { mergeServerJobs, needsHand, pendingOrder } from '../services/queueModel'
 import PrinterOverview from '../components/PrinterOverview'
 import { AmsPreview, AmsMapper } from '../components/farm/Ams'
 import { CameraPanel } from '../components/farm/Camera'
@@ -441,12 +441,14 @@ function AutoFarm({ setCurrentPage } = {}) {
   // Farm-Einstellungen nur LESEN: Diese Seite hat keine Eingabe dafür (die stehen in
   // der Konfiguration). Bis v1.1.47 schrieb ein Effekt sie nach jedem Laden zurück,
   // nach einem Ladefehler also die Vorgaben über die echten Werte.
+  const [endLimit, setEndLimit] = useState(null)   // bis zu welcher Höhe der Arm Drucke holt
   const loadSettings = useCallback(() => autofarmService.getSettings()
     .then(r => {
       setPollInterval(Math.max(1, r.data.poll_interval ?? 20))
       setMinPrintMinutes(r.data.min_print_minutes ?? 0)
       setUseAms(r.data.use_ams ?? true)
       setExactColorOnly(!!r.data.exact_color_only)
+      setEndLimit(r.data.end_limit_mm ?? null)
       return r.data
     }), [])
   useEffect(() => {
@@ -1539,6 +1541,15 @@ function AutoFarm({ setCurrentPage } = {}) {
                            welcher Slot je Filament genommen wird (exakt/ähnlich) ── */}
                     {!jobNeedsAms(job) && !(job.amsMap || '').trim() && useAms && (job.filaments?.length > 0) && amsSlots.length > 0 && (
                       <AmsPreview filaments={job.filaments} amsSlots={amsSlots} />
+                    )}
+
+                    {needsHand(job, endLimit) && job.status !== 'error' && (
+                      <p className="text-[12px] text-amber-300">
+                        <Icon name="hand" /> {job.status === 'done'
+                          ? tr('Von Hand entnommen')
+                          : tr('{0} mm hoch, der Arm holt höchstens {1} mm. Die Farm wartet nach dem Druck, bis du ihn herausnimmst.',
+                            Math.round(job.print_height_mm), Math.round(endLimit))}
+                      </p>
                     )}
 
                     {/* ── Snapshot (best-effort; blendet sich aus, wenn kein Bild da ist) ── */}
