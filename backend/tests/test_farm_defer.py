@@ -89,7 +89,7 @@ def test_alle_zurueckgestellt_behaelt_die_reihenfolge(lage):
 
 def test_nach_dem_spulenwechsel_wird_der_grund_entfernt(lage):
     lage["material"] = {1: "PETG"}
-    af._farm["jobs"] = [_job(1)]
+    af._farm["jobs"] = [_job(1, object_height_mm=20)]
     _waehle()
     lage["ams"] = _ams("PETG")
     job, _ = _waehle()
@@ -117,11 +117,20 @@ def _voll():
 
 
 def test_kein_fach_und_zu_hoch_haben_eigene_gruende(lage):
+    data = rack_store.load()
+    data["slot_height_mm"] = 20
+    rack_store.save(data)
     _voll()
-    af._farm["jobs"] = [_job(1, object_height_mm=30), _job(2, object_height_mm=900)]
+    af._farm["jobs"] = [_job(1, object_height_mm=30), _job(2, object_height_mm=190)]
     assert _waehle() == (None, False)
     gruende = [j["deferred"]["reason"] for j in af._farm["jobs"]]
     assert "kein freies Fach" in gruende[0] and "zu hoch" in gruende[1]
+
+
+def test_was_von_hand_entnommen_wird_wartet_nicht_auf_ein_fach(lage):
+    _voll()
+    af._farm["jobs"] = [_job(1, object_height_mm=900)]
+    assert _waehle()[0]["id"] == 1
 
 
 def test_unbekannte_hoehe_stellt_nicht_zurueck(lage, monkeypatch):

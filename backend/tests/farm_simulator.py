@@ -137,7 +137,7 @@ class Welt:
         lauf = d["state"] in ("RUNNING", "PAUSE")
         return {"print": {"gcode_state": d["state"], "mc_percent": 50 if lauf else 100,
                           "mc_remaining_time": 30 if lauf else 0, "total_layer_num": 100,
-                          "subtask_name": d["name"], "bed_temper": 25.0, "hms": []}}
+                          "subtask_name": d["name"], "bed_temper": 25.0, "hms": [], "home_flag": 7}}
 
 
 def _name(script):
@@ -250,6 +250,7 @@ def farm(monkeypatch, tmp_path):
     monkeypatch.setattr(bm, "ensure", lambda *a, **k: w.verbunden)
     monkeypatch.setattr(bm, "is_connected", lambda d: w.verbunden)
     monkeypatch.setattr(bm, "request_pushall", lambda d: True)
+    monkeypatch.setattr(bm, "fresh_report", lambda d, *a, **k: w.verbunden)
     monkeypatch.setattr(bm, "status_age", lambda d: 0.1)
     monkeypatch.setattr(bm, "last_status", lambda d: w.status())
     monkeypatch.setattr(bm, "start_print", lambda d, n, **k: w.verbunden and w.start(n))

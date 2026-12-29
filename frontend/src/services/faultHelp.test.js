@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { FAULT_ACTIONS, visibleActions, needsHold, replacesRecovery, trFarmText } from './faultHelp'
+import { FAULT_ACTIONS, visibleActions, needsHold, choiceFirst, replacesRecovery, trFarmText } from './faultHelp'
 
 describe('Fehlerkarte', () => {
   it('lässt unbekannte Kennungen weg und behält die Reihenfolge', () => {
@@ -16,6 +16,13 @@ describe('Fehlerkarte', () => {
   it('jede Seiten-Aktion nennt ihre Seite', () => {
     for (const [a, v] of Object.entries(FAULT_ACTIONS))
       if (a.startsWith('open_') || a === 'refill_magazine') expect(v.page, a).toBeTruthy()
+  })
+  it('sperrt „Fortsetzen“, solange die Karte eine Antwort braucht', () => {
+    expect(choiceFirst({ actions: ['plate_clean', 'swap_plate', 'confirm_bed_empty', 'stop'] })).toBe(true)
+    expect(choiceFirst({ actions: ['confirm_bed_empty', 'stop'] })).toBe(true)
+    expect(choiceFirst({ actions: ['confirm_bed_empty', 'resume', 'stop'] })).toBe(false)
+    expect(choiceFirst({ actions: ['stop'] })).toBe(false)
+    expect(choiceFirst(null)).toBe(false)
   })
   it('ersetzt den Abbruch-Hinweis nur, wenn die Karte den Zustand klären kann', () => {
     expect(replacesRecovery({ actions: ['confirm_bed_empty'] })).toBe(true)

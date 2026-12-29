@@ -52,3 +52,16 @@ def _kein_direktdruck_unterwegs():
     except Exception:          # Tests ohne FastAPI
         return
     printer._direct_until.clear()
+
+
+@pytest.fixture(autouse=True)
+def _kein_farmlauf_wirkt_nach():
+    """Was ein Lauf über Tür, Bett und Zyklus weiß, setzt erst der nächste Lauf neu. Tests, die
+    einzelne Schritte ausführen, dürfen es nicht vom Test davor erben (sie hielten sonst an)."""
+    yield
+    try:
+        from app.routers import autofarm
+    except Exception:          # Tests ohne FastAPI
+        return
+    for key in ("_door_shut", "_bed_off", "_bed_load", "_cycle"):
+        autofarm._farm.pop(key, None)

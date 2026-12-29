@@ -42,13 +42,12 @@ export default function RecoveryBanner({ onDismissed, reloadKey, hidden = false 
   // nach einem Neustart also später als dieser Hinweis. Und er kann inzwischen enden.
   const interrupted = !!rec && rec.interrupted !== false
   useEffect(() => {
-    if (!interrupted || !active || hidden) return
+    if (!interrupted || !active) return
     const t = setInterval(load, 5000)
     return () => clearInterval(t)
-  }, [interrupted, active, hidden, load])
+  }, [interrupted, active, load])
 
-  // hidden: Die Fehlerkarte klärt den Zustand gerade selbst — nicht doppelt fragen.
-  if (!rec || hidden) return null
+  if (!rec) return null
 
   const h = recoveryHint(rec)
   const when = rec.saved_at ? new Date(rec.saved_at).toLocaleString(locale()) : ''
@@ -87,6 +86,20 @@ export default function RecoveryBanner({ onDismissed, reloadKey, hidden = false 
       {tr('Laufenden Druck übernehmen')}
     </HoldButton>
   )
+
+  // hidden: Die Fehlerkarte klärt den Zustand gerade selbst — nicht doppelt fragen. Das
+  // Übernehmen kann sie nicht, deshalb bleibt es stehen.
+  if (hidden) {
+    return adoptBtn ? (
+      <div className="rounded-xl border border-blue-800 bg-blue-950/30 p-4 space-y-2">
+        <p className="text-sm font-semibold text-blue-200">{tr('Der Druck „{0}“ lässt sich übernehmen', rec.job)}</p>
+        <p className="text-[13px] text-surface-200">
+          {tr('Der Drucker meldet noch genau diesen Druck. Du kannst ihn übernehmen, ohne etwas herauszunehmen.')}
+        </p>
+        <div>{adoptBtn}</div>
+      </div>
+    ) : null
+  }
 
   const confirmBtn = (
     <HoldButton onConfirm={() => dismiss(true)} disabled={busy} targetKey={`${h.armFull}:${h.bedFull}`}

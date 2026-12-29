@@ -2560,4 +2560,11 @@ export default {
   "Druck fehlgeschlagen — wählen, was mit der Platte geschieht": "打印失败 — 请选择如何处理打印板",
   "Druck fehlgeschlagen — prüfen, dann fortsetzen (neuer Versuch)": "打印失败 — 请检查后继续（重新尝试）",
   "Magazin leer — Platten auffüllen, Zähler anpassen, dann fortsetzen": "料仓已空 — 请补充打印板，调整计数，然后继续",
+  "Erst die Karte unten beantworten": "请先处理下方的卡片",
+  "Der Druck „{0}“ lässt sich übernehmen": "可以接管打印任务“{0}”",
+  "Tür des Druckers ist zu": "打印机门已关闭",
+  "Die Tür von Hand öffnen und offen lassen, dann fortsetzen: Der Arm legt gleich eine Platte ein.": "请手动打开门并保持打开，然后继续：机械臂即将放入打印板。",
+  "Die Tür des Druckers ist laut Printloom zu": "Printloom 记录显示打印机门已关闭",
+  "Nimmst du den Druck heraus, die Tür des Druckers offen lassen: Der Arm legt dort die nächste Platte ein.": "如果取出打印件，请让打印机门保持打开：机械臂会在那里放入下一块打印板。",
+  "Nimmst du den Druck heraus, die Tür des Druckers wieder schließen: Der Arm öffnet sie selbst.": "如果取出打印件，请重新关闭打印机门：机械臂会自行打开。",
 }

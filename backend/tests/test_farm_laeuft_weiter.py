@@ -396,7 +396,7 @@ def test_hoher_druck_wird_gedruckt_und_danach_faehrt_nichts(farm):
 @pytest.fixture
 def bettfahrt(farm, monkeypatch):
     """Zyklus mit Bettfahrt vor dem Auswerfen; das Bett steht nach einem Druck irgendwo."""
-    auf_hoehe = {"ja": True}
+    auf_hoehe = {"ja": False}                     # beim Start der Farm steht das Bett irgendwo
     einlegen, anfang = farm.fahre, farm.start
     schritte = [dict(s) for s in farm_simulator.NEXT]
     at = next(i for i, s in enumerate(schritte) if s["type"] == "wait_print")
@@ -439,7 +439,7 @@ def test_nach_entnahme_von_hand_faehrt_das_bett_vor_dem_einlegen(bettfahrt, fall
             await start(c)
             if fall != "normal":
                 assert await bis(angehalten("too_tall_end" if fall == "zu hoch" else "print_failed"))
-                assert "Bett Z200" not in farm.fahrten
+                assert farm.fahrten.count("Bett Z200") == 1      # nur vor dem ersten Einlegen
                 _hoch(farm, 20.0)
                 farm.bett = None
                 assert (await druecke(c, "confirm_bed_empty")).status_code == 200
@@ -448,8 +448,9 @@ def test_nach_entnahme_von_hand_faehrt_das_bett_vor_dem_einlegen(bettfahrt, fall
             await ende(c)
     lauf(ablauf())
     alles_gut(farm, 2)
-    # Einmal je Druck: von Hand entnommen vor dem Einlegen, sonst wie immer vor dem Auswerfen.
-    assert farm.fahrten.count("Bett Z200") == 2
+    # Vor dem ersten Einlegen, dann einmal je Druck: von Hand entnommen vor dem nächsten
+    # Einlegen, sonst wie immer vor dem Auswerfen.
+    assert farm.fahrten.count("Bett Z200") == 3
 
 
 @pytest.mark.parametrize("wahl", ["eject", "pause"])
@@ -517,7 +518,7 @@ def test_letzte_sperre_vor_jeder_bettfahrt(farm, monkeypatch, step):
         asyncio.run(af._exec_step(step, job, None, False, 1, 0, []))
     assert halt == ["too_tall_end"]
     af._farm["bed"] = "printed"
-    asyncio.run(af._bed_move_gate(step, {**job, "print_height_mm": 200.0}, "x"))
+    asyncio.run(af._bed_move_gate(step, {**job, "print_height_mm": 200.0}, None, "x"))
     assert halt == ["too_tall_end"]
 
 
@@ -751,3 +752,285 @@ def test_neustart_waehrend_des_einlegens_bietet_kein_uebernehmen(farm):
             await ende(c)
     lauf(ablauf())
     assert gemerkt and gemerkt[0]["waits_for_print"] is False
+
+
+# ── Unbestätigter Start: nie auf einen fertigen Druck drucken ────────────────
+
+@pytest.mark.parametrize("uhr", ["ohne Startzeit", "richtig", "falsch"])
+def test_start_unbestaetigt_und_drucker_lange_weg_druckt_nicht_doppelt(farm, monkeypatch, uhr):
+    """Der Druck läuft und endet, während Printloom den Drucker nicht erreicht."""
+    regal(farm)
+    jobs(1)
+    if uhr != "ohne Startzeit":
+        _echter_status(farm, start=af._time.time() - 7200 if uhr == "falsch" else None)
+
+    def start_print(d, n, **k):
+        farm.start(n)
+        farm.verbunden = False
+        return False
+    monkeypatch.setattr(af.bambu_manager, "start_print", start_print)
+
+    async def ablauf():
+        async with api() as c:
+            await start(c)
+            assert await bis(angehalten("send_failed"))
+            assert len(farm.starts) == 1
+            await weiter(c)                               # immer noch weg: wieder warten
+            assert await bis(angehalten("send_failed"))
+            farm.drucker["state"], farm.verbunden = "FINISH", True
+            await weiter(c)
+            assert await bis(lambda: fertig() or af._farm["paused"])
+            if af._farm["paused"]:                        # ohne Startzeit: ein Mensch sieht nach
+                assert af._farm["error_class"] == "print_not_started"
+                await weiter(c)
+                assert await bis(fertig)
+            await ende(c)
+    lauf(ablauf())
+    alles_gut(farm, 1)
+
+
+@pytest.mark.parametrize("startzeit", [True, False])
+def test_zweiter_start_ging_verloren(farm, monkeypatch, startzeit):
+    """Der Drucker meldet noch den fertigen ersten Job, und der heißt genauso."""
+    regal(farm)
+    jobs(2)
+    if startzeit:
+        _echter_status(farm)
+        farm.lange = False
+    versuche = []
+
+    def start_print(d, n, **k):
+        versuche.append(n)
+        return len(versuche) != 2 and farm.start(n)
+    monkeypatch.setattr(af.bambu_manager, "start_print", start_print)
+
+    async def ablauf():
+        async with api() as c:
+            await start(c)
+            assert await bis(lambda: fertig() or af._farm["paused"])
+            if startzeit:                                 # bewiesen nicht gestartet: neu senden
+                assert not af._farm["paused"], af._farm["error"]
+            else:                                         # unklar: nachfragen, nichts fahren
+                assert af._farm["error_class"] == "print_not_started" and len(farm.starts) == 1
+            await ende(c)
+    lauf(ablauf())
+    alles_gut(farm, 2 if startzeit else 1)
+
+
+# ── Bettfahrt vor dem Einlegen ───────────────────────────────────────────────
+
+@pytest.mark.parametrize("wie", ["pause", "stopp"])
+def test_pause_oder_stopp_waehrend_der_bettfahrt(bettfahrt, monkeypatch, wie):
+    farm = bettfahrt
+    regal(farm)
+    jobs(1)
+    senden = af.printer_link.send_gcode
+
+    def gcode(device, code):
+        if wie == "pause" and not farm.starts:
+            af._farm.update(paused=True, paused_by="user")
+        elif wie == "stopp":
+            af._farm["stopping"] = True
+        return senden(device, code)
+    monkeypatch.setattr(af.printer_link, "send_gcode", gcode)
+
+    async def ablauf():
+        async with api() as c:
+            await start(c)
+            if wie == "pause":
+                assert await bis(lambda: af._farm["paused"])
+                await farm_simulator.SCHLAF(0.2)
+                assert not any(f.startswith("Moving") for f in farm.fahrten)
+                await weiter(c)
+                assert await bis(fertig)
+                await ende(c)
+            else:
+                assert await bis(lambda: not af._farm["running"])
+                assert not any(f.startswith("Moving") for f in farm.fahrten)
+    lauf(ablauf())
+    assert farm.verstoesse == []
+
+
+@pytest.mark.parametrize("step", [{"type": "bambu_move", "z": 200}, {"type": "send_homing_file"},
+                                  {"type": "gcode", "value": "G28"}])
+def test_fremder_druck_auf_dem_bett_sperrt_jede_bettfahrt(farm, monkeypatch, step):
+    halt = []
+
+    async def halten(error, push, *, cls):
+        halt.append(cls)
+        raise RuntimeError("Gestoppt")
+    monkeypatch.setattr(af, "_hold_until_resumed", halten)
+    af._farm.update(bed="printed", _bed_load={"job": 7, "mm": 150.0})
+    with pytest.raises(RuntimeError, match="Gestoppt"):
+        asyncio.run(af._exec_step(step, {"id": 8, "slot": "1-0", "fileName": "x"}, None, False, 1, 0, []))
+    assert halt == ["bed_unknown"] and farm.fahrten == [] and farm.starts == []
+
+
+def test_hoher_druck_haengt_nicht_am_zu_kleinen_regal(farm):
+    """235 mm passen in kein Regal dieser Anlage. Der Druck kommt dort auch nie hin."""
+    regal(farm, hoehe=30)
+    _hoch(farm)
+    jobs(1)
+
+    async def ablauf():
+        async with api() as c:
+            await start(c)
+            assert await bis(angehalten("too_tall_end"))
+            await ende(c)
+    lauf(ablauf())
+    alles_gut(farm, 1)
+
+
+# ── Tür ──────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("oeffnet_selbst", [False, True])
+def test_karte_sagt_wie_die_tuer_danach_stehen_soll(farm, oeffnet_selbst):
+    regal(farm, hoehe=60)
+    _hoch(farm)
+    jobs(2)
+    if oeffnet_selbst:
+        storage.write_json(af.SEQ_PATH, {
+            "schema_version": af.SEQ_SCHEMA_VERSION, "seq_new": farm_simulator.NEW,
+            "seq_next": [farm_simulator._s("app_op", "Tür öffnen", "open_door"), *farm_simulator.NEXT]})
+
+    async def ablauf():
+        async with api() as c:
+            await start(c)
+            assert await bis(angehalten("too_tall_end"))
+            assert (await karte(c))["note"] == (farm_help.NOTE_DOOR_CLOSE if oeffnet_selbst
+                                                else farm_help.NOTE_DOOR_OPEN)
+            _hoch(farm, 20.0)
+            farm.bett = None
+            await druecke(c, "confirm_bed_empty")
+            assert (await karte(c))["note"] is None
+            await weiter(c)
+            assert await bis(lambda: fertig() or af._farm["paused"])
+            assert not af._farm["paused"], af._farm["error"]
+            await ende(c)
+    lauf(ablauf())
+    alles_gut(farm, 2)
+
+
+def test_teilstand_nach_dem_neuverbinden_beweist_nichts(farm, monkeypatch):
+    """Ein kleines Telegramm ist frisch, der Dateiname darin noch vom Druck davor."""
+    dev = af.SimpleNamespace(id=1, device_type="bambu_lab")
+    farm.drucker.update(state="FINISH", name="davor.3mf")
+    monkeypatch.setattr(af.printer_link, "is_moonraker", lambda d: False)
+    monkeypatch.setattr(af.bambu_manager, "fresh_report", lambda d: False)
+    assert asyncio.run(af._start_outcome(dev, "teil.gcode")) is None
+    monkeypatch.setattr(af.bambu_manager, "fresh_report", lambda d: True)
+    assert asyncio.run(af._start_outcome(dev, "teil.gcode")) is False
+
+
+@pytest.mark.parametrize("wer", ["klipper_gcode", "macro"])
+def test_tuer_die_ein_eigener_schritt_oeffnet_haelt_nichts_an(farm, wer):
+    regal(farm)
+    jobs(2)
+    auf = farm_simulator._s(wer, "Tür auf", "M117 Eigene Tür" if wer == "klipper_gcode" else "MEINE_TUER")
+    storage.write_json(af.SEQ_PATH, {
+        "schema_version": af.SEQ_SCHEMA_VERSION, "seq_new": farm_simulator.NEW,
+        "seq_next": [auf if s["value"] == "open_door" else s for s in farm_simulator.NEXT]})
+
+    async def ablauf():
+        async with api() as c:
+            r = await start(c)
+            assert r.status_code == 200, r.text
+            assert await bis(lambda: fertig() or af._farm["paused"])
+            assert not af._farm["paused"], af._farm["error"]
+            await ende(c)
+    lauf(ablauf())
+    alles_gut(farm, 2)
+
+
+@pytest.mark.parametrize("code,ja", [("G28", True), ("G28 Z", True), ("G28 Z X", True), ("G28 X Z", True),
+                                     ("G28 X Y", False), ("G28 X ; Z", False), ("G280", False), ("G1 Z5", False)])
+def test_welches_g28_hebt_das_bett(code, ja):
+    assert end_height.homes_bed({"type": "gcode", "value": code}) is ja
+
+
+@pytest.mark.parametrize("schritt,ja", [
+    ({"type": "gcode", "value": "G28"}, True), ({"type": "send_homing_file"}, True),
+    ({"type": "gcode", "value": "G91\nG1 Z5"}, True), ({"type": "gcode", "value": "G1 Z200"}, False),
+    ({"type": "bambu_move", "z": 200}, False), ({"type": "gcode", "value": "G28", "disabled": True}, False)])
+def test_warnung_bei_bettfahrten_deren_hoehe_niemand_prueft(schritt, ja):
+    eject = {"type": "app_op", "value": "eject"}
+    assert end_height.risky_after_print([{"type": "wait_print"}, schritt, eject]) is ja
+    assert not end_height.risky_after_print([schritt, {"type": "wait_print"}, eject, schritt])
+
+
+def test_unlesbare_geometrie_verdeckt_die_karte_nicht(farm, monkeypatch):
+    def kaputt():
+        raise storage.BrokenFile("geo.json", "kein JSON")
+    monkeypatch.setattr(af, "_has_door", kaputt)
+    af._farm.update(running=True, paused=True, error_class="too_tall_end", bed="printed")
+    h = af._error_help()
+    assert h["class"] == "too_tall_end" and h["note"] is None
+
+
+def test_ohne_tuer_kein_hinweis(farm, monkeypatch):
+    monkeypatch.setattr(af, "_has_door", lambda: False)
+    af._farm.update(running=True, paused=True, error_class="too_tall_end", bed="printed")
+    assert af._error_help()["note"] is None
+
+
+def test_zu_gebuchte_tuer_haelt_vor_dem_einlegen_an(farm):
+    regal(farm)
+    jobs(1)
+
+    async def vor(name):
+        if name.startswith("Grab"):
+            af._farm["_door_shut"] = True
+    farm.vor_fahrt = vor
+
+    async def ablauf():
+        async with api() as c:
+            await start(c)
+            assert await bis(angehalten("door_shut"))
+            assert not any(f.startswith("Moving") for f in farm.fahrten)
+            await weiter(c)
+            assert await bis(fertig)
+            await ende(c)
+    lauf(ablauf())
+    alles_gut(farm, 1)
+
+
+# ── Übernehmen: Fach und Bett müssen zum Job gehören ─────────────────────────
+
+def test_uebernehmen_nimmt_kein_inzwischen_belegtes_fach(farm):
+    regal(farm)
+    jobs(1)
+    _echter_status(farm)
+
+    async def ablauf():
+        async with api() as c:
+            await start(c)
+            assert await bis(druckt(farm))
+            fach = af._farm["jobs"][0]["slot"]
+            await neustart()
+            with rack_store.edit() as d:
+                d["slots"][fach].update(status="done", job_id=None)
+            farm.faecher[fach] = "druck"
+            assert (await c.post("/api/autofarm/recovery/adopt")).status_code == 200
+            assert await bis(lambda: af._farm["jobs"][0]["status"] == "printing")
+            farm.lange = False
+            assert await bis(fertig)
+            await ende(c)
+    lauf(ablauf())
+    alles_gut(farm, 1)
+    assert len(farm.faecher) == 2
+
+
+def test_uebernehmen_nur_wenn_der_druck_auf_dem_bett_vom_job_ist(farm):
+    regal(farm)
+    jobs(1)
+    _echter_status(farm)
+
+    async def ablauf():
+        async with api() as c:
+            await start(c)
+            assert await bis(druckt(farm))
+            await neustart()
+            af._farm["recovery"]["bed_job_id"] = 99
+            assert not await kann(c)
+            assert (await c.post("/api/autofarm/recovery/adopt")).status_code == 409
+    lauf(ablauf())

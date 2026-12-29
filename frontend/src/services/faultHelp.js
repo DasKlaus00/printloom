@@ -25,9 +25,14 @@ export const visibleActions = (help) => (help?.actions || []).filter(a => Object
 
 /* Hier ist Fortsetzen selbst die Bestätigung: „trotzdem drucken“ bzw. „nachgesehen,
    die Platte ist weg“ (die Farm bucht danach leer). */
-const RESUME_CONFIRMS = ['crash_risk', 'gripper_unknown', 'gripper_full', 'gripper_empty', 'bed_unknown', 'move_timeout', 'eject_failed', 'too_tall', 'too_tall_end']
+const RESUME_CONFIRMS = ['crash_risk', 'gripper_unknown', 'gripper_full', 'gripper_empty', 'bed_unknown', 'move_timeout', 'eject_failed', 'too_tall', 'too_tall_end', 'door_shut']
 export const needsHold = (action, cls) =>
   !!FAULT_ACTIONS[action]?.hold || (action === 'resume' && RESUME_CONFIRMS.includes(cls))
+
+/* Muss erst die Karte beantwortet werden? Dann hielte die Farm nach „Fortsetzen“ sofort
+   wieder an oder lehnte es ab. */
+export const choiceFirst = (help) => !!help && !(help.actions || []).includes('resume')
+  && (help.actions || []).some(a => a === 'plate_clean' || a.startsWith('confirm_'))
 
 /* Ersetzt die Karte den älteren Abbruch-Hinweis? Nur wenn sie selbst den Zustand klären
    kann — sonst verschwände die einzige Möglichkeit zum Quittieren. */

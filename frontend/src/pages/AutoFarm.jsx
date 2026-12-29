@@ -29,9 +29,8 @@ import { farmLogFor } from '../services/farmLog'
 import Icon from '../components/Icon'
 import HoldButton from '../components/HoldButton'
 import FaultCard from '../components/FaultCard'
-import { needsHold } from '../services/faultHelp'
+import { choiceFirst, needsHold, replacesRecovery } from '../services/faultHelp'
 import DeferredBadge from '../components/DeferredBadge'
-import { replacesRecovery } from '../services/faultHelp'
 
 /* Snapshot eines Jobs — blendet sich aus, wenn kein Bild da ist (z. B. keine
    Webcam am Drucker → 404), statt ein kaputtes Bild-Icon zu zeigen. */
@@ -1167,7 +1166,11 @@ function AutoFarm({ setCurrentPage } = {}) {
             </>
           ) : (
             <>
-              {paused && needsHold('resume', farmStatus?.error_help?.class) ? (
+              {paused && choiceFirst(farmStatus?.error_help) ? (
+                <button disabled title={tr('Erst die Karte unten beantworten')} className="btn btn-sm btn-primary">
+                  {tr('▶ Fortsetzen')}
+                </button>
+              ) : paused && needsHold('resume', farmStatus?.error_help?.class) ? (
                 // Fortsetzen ist hier selbst die Bestätigung — wie auf der Fehlerkarte.
                 <HoldButton onConfirm={() => setPaused(false)} targetKey="crash" hint={tr(farmStatus.error_help.fix)}>
                   {tr('▶ Fortsetzen')}
@@ -1217,9 +1220,9 @@ function AutoFarm({ setCurrentPage } = {}) {
 
       {/* Unterbrochener Lauf (Neustart/Update mitten im Zyklus) — ganz oben, weil
           es beantwortet werden muss, bevor irgendetwas wieder losfährt. */}
-      <FaultCard status={farmStatus} onReload={fetchStatus} setCurrentPage={setCurrentPage} />
       <RecoveryBanner onDismissed={() => load()} reloadKey={`${running}-${recoveryPing}`}
         hidden={replacesRecovery(farmStatus?.error_help)} />
+      <FaultCard status={farmStatus} onReload={fetchStatus} setCurrentPage={setCurrentPage} />
 
       {queueError && (
         <div className="rounded-lg border border-red-700 bg-red-950 px-4 py-2 flex flex-wrap items-center gap-3" role="alert">
@@ -1404,8 +1407,10 @@ function AutoFarm({ setCurrentPage } = {}) {
               {visibleJobs.map((job, idx) => {
                 const sm      = S[job.status] ?? S.pending
                 const busy    = running && job.id === curJobId
-                const displayH = job.computedHeight ?? job.objectHeight
-                const slotsUsed = (displayH > 0) ? slotsNeeded(displayH, slotH, slotTol) : 0
+                const byHand = needsHand(job, endLimit)
+                const displayH = byHand ? Math.round(job.print_height_mm) : job.computedHeight ?? job.objectHeight
+                // Was der Arm nicht holt, kommt in kein Fach.
+                const slotsUsed = (displayH > 0 && !byHand) ? slotsNeeded(displayH, slotH, slotTol) : 0
                 const pending = job.status === 'pending'
                 // Zeit je Job: gemessene Schätzung (Laufzeit) → Slicer-Prognose DIESER
                 // Platte (plate_times) → Datei-Slicer-Zeit. Jede Platte einzeln.
@@ -1543,7 +1548,7 @@ function AutoFarm({ setCurrentPage } = {}) {
                       <AmsPreview filaments={job.filaments} amsSlots={amsSlots} />
                     )}
 
-                    {needsHand(job, endLimit) && job.status !== 'error' && (
+                    {byHand && job.status !== 'error' && (
                       <p className="text-[12px] text-amber-300">
                         <Icon name="hand" /> {job.status === 'done'
                           ? tr('Von Hand entnommen')

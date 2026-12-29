@@ -2928,6 +2928,13 @@ const EN_STRINGS = {
   "Druck fehlgeschlagen — wählen, was mit der Platte geschieht": "Print failed — choose what happens to the plate",
   "Druck fehlgeschlagen — prüfen, dann fortsetzen (neuer Versuch)": "Print failed — check, then resume (new attempt)",
   "Magazin leer — Platten auffüllen, Zähler anpassen, dann fortsetzen": "Magazine empty — refill plates, adjust the counter, then resume",
+  "Erst die Karte unten beantworten": "Answer the card below first",
+  "Der Druck „{0}“ lässt sich übernehmen": "The print “{0}” can be taken over",
+  "Tür des Druckers ist zu": "Printer door is closed",
+  "Die Tür von Hand öffnen und offen lassen, dann fortsetzen: Der Arm legt gleich eine Platte ein.": "Open the door by hand and leave it open, then resume: the arm is about to load a plate.",
+  "Die Tür des Druckers ist laut Printloom zu": "According to Printloom, the printer door is closed",
+  "Nimmst du den Druck heraus, die Tür des Druckers offen lassen: Der Arm legt dort die nächste Platte ein.": "If you take the print out, leave the printer door open: the arm will load the next plate there.",
+  "Nimmst du den Druck heraus, die Tür des Druckers wieder schließen: Der Arm öffnet sie selbst.": "If you take the print out, close the printer door again: the arm opens it itself.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

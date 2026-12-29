@@ -2560,4 +2560,11 @@ export default {
   "Druck fehlgeschlagen — wählen, was mit der Platte geschieht": "Print mislukt — kies wat er met de plaat gebeurt",
   "Druck fehlgeschlagen — prüfen, dann fortsetzen (neuer Versuch)": "Print mislukt — controleer en hervat dan (nieuwe poging)",
   "Magazin leer — Platten auffüllen, Zähler anpassen, dann fortsetzen": "Magazijn leeg — vul platen bij, pas de teller aan en hervat dan",
+  "Erst die Karte unten beantworten": "Beantwoord eerst de kaart hieronder",
+  "Der Druck „{0}“ lässt sich übernehmen": "De print “{0}” kan worden overgenomen",
+  "Tür des Druckers ist zu": "Deur van de printer is dicht",
+  "Die Tür von Hand öffnen und offen lassen, dann fortsetzen: Der Arm legt gleich eine Platte ein.": "Open de deur met de hand en laat hem open, ga dan verder: de arm legt zo een plaat in.",
+  "Die Tür des Druckers ist laut Printloom zu": "Volgens Printloom is de deur van de printer dicht",
+  "Nimmst du den Druck heraus, die Tür des Druckers offen lassen: Der Arm legt dort die nächste Platte ein.": "Haal je de print eruit, laat de deur van de printer dan open: de arm legt daar de volgende plaat in.",
+  "Nimmst du den Druck heraus, die Tür des Druckers wieder schließen: Der Arm öffnet sie selbst.": "Haal je de print eruit, sluit de deur van de printer dan weer: de arm opent hem zelf.",
 }

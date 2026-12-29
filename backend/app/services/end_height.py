@@ -29,6 +29,19 @@ def _lowest_z(gcode: str) -> Optional[float]:
     return min(found) if found else None
 
 
+def _homes_z(line: str) -> bool:
+    """G28 ohne Achsen oder mit Z, in jeder Reihenfolge."""
+    m = re.match(r'\s*G28(?!\d)(.*)', line.split(";", 1)[0], re.IGNORECASE)
+    axes = set(re.findall(r'[XYZ]', m.group(1).upper())) if m else {"X"}
+    return not axes or "Z" in axes
+
+
+def homes_bed(step: dict) -> bool:
+    """Referenziert dieser Schritt das Bett? G28 ohne Achsen oder mit Z hebt es bis zur Düse."""
+    return step.get("type") == "send_homing_file" or (step.get("type") == "gcode" and any(
+        _homes_z(z) for z in str(step.get("value") or "").splitlines()))
+
+
 HOMING_Z = _lowest_z(homing_3mf.homing_gcode_klipper())
 
 
@@ -42,6 +55,34 @@ def bed_target(step: dict) -> Optional[float]:
     if t == "gcode":
         return _lowest_z(step.get("value"))
     return None
+
+
+def risky_after_print(cycle: list) -> bool:
+    """Fährt der Zyklus das Bett, solange der Druck noch darauf steht, auf eine Art, deren Höhe
+    niemand prüfen kann? Referenzieren hebt es bis zur Düse, relative Fahrten (G91) nennen kein Ziel."""
+    after = False
+    for s in cycle or []:
+        if s.get("disabled"):
+            continue
+        t = s.get("type")
+        if t == "wait_print":
+            after = True
+        elif after and str(s.get("value") or "").strip().lower().startswith("eject"):
+            return False
+        elif after and (homes_bed(s) or (t == "gcode" and _relative_z(s.get("value")))):
+            return True
+    return False
+
+
+def _relative_z(gcode) -> bool:
+    relative = False
+    for line in str(gcode or "").splitlines():
+        code = line.split(";", 1)[0].upper()
+        if "G90" in code or "G91" in code:
+            relative = "G91" in code
+        if relative and _MOVE.match(code) and _Z.search(code):
+            return True
+    return False
 
 
 def limit_mm(setting, cycle: list) -> float:

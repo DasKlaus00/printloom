@@ -91,6 +91,10 @@ CLASSES = {
         "nehmen, dann bestätigen und fortsetzen.",
         # Kein „Fortsetzen“: Solange der Druck auf dem Bett steht, hielte die Farm nur wieder an.
         ("confirm_bed_empty", "stop")),
+    "door_shut": (
+        "Tür des Druckers ist zu",
+        "Die Tür von Hand öffnen und offen lassen, dann fortsetzen: Der Arm legt gleich eine Platte ein.",
+        _RESUME_STOP),
     "file_broken": (
         "Datendatei oder Regal-Daten unlesbar",
         "Unter System → Datenspeicher und im Regal prüfen, dann fortsetzen.",
@@ -138,6 +142,11 @@ NOTE_MAGAZINE = ("Der Arm legt nicht auf den Magazin-Stapel zurück: Die leere P
 NOTE_MANUAL = ("Zurücklegen ist hier nicht möglich: Die leere Platte von Hand vom Greifer nehmen, "
                "ins Regal legen und dort als leere Platte markieren, dann bestätigen.")
 
+# Nimmt jemand den Druck von Hand heraus, entfällt der Teil des Zyklus, der die Tür öffnet.
+NOTE_DOOR_OPEN = "Nimmst du den Druck heraus, die Tür des Druckers offen lassen: Der Arm legt dort die nächste Platte ein."
+NOTE_DOOR_CLOSE = "Nimmst du den Druck heraus, die Tür des Druckers wieder schließen: Der Arm öffnet sie selbst."
+BY_HAND = frozenset({"too_tall_end", "print_failed"})
+
 _MOVES = ("confirm_gripper_empty", "confirm_bed_empty", "confirm_both_empty", "return_plate")
 
 
@@ -153,7 +162,7 @@ def after_confirm(cls: Optional[str], holding: str, bed: str) -> Optional[str]:
 def help_for(cls: Optional[str], context: Optional[dict] = None) -> Optional[dict]:
     """→ {class, title, fix, note, actions} oder None ohne bekannte Klasse.
 
-    context: running, paused, holding, bed, can_return, note, returning, choose_plate (nach
+    context: running, paused, holding, bed, can_return, note, returning, door_note, choose_plate (nach
     einem Fehldruck muss jemand über die Platte entscheiden), can_swap. Fehlende
     Angaben gelten als „nicht erfüllt": Dann gibt es den Knopf nicht."""
     entry = CLASSES.get(cls or "")
@@ -194,4 +203,6 @@ def help_for(cls: Optional[str], context: Optional[dict] = None) -> Optional[dic
             continue
         out.append(a)
     note = ctx.get("note") if "return_plate" in actions else None
+    if cls in BY_HAND and "confirm_bed_empty" in out:
+        note = ctx.get("door_note")
     return {"class": cls, "title": title, "fix": fix, "note": note, "actions": out}
