@@ -44,6 +44,20 @@ def stacked_pct_of(data: dict) -> float:
     return max(0.0, min(100.0, v))
 
 
+def stored_height(value) -> float | None:
+    """Gespeicherte Objekthöhe in mm; 0.0 = keine eingetragen, None = unlesbar.
+    Unlesbar heißt unbekannt, nicht flach."""
+    if value is None or value == "":
+        return 0.0
+    if isinstance(value, bool):
+        return None
+    try:
+        v = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return v if math.isfinite(v) and v >= 0 else None
+
+
 def slots_needed(height_mm: float, slot_h: float,
                  tolerance_mm: float = DEFAULT_SLOT_TOLERANCE_MM) -> int:
     """Wie viele Regal-Fächer ein Objekt dieser Höhe belegt (inkl. Toleranz)."""
@@ -119,9 +133,11 @@ def is_blocked_from_below(rack: int, slot_num: int, slots: dict, slot_h: float,
     Zwei Fälle: es reicht direkt herein (mehr Fächer als Abstand) — oder es endet
     genau darunter und ist zu hoch dafür, dass hier noch eine Platte einfahren
     kann (siehe Modulkopf: die Platte kommt erhöht herein)."""
-    for s in range(slot_num - 1, 0, -1):
-        obj_h = (slots.get(f"{rack}-{s}") or {}).get("object_height_mm") or 0
-        if obj_h <= 0:
+    for s in range(slot_num, 0, -1):
+        obj_h = stored_height((slots.get(f"{rack}-{s}") or {}).get("object_height_mm"))
+        if obj_h is None:       # wie weit es reicht, weiß niemand: blockiert alles darüber
+            return True
+        if s == slot_num or obj_h <= 0:
             continue
         gap = slot_num - s
         needed = slots_needed(obj_h, slot_h, tolerance_mm)
@@ -356,8 +372,8 @@ def compact_covered(data: dict) -> dict:
     for key, s in ((data or {}).get("slots") or {}).items():
         if not isinstance(s, dict):
             continue
-        height = s.get("object_height_mm")
-        if not height and s.get("status") not in ("done", "printing", "occupied"):
+        height = stored_height(s.get("object_height_mm"))
+        if height == 0 and s.get("status") not in ("done", "printing", "occupied"):
             continue
         try:
             r, fach = (int(x) for x in str(key).split("-"))

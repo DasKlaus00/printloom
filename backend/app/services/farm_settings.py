@@ -4,6 +4,10 @@ Eigenes Modul, weil nicht nur die Farm sie braucht: der Direktdruck liest
 „nur exakte Farbe", Profile und Backup schreiben sie. Bis v1.1.34 holten sich
 diese Stellen Pfad und Vorgaben aus dem Farm-Router.
 """
+import math
+import re
+from zoneinfo import ZoneInfo
+
 from app.paths import db_path
 from app.services import storage
 
@@ -70,6 +74,86 @@ DEFAULTS = {"poll_interval": 20, "min_print_minutes": 0, "use_ams": True,
             # ähnliche Ersatzfarbe ausgewichen. Ohne exakten Treffer pausiert
             # die Farm (manuelle AMS-Zuordnung), statt falsch zu drucken.
             "exact_color_only":        False}
+
+
+# Erlaubte Aktionen je Fehler: die der Einstellungs-Seite, dazu ältere, die noch in
+# gespeicherten Ständen und Profilen stehen können (connection_lost „skip").
+ERROR_ACTIONS = {
+    "hms":             ("pause", "skip", "stop", "ignore"),
+    "print_failed":    ("eject", "skip", "pause", "stop"),
+    "connection_lost": ("pause", "stop", "skip"),
+    "progress_stall":  ("pause", "skip", "stop"),
+    "no_slot":         ("pause", "defer", "stop", "skip"),
+    "ams_unmatched":   ("pause", "defer", "skip", "stop"),
+    "crash_risk":      ("skip", "pause", "stop", "ignore"),
+    "move_timeout":    ("pause", "skip", "stop"),
+}
+
+# Zahlenfelder mit (kleinster, größter) Wert
+_RANGES = {
+    "poll_interval":         (1, 3600),
+    "min_print_minutes":     (0, 100000),
+    "idle_off_min":          (0, 100000),
+    "move_timeout_s":        (30, 900),       # dieselben Grenzen wie in der Farm
+    "progress_stall_min":    (0, 100000),
+    "failed_retries":        (0, 20),
+    "power_price_eur_kwh":   (0, 100000),
+    "machine_rate_eur_h":    (0, 100000),
+    "filament_price_eur_kg": (0, 100000),
+}
+_HHMM = re.compile(r"([01]?\d|2[0-3]):[0-5]\d")
+
+
+def _time_ok(value) -> bool:
+    return isinstance(value, str) and bool(_HHMM.fullmatch(value))
+
+
+def _zone_ok(value) -> bool:
+    if value == "":
+        return True
+    try:
+        ZoneInfo(value)
+    except (KeyError, ValueError, TypeError, OSError):
+        return False
+    return True
+
+
+def problems(sent: dict, current: dict) -> list:
+    """Was an neuen Werten nicht stimmt (Text, leer = in Ordnung). Geprüft wird nur, was
+    sich gegenüber dem gespeicherten Stand ändert: Die Oberfläche schickt Altwerte mit
+    zurück, und die dürfen das Speichern nicht dauerhaft sperren."""
+    out = []
+    changed = {k: v for k, v in sent.items() if k not in current or current[k] != v}
+    for key, (lo, hi) in _RANGES.items():
+        if key in changed:
+            v = changed[key]
+            if (isinstance(v, bool) or not isinstance(v, (int, float))
+                    or not math.isfinite(v) or not lo <= v <= hi):
+                out.append(f"{key}: {v!r} liegt nicht zwischen {lo} und {hi}")
+    if "error_strategy" in changed:
+        old = current.get("error_strategy") if isinstance(current.get("error_strategy"), dict) else {}
+        for key, action in changed["error_strategy"].items():
+            if old.get(key) != action and action not in ERROR_ACTIONS.get(key, ()):
+                out.append(f"Fehlerstrategie {key}: unbekannt oder hier nicht möglich ({action!r})")
+    if "timezone" in changed and not _zone_ok(changed["timezone"]):
+        out.append(f"Unbekannte Zeitzone {changed['timezone']!r}")
+    for key in ("operating_start", "operating_end"):
+        if key in changed and not _time_ok(changed[key]):
+            out.append(f"{key}: Uhrzeit als HH:MM angeben ({changed[key]!r})")
+    if "operating_days" in changed and not all(0 <= d <= 6 for d in changed["operating_days"]):
+        out.append("operating_days: nur 0 (Montag) bis 6 (Sonntag)")
+    plan = changed.get("operating_schedule")
+    if plan:
+        old = current.get("operating_schedule")
+        old = old if isinstance(old, list) else []
+        if len(plan) != 7:
+            out.append(f"Betriebszeiten: 7 Wochentage erwartet, {len(plan)} erhalten")
+        for i, day in enumerate(plan):
+            if i < len(old) and old[i] == day:
+                continue
+            if not (_time_ok(day.get("start")) and _time_ok(day.get("end"))):
+                out.append(f"Betriebszeiten Tag {i + 1}: Uhrzeit als HH:MM angeben")
+    return out
 
 
 def read() -> dict:

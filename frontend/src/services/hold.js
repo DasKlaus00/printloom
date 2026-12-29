@@ -1,6 +1,6 @@
 /* Halten zum Ausführen (Design 06, Muster M07) — die Logik ohne Oberfläche.
 
-   Ruhe → drücken → Halten → ab HOLD_MS Bereit → loslassen → genau eine Ausführung.
+   Ruhe → drücken → Halten → ab HOLD_MS (oder `ms`) Bereit → loslassen → genau eine Ausführung.
    Vorher losgelassen, hinausgezogen, Escape, zweiter Finger, Fokusverlust: Abbruch,
    nichts passiert. Die Uhr kommt von außen, damit die Grenze prüfbar ist.
 
@@ -8,8 +8,12 @@
    Schalterbedienung): Die erste Aktivierung merkt nur vor, die zweite führt aus.
    Es gibt dabei kein Zeitlimit. */
 export const HOLD_MS = 1100
+/* Beim Einmessen und Testen steht man daneben und drückt dieselbe Taste oft: lang genug
+   gegen einen Streifschuss, kurz genug zum Arbeiten. Nicht für
+   Löschen, Stoppen oder Verwerfen. */
+export const HOLD_SHORT_MS = 450
 
-export function createHold({ now = () => performance.now(), onPhase, onFire } = {}) {
+export function createHold({ now = () => performance.now(), onPhase, onFire, ms = HOLD_MS } = {}) {
   let phase = 'idle'      // idle | holding | ready | armed | running
   let channel = null      // 'pointer:3', 'key:Enter' … — nur dieselbe Eingabe darf auslösen
   let start = 0
@@ -20,11 +24,11 @@ export function createHold({ now = () => performance.now(), onPhase, onFire } = 
     set('running')
     Promise.resolve().then(() => onFire?.()).catch(() => {}).finally(() => set('idle'))
   }
-  const due = () => now() - start >= HOLD_MS
+  const due = () => now() - start >= ms
 
   return {
     get phase() { return phase },
-    progress: () => (phase === 'holding' ? Math.min(1, (now() - start) / HOLD_MS) : phase === 'ready' ? 1 : 0),
+    progress: () => (phase === 'holding' ? Math.min(1, (now() - start) / ms) : phase === 'ready' ? 1 : 0),
 
     press(ch) {
       if (phase === 'running') return

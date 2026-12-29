@@ -4,6 +4,7 @@ Gespeichert wird über app/services/rack_store.py (gemeinsam mit der Farm, unter
 einer Sperre). Fach-IDs sind „Regal-Fach", z. B. "2-5".
 """
 import logging
+import math
 import os
 
 from typing import Optional
@@ -46,6 +47,12 @@ _PLATE_PRESENT = ("done", "printing", "occupied")
 _PLATE_BACK = ("done", "occupied")
 
 
+def _finite(slot):
+    if not isinstance(slot, dict):
+        return slot
+    return {k: None if isinstance(v, float) and not math.isfinite(v) else v for k, v in slot.items()}
+
+
 @router.get("/")
 def get_all():
     data = rack_store.load()
@@ -84,7 +91,8 @@ def get_all():
         # Schon im Schritt „Regal" gespeichert? Vorher sind die Werte oben nur Rückfälle,
         # und der Assistent zeigt seine eigenen Vorgaben.
         "compact_configured": rack_logic.is_compact(data) and "compact_top_open" in data,
-        "slots":              data["slots"],
+        # NaN/Unendlich aus älteren Ständen kann JSON nicht senden: als unbekannt zeigen.
+        "slots":              {k: _finite(s) for k, s in data["slots"].items()},
         "statuses":           STATUSES,
     }
 
@@ -203,8 +211,25 @@ def _refill_one(data: dict, slot_id: str):
     counts[idx] = min(max(0, default - occupied), int(counts[idx]) + 1)
 
 
+# Weit über dem Fahrweg des Arms; alles darüber ist ein Tippfehler.
+MAX_OBJECT_HEIGHT_MM = 1000.0
+
+
+def _check_slot_body(body: dict) -> None:
+    """Die Farm rechnet mit diesen Werten mitten im Druck: Unsinn nicht erst annehmen."""
+    if "status" in body and not (isinstance(body["status"], str)
+                                 and body["status"] in (*STATUSES, "occupied")):
+        raise HTTPException(422, f"Unbekannter Fach-Status {body['status']!r}")
+    h = body.get("object_height_mm")
+    if h is not None and (isinstance(h, bool) or not isinstance(h, (int, float))
+                          or not math.isfinite(h) or not 0 <= h <= MAX_OBJECT_HEIGHT_MM):
+        raise HTTPException(422, f"Höhe muss eine Zahl von 0 bis {MAX_OBJECT_HEIGHT_MM:g} mm sein "
+                                 f"({h!r})")
+
+
 @router.put("/slots/{slot_id}")
 def update_slot(slot_id: str, body: dict):
+    _check_slot_body(body)
     with rack_store.edit() as data:
         if slot_id not in data["slots"]:
             raise HTTPException(404, f"Slot {slot_id} nicht gefunden")

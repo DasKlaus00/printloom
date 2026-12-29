@@ -40,7 +40,7 @@ export default function Toaster() {
   }
   return (
     <div role="status" aria-live="polite"
-      className="fixed bottom-3 left-3 right-3 sm:left-auto sm:bottom-5 sm:right-5 sm:max-w-sm z-toast flex flex-col gap-2 pointer-events-none">
+      className="fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] left-3 right-3 sm:left-auto sm:bottom-[calc(1.25rem+env(safe-area-inset-bottom))] sm:right-5 sm:max-w-sm z-toast flex flex-col gap-2 pointer-events-none">
       {toasts.map(t => (
         <div key={t.id} role={t.kind === 'error' ? 'alert' : undefined}
           onClick={() => remove(t.id)}

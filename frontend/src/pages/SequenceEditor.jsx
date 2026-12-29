@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react'
 import PageHeader from '../components/PageHeader'
 import { apiError, apiDetail } from '../services/apiError'
 import { DEFAULT_SEQ_NEW, DEFAULT_SEQ_NEXT } from '../services/sequenceData'
-import { prepAllowed } from '../services/sequenceRules'
+import { doorClosedAtEject, prepAllowed } from '../services/sequenceRules'
 import { autofarmService, controlService } from '../services/api'
 import { useLanguage, tr as translate, currentLang, trProblem } from '../services/i18n'
 import { decideSequenceLoad, validateImportedSequences } from '../services/sequenceLoad'
@@ -673,6 +673,7 @@ function SequenceEditor() {
   const [loadError, setLoadError] = useState('')
   const [reloadTick, setReloadTick] = useState(0)
   const [isMagnet,  setIsMagnet]  = useState(false)
+  const [hasDoor,   setHasDoor]   = useState(false)
   const importRef = React.useRef()
   const saveRef   = React.useRef(null)
 
@@ -680,8 +681,11 @@ function SequenceEditor() {
   // beim Klemm-Greifer wäre der Hinweis unten reiner Lärm.
   useEffect(() => {
     controlService.getGeometry()
-      .then(r => setIsMagnet(
-        (r?.data?.geometry?.gripper_motion || r?.data?.geometry?.gripper || '') === 'magnet'))
+      .then(r => {
+        const g = r?.data?.geometry
+        setIsMagnet((g?.gripper_motion || g?.gripper || '') === 'magnet')
+        setHasDoor((g?.printers || []).some(p => p.enclosed && p.door))
+      })
       .catch(() => {})
   }, [])
 
@@ -905,7 +909,11 @@ function SequenceEditor() {
           addTypes={CYCLE_ADD_TYPES}
           allowPrep
           handoverId={handoverId}
-          footer={coolMissing ? (
+          footer={hasDoor && doorClosedAtEject(nextSteps) ? (
+            <p role="alert" className="text-[12px] text-red-300 bg-red-950 border border-red-700 rounded px-3 py-2 -mt-1">
+              {tr('Beim Auswerfen ist die Tür noch zu: Vor „Auswerfen“ fehlt der Schritt „Tür öffnen“. So startet die Farm nicht, der Arm würde gegen die Tür fahren.')}
+            </p>
+          ) : coolMissing ? (
             <p className="text-[10px] font-mono text-sky-300 bg-sky-950/20 border border-sky-900/40 rounded px-2 py-1.5 -mt-1">
               ❄ {tr('Magnet-Greifer verbaut, aber vor dem Auswerfen wird nicht abgekühlt. Die Magnete halten eine warme Druckplatte nicht — der Arm fährt los, die Platte bleibt im Drucker liegen und er kommt leer zurück, ohne dass es auffällt. Bitte „Auf Abkühlung warten" vor den Auswurf setzen.')}
             </p>

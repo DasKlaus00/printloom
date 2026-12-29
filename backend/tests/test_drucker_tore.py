@@ -193,7 +193,10 @@ def test_homing_datei_geht_nicht_in_einen_laufenden_druck(farm, monkeypatch):
 
     async def lauf():
         task = asyncio.ensure_future(af._start_homing_print(Drucker()))
-        await asyncio.sleep(0.05)
+        for _ in range(500):              # auf den Zustand warten, nicht auf die Uhr (Last im CI)
+            if af._farm["paused"] or task.done():
+                break
+            await asyncio.sleep(0.01)
         assert af._farm["paused"] is True
         af._farm["stopping"] = True
         with pytest.raises(RuntimeError, match="Gestoppt"):

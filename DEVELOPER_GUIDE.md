@@ -36,6 +36,8 @@ backend/                 FastAPI (Python 3.11), SQLite + JSON-Dateien unter db/
   app/services/          Logik ohne HTTP — hier gehört Neues hin
     bambu_manager.py     EINE persistente MQTT-Verbindung je Drucker
     ottoeject_motion.py  G-code-Erzeugung, Geometrie
+    calibration.py       Einmessen: Armposition → Geometrie, Anfahren, Einzelschritte (ohne Netz)
+    start_checks.py      was die Farm fahren würde, geprüft vor dem Start
     print_file.py        .3mf/.gcode lesen (Platten, Höhe, Filament, AMS-Zuordnung)
     ams_match.py         AMS-Abgleich (Material + Farbe)
     rack_store.py        Regal-Datei mit Sperre
@@ -276,6 +278,8 @@ oder Zusagen bricht**, nicht die Menge an Code:
 | Datei | Warum sie existiert |
 |---|---|
 | `test_geometry_check.py` | Bewegung außerhalb der Achse wird nicht gesendet; ohne bekannte Achsgrenzen wird nichts nach oben blockiert |
+| `test_calibration.py` | Übernehmen, Anfahren und Nachstellen fahren genau das Gespeicherte; Einzelschritte nie schräg; Platte bleibt beim Zurückziehen im Fach |
+| `test_start_geometrie.py` / `test_eingaben_pruefung.py` | kein Farmstart mit unerreichbaren Fächern oder geschlossener Tür; ungültige Eingaben |
 | `test_plate_source.py`   | Griff-Reihenfolge mit/ohne Magazin + reservierte Quell-Fächer (Kollisionsschutz) |
 | `test_rack_logic.py` / `test_slotlogic.py` | Fach-Belegung nach Objekthöhe, Betriebszeiten, Start-Countdown |
 | `test_notaus_sperre.py` / `test_emergency_stop.py` | Nach dem Notaus bewegt sich nichts (auch kein Parken), bis der Klipper-Neustart geklappt hat |
@@ -412,5 +416,7 @@ in `frontend/scripts/theme_vars.py`, dann `python scripts/theme_vars.py`.
 - surface: 950 Seite · 900 Mulde · 800 Block · 700 Linie · 500/400 gedämpfte Schrift · 100 Text
 - Klassen: `card`, `section-label`, `btn btn-primary|btn-ghost|btn-secondary|btn-danger|btn-success`,
   `badge-*`, `pill`, `segmented`, `rack-slot-*`
+- Eigene Farben (`services/customTheme.js`) überschreiben nur die Farb-Variablen und liegen im
+  Browser. „OG Printloom“ ist die Vorgabe aus `index.css`.
 - Darstellung Hell / Dunkel / System (`services/theme.js`), Standard System. Gespeichert
   wird nur eine ausdrückliche Wahl; das Vorab-Skript in `index.html` hat dieselbe Logik.

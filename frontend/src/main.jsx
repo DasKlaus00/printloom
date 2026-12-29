@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client'
 import App from './App.jsx'
 import './index.css'
 import { initTheme } from './services/theme'
+import { initInstall } from './services/pwa'
 import { reloadOnceForStaleChunk } from './services/reloadGuard'
 import { withBase } from './services/basePath'
 import { initLanguage } from './services/i18n'
@@ -10,6 +11,10 @@ import { initLanguage } from './services/i18n'
 // Thema anwenden (index.html hat es schon vor dem ersten Bild gesetzt) und auf
 // Wechsel des Betriebssystems hören. Speichert nichts — siehe services/theme.js.
 initTheme()
+
+// Das Installations-Angebot des Browsers kommt früh und nur einmal — gleich abfangen,
+// sonst ist es weg, bevor jemand die System-Seite öffnet.
+initInstall()
 
 // Nach einem Update (neuer Build → neue Hash-Dateinamen) kann ein alter offener Tab ein
 // gelöschtes Lazy-Asset nicht mehr laden → Vite feuert 'vite:preloadError'. Einmal hart

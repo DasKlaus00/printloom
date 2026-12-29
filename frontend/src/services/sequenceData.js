@@ -45,6 +45,8 @@ export const DEFAULT_SEQ_NEXT = [
   // Klemm-Greifer ist der Schritt überflüssig; dann hier deaktivieren oder löschen.
   s(11, 'wait_cool',  'Auf Abkühlung warten', '30', 1800),
   s(12, 'macro',      'OTTOeject homen',      'OTTOEJECT_HOME'),  // garantiert gehomed vor Auswurf
-  s(13, 'app_op',     'Auswerfen',            'eject'),
-  s(14, 'app_op',     'Platte zurücklegen',   'store'),
+  // Schritt 4 hat die Tür zum Drucken geschlossen. Bis v1.1.101 fehlte dieser Schritt.
+  s(13, 'app_op',     'Tür öffnen',           'open_door', 0, { optional: true }),
+  s(14, 'app_op',     'Auswerfen',            'eject'),
+  s(15, 'app_op',     'Platte zurücklegen',   'store'),
 ]

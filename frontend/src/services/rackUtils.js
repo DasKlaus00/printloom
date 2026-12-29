@@ -340,8 +340,12 @@ export function compactReach(geo, pitch, spr) {
   const zmax = +geo?.machine_limits?.z
   const p = +pitch
   if (!(zmax > 0) || !(p > 0)) return null
-  const lift = Math.max(0.5, +geo?.compact_lift_mm || 0)     // Untergrenze wie im Backend
-  const release = Math.max(0, +geo?.magnet_release_mm || 0)
+  // Eingelernter Ablauf (seit v1.1.102) oder der feste („Klassisch“)
+  const path = geo?.compact_path && geo.compact_path.on !== false ? geo.compact_path : null
+  const lift = path ? Math.max(+path.store_high || 0, +path.store_in || 0, +path.grab_out || 0)
+    : Math.max(0.5, +geo?.compact_lift_mm || 0)              // Untergrenze wie im Backend
+  const release = Math.max(0, path ? Math.max(+path.store_release || 0, +path.grab_below || 0)
+    : +geo?.magnet_release_mm || 0)
   const n = Math.max(1, +spr || 1)
   const need = Math.round(((n - 1) * p + lift + release) * 10) / 10
   const maxSlots = Math.max(0, Math.floor((zmax - lift - release) / p + 1e-6) + 1)

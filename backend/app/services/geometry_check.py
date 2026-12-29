@@ -48,6 +48,9 @@ _ABS_RE = re.compile(r"^\s*G90(?![\d.])", re.IGNORECASE)
 _SETPOS_RE = re.compile(r"^\s*(G92(?![\d.])|SET_KINEMATIC_POSITION\b)", re.IGNORECASE)
 _COORD_RE = re.compile(r"([XYZ])\s*([+-]?(?:\d+\.?\d*|\.\d+))", re.IGNORECASE)
 
+# Platz, den Platte und Greifer unter der Platte im Fach darüber mindestens brauchen.
+COMPACT_HEAD_MM = 4.0
+
 _OP_LABELS = {o["key"]: o["label_de"] for o in motion.APP_OPS}
 _OP_LABELS.update({"approach": "Fach anfahren", "park": "Parken", "home": "Referenzfahrt",
                    "load": "Einlegen", "move": "Vor Drucker fahren",
@@ -411,7 +414,15 @@ def _structure_problems(g: dict) -> list:
             out.append(problem(
                 "compact_entry_missing", "error",
                 "Kompakt-Regal: Der Einlege-Punkt ist noch nicht eingemessen — ohne ihn kann "
-                "die Farm keine Platte ablegen (Setup-Assistent → Einmessen)."))
+                "die Farm keine Platte ablegen (Kalibrierung)."))
+        path = motion.compact_path(g)
+        pitch = motion.rack_block(g, 1)["slot_gap"] + motion.SLOT_Z_EXTRA
+        if path and path["store_high"] > pitch - COMPACT_HEAD_MM:
+            out.append(problem(
+                "compact_high_near_plate", "warning",
+                "Kompakt-Regal: Beim Ablegen fährt die Platte {0} mm über dem Fach vor, das nächste "
+                "Fach liegt nur {1} mm höher. Liegt dort eine Platte, stößt der Arm an.",
+                [f"{path['store_high']:g}", f"{pitch:g}"]))
     return out
 
 

@@ -3,7 +3,8 @@ import PageHeader from '../components/PageHeader'
 import { apiError } from '../services/apiError'
 import { useLanguage, trProblem } from '../services/i18n'
 import { controlService, rackManagerService, deviceService, printerService,
-         autofarmService } from '../services/api'
+         autofarmService, calibrationService } from '../services/api'
+import { usePageActive } from '../services/useAutoRefresh'
 import { askChoice } from '../services/choice'
 import HoldButton from '../components/HoldButton'
 import { grabFromMagazine as takePlate } from '../services/magazineGrab'
@@ -324,7 +325,7 @@ function OpCard({ op, icon, title, fields = [], extra, note, busy, gcodeOn, onTe
               aria-label={tr('Position einmessen')}
               className="btn btn-ghost btn-sm"><Icon name="ruler" /></button>
           )}
-          <HoldButton onConfirm={() => onTest(op, tr('{0}…', title), extra)} disabled={busy} targetKey={op}
+          <HoldButton short onConfirm={() => onTest(op, tr('{0}…', title), extra)} disabled={busy} targetKey={op}
             hint={tr('Der OTTOeject-Arm fährt sofort los. Arbeitsbereich vorher prüfen.')}>{tr('▶ Test')}</HoldButton>
         </div>
       </div>
@@ -700,9 +701,9 @@ function PrinterSection({ p, index, dev, open, onToggle, onPatch,
         </label>
         {p.enclosed && !hasDoor && (
           /* Startwerte relativ zur Auswurf-Position, im Abstand des X1C (eject 425 →
-             Tür 104/103). Das ist ein Anfang zum Einmessen, kein fertiger Wert. */
-          <button onClick={() => onPatch({ door: { open: { x: r1(num(p.eject?.x) - 321), y: 319, z: 105, d: 370 },
-                                                   close: { x: r1(num(p.eject?.x) - 322), y: 322, z: 105, d: 375 } } })}
+             Tür auf 104, zu 460). Das ist ein Anfang zum Einmessen, kein fertiger Wert. */
+          <button onClick={() => onPatch({ door: { open: { x: r1(num(p.eject?.x) - 321), y: 276, z: 75, d: 370 },
+                                                   close: { x: r1(num(p.eject?.x) + 35), y: 0, z: 75, d: 370 } } })}
             className="hit text-xs text-blue-400 hover:text-blue-300">{tr('+ Tür-Positionen anlegen')}</button>
         )}
         {hasDoor && (
@@ -742,7 +743,7 @@ function PrinterSection({ p, index, dev, open, onToggle, onPatch,
           teachNode={teachOp === `${p.id}:move` && (
             <TeachIn title={tr('Anfahr-Position')} axes={['x', 'y', 'z']}
               hint={tr('Vor den Drucker fahren und so justieren, wie der Arm ansetzen soll.')}
-              onApproach={() => controlService.runOp({ op: 'move_to_printer', geometry, printer: p.id })}
+              onApproach={() => calibrationService.goto({ key: 'move', printer: p.id })}
               onApply={pos => onTeachApply('move', pos)} onClose={onTeachClose} />
           )}
           note={tr('Sichere Anfahrt vor den Drucker — eigene Start-Position. Ohne eigene Werte gilt die Auswurf-Position.')}
@@ -756,7 +757,7 @@ function PrinterSection({ p, index, dev, open, onToggle, onPatch,
           teachNode={teachOp === `${p.id}:eject` && (
             <TeachIn title={tr('Auswurf-Start')} axes={['x', 'y', 'z']}
               hint={tr('Der Greifer muss genau an der Platte im Drucker ansetzen. Erst anfahren, dann justieren.')}
-              onApproach={() => controlService.runOp({ op: 'move_to_printer', geometry, printer: p.id })}
+              onApproach={() => calibrationService.goto({ key: 'eject', printer: p.id })}
               onApply={pos => onTeachApply('eject', pos)} onClose={onTeachClose} />
           )}
           fields={xyz('eject')} />
@@ -765,7 +766,7 @@ function PrinterSection({ p, index, dev, open, onToggle, onPatch,
           teachNode={teachOp === `${p.id}:load` && (
             <TeachIn title={tr('Einlege-Position')} axes={['x', 'y', 'z']}
               hint={tr('Position, an der die Platte im Drucker abgesetzt wird.')}
-              onApproach={() => controlService.runOp({ op: 'move_to_printer', geometry, printer: p.id })}
+              onApproach={() => calibrationService.goto({ key: 'load', printer: p.id })}
               onApply={pos => onTeachApply('load', pos)} onClose={onTeachClose} />
           )}
           fields={xyz('load')} />
@@ -866,14 +867,14 @@ function RackSection({ nr, geo, open, onToggle, onPatch, printers, slots, magazi
           <input type="number" min={1} max={magazineSlot || slots} value={slot}
             onChange={e => setSlot(+e.target.value)} className="w-16 text-sm font-mono mt-0.5" />
         </label>
-        <HoldButton onConfirm={() => onTest('approach', tr('R{0} Fach {1} anfahren…', nr, slot), { rack: nr, slot })}
+        <HoldButton short onConfirm={() => onTest('approach', tr('R{0} Fach {1} anfahren…', nr, slot), { rack: nr, slot })}
           disabled={busy} targetKey={`approach:${nr}:${slot}`} hint={tr('Der OTTOeject-Arm fährt sofort los. Arbeitsbereich vorher prüfen.')}>{tr('→ Anfahren')}</HoldButton>
-        <HoldButton onConfirm={() => onTest('grab', tr('Greifen…'), { rack: nr, slot })}
+        <HoldButton short onConfirm={() => onTest('grab', tr('Greifen…'), { rack: nr, slot })}
           disabled={busy} targetKey={`grab:${nr}:${slot}`} hint={tr('Der OTTOeject-Arm fährt sofort los. Arbeitsbereich vorher prüfen.')}>{tr('▶ Greifen testen')}</HoldButton>
-        <HoldButton onConfirm={() => onTest('store', tr('Ablegen…'), { rack: nr, slot })}
+        <HoldButton short onConfirm={() => onTest('store', tr('Ablegen…'), { rack: nr, slot })}
           disabled={busy} targetKey={`store:${nr}:${slot}`} hint={tr('Der OTTOeject-Arm fährt sofort los. Arbeitsbereich vorher prüfen.')}>{tr('▶ Ablegen testen')}</HoldButton>
         {magazineSlot > 0 && (
-          <HoldButton onConfirm={onMagazine} disabled={busy || magazineCount <= 0} targetKey={`mag:${nr}`}
+          <HoldButton short onConfirm={onMagazine} disabled={busy || magazineCount <= 0} targetKey={`mag:${nr}`}
             title={magazineCount <= 0 ? tr('Magazin leer — Bestand unter Auto Farm → Regal setzen')
                                       : tr('Platte aus Magazin R{0} holen (NOLIFT, Fach {1})', nr, magazineSlot)}
             hint={magazineCount <= 0 ? tr('Magazin leer — Bestand unter Auto Farm → Regal setzen')
@@ -891,7 +892,16 @@ function RackSection({ nr, geo, open, onToggle, onPatch, printers, slots, magazi
   )
 }
 
-export default function Drucker({ setCurrentPage } = {}) {
+/* Hat eine andere Seite gespeichert (Kalibrierung, Setup) und hier wurde nichts von Hand
+   geändert, holt sich der Tab den neuen Stand selbst. Bis v1.1.101 blieb er auf der alten
+   Kopie stehen und verlangte ein Neuladen der ganzen App. */
+export default function DruckerPage(props) {
+  const [version, setVersion] = useState(0)
+  return <Drucker key={version} {...props} onReload={() => setVersion(v => v + 1)} />
+}
+
+function Drucker({ setCurrentPage, onReload } = {}) {
+  const pageActive = usePageActive()
   const { tr } = useLanguage()
 
   // ── Zustand: ein Block je Drucker, ein Block je Regal (Backend liefert beides
@@ -1157,6 +1167,9 @@ export default function Drucker({ setCurrentPage } = {}) {
   const rackPush = isMagnet ? 0 : num(clampPush, 30)
 
   const hydrated = useRef(false)
+  const savedAs = useRef(null)          // zuletzt geladener oder gespeicherter Stand
+  const current = useRef('')
+  current.current = JSON.stringify(geometry)
   const saveQueue = useRef(createSerialQueue())
   useEffect(() => {
     controlService.getGeometry().then(r => {
@@ -1211,11 +1224,12 @@ export default function Drucker({ setCurrentPage } = {}) {
     const bad = invalidFields(geometry)
     setDraftErrors(bad)
     if (bad.length) return
+    savedAs.current ??= JSON.stringify(geometry)
     const t = setTimeout(() => {
       // Nacheinander: Ein PUT während eines laufenden trüge die alte Revision und
       // bekäme 409 gegen die eigene Änderung.
       saveQueue.current.run(() => saveGeometry(geometry, geomRev.current, 'drucker')
-        .then(r => { geomRev.current = r?.data?.revision; setCheck(r?.data?.check || null) })
+        .then(r => { geomRev.current = r?.data?.revision; savedAs.current = JSON.stringify(geometry); setCheck(r?.data?.check || null) })
         .catch(e => {
           // 409: an anderer Stelle (Setup, Kalibrierung, anderer Tab) gespeichert. Nicht
           // überschreiben, sondern Bescheid geben (bis v1.1.51 schrieb der Tab still
@@ -1234,6 +1248,11 @@ export default function Drucker({ setCurrentPage } = {}) {
     window.addEventListener('printloom:geometrySaved', on)
     return () => window.removeEventListener('printloom:geometrySaved', on)
   }, [])
+
+  // Veraltet, aber hier nichts geändert: beim nächsten Hinsehen still neu laden.
+  useEffect(() => {
+    if (geomStale && pageActive && !draftErrors.length && (savedAs.current === null || current.current === savedAs.current)) onReload?.()
+  }, [geomStale, pageActive])  // eslint-disable-line react-hooks/exhaustive-deps
 
   // Regalzahl / Fächer / Magazin-Fach global aus der Rack-Konfiguration (Configuration).
   useEffect(() => {
@@ -1411,6 +1430,10 @@ export default function Drucker({ setCurrentPage } = {}) {
 
       {/* ── Einleitung: wozu dieser Tab da ist ── */}
       <div className="card p-3 space-y-2">
+        <div className="flex flex-wrap items-center gap-3 pb-2 border-b border-surface-700">
+          <p className="flex-1 min-w-[14rem] text-sm text-surface-200">{tr('Einmessen geht am einfachsten Schritt für Schritt auf der Seite „Kalibrierung“. Hier stehen dieselben Werte als Zahlen.')}</p>
+          <button type="button" className="btn btn-primary btn-sm min-h-[44px]" onClick={() => setCurrentPage?.('kalibrierung')}>{tr('Zur Kalibrierung →')}</button>
+        </div>
         <p className="text-[12px] text-surface-300">
           {tr('Der OTTOeject fährt auf EINER Schiene an allen Modulen entlang. Jedes Modul — jeder Drucker und jedes Regal — hat hier seinen eigenen Abschnitt mit seiner eigenen Position in mm. Was in einem Abschnitt steht, fährt der Arm genau so; es gibt keine zweite Stelle, an der dieselbe Zahl noch einmal steht.')}
         </p>
@@ -1461,7 +1484,7 @@ export default function Drucker({ setCurrentPage } = {}) {
           </p>
         )}
         <div className="flex items-center gap-2 flex-wrap">
-          <HoldButton onConfirm={homeOtto} disabled={armBusy}
+          <HoldButton short onConfirm={homeOtto} disabled={armBusy}
             hint={tr('Der OTTOeject-Arm fährt sofort los. Arbeitsbereich vorher prüfen.')}>{tr('⌂ Referenzfahrt')}</HoldButton>
           <span className="text-[11px] text-surface-400 ml-2">{tr('Geschwindigkeit (global)')}</span>
           {SPEEDS.map(v => (

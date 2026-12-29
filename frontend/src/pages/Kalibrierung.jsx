@@ -1,0 +1,15 @@
+import React from 'react'
+import PageHeader from '../components/PageHeader'
+import CalibrationGuide from '../components/CalibrationGuide'
+import { useLanguage } from '../services/i18n'
+
+export default function Kalibrierung({ setCurrentPage } = {}) {
+  const { tr } = useLanguage()
+  return (
+    <div className="space-y-4">
+      <PageHeader title={tr('Kalibrierung')}
+        subtitle={tr('Einmal der Reihe nach einmessen, danach nur noch nachstellen. Jeder übernommene Wert ist sofort gespeichert.')} />
+      <CalibrationGuide setCurrentPage={setCurrentPage} />
+    </div>
+  )
+}

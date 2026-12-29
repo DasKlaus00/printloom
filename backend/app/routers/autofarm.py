@@ -19,7 +19,7 @@ from typing import List, Literal, Optional
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, ConfigDict, StrictBool
+from pydantic import BaseModel, ConfigDict, StrictBool, field_validator
 
 from app.db.database import SessionLocal
 from app.models.models import Device, PrinterType, UploadedFile
@@ -35,7 +35,7 @@ from app.services import bed_check, crash_check, farm_help, print_file, printer_
 from app.services import geometry_check as _geometry_check
 from app.services import ottoeject_motion as _motion
 from app.services import rack_logic as _rack_logic
-from app.services import sequence_steps
+from app.services import sequence_steps, start_checks
 from app.services import stress_test as _stress_service
 from app.services.bambu_ftp import BambuFTP
 from app.services.rack_logic import (
@@ -168,16 +168,30 @@ def _record_success(print_min: int = 0, kwh: float = 0.0, filament_g=None):
 # ENTSCHEIDUNGSGRUNDLAGEN (was tun wir bei Fehler X, wann darf gedruckt werden) —
 # Laufzeit-Zustand wie Jobs, Greifer-Inhalt oder Fach-Belegung bleibt unberührt.
 # Den mitten im Lauf zu ersetzen wäre kein Nachziehen, sondern ein Neustart.
+def _int_setting(s: dict, key: str) -> int:
+    """Gespeicherter Zeitwert; Unsinn aus älteren Ständen → Vorgabe statt Absturz."""
+    default = farm_settings.DEFAULTS[key]
+    value = s.get(key, default)
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        logger.warning(f"farm_settings.json: invalid {key} {value!r} — using {default}")
+        return int(default)
+
+
+def _dict_setting(s: dict, key: str) -> dict:
+    return dict(s[key]) if isinstance(s.get(key), dict) else {}
+
+
 def _live_settings(s: dict) -> dict:
     return {
         "hms_ignore":              {hms.normalize_code(c) for c in (s.get("hms_ignore") or [])},
         "conn_alarm":              bool(s.get("conn_alarm", True)),
-        "progress_stall_min":      int(s.get("progress_stall_min", 0) or 0),
-        "error_strategy":          dict(s.get("error_strategy") or {}),
-        "failed_retries":          max(0, int(s.get("failed_retries",
-                                                     farm_settings.DEFAULTS["failed_retries"]) or 0)),
+        "progress_stall_min":      _int_setting(s, "progress_stall_min"),
+        "error_strategy":          _dict_setting(s, "error_strategy"),
+        "failed_retries":          max(0, _int_setting(s, "failed_retries")),
         "operating_hours_enabled": bool(s.get("operating_hours_enabled", False)),
-        "move_timeout_s":          int(s.get("move_timeout_s", 180) or 180),
+        "move_timeout_s":          _int_setting(s, "move_timeout_s") or 180,
         "operating_schedule":      _operating_schedule(s),
         "operating_tz":            str(s.get("timezone", "") or ""),
         "exact_color_only":        bool(s.get("exact_color_only", False)),
@@ -185,8 +199,8 @@ def _live_settings(s: dict) -> dict:
         # für den GANZEN Lauf eingefroren — „AMS verwenden" auszuschalten wirkte erst
         # nach Stopp und Neustart der Farm.
         "use_ams":                 bool(s.get("use_ams", True)),
-        "poll_interval":           max(1, int(s.get("poll_interval", 20) or 20)),
-        "min_print_minutes":       max(0, int(s.get("min_print_minutes", 0) or 0)),
+        "poll_interval":           max(1, _int_setting(s, "poll_interval") or 20),
+        "min_print_minutes":       max(0, _int_setting(s, "min_print_minutes")),
     }
 
 
@@ -2636,7 +2650,7 @@ def _parse_hhmm(s: str) -> int:
 
 def _norm_day(d) -> dict:
     """Einen Wochentag-Eintrag normalisieren: {enabled, start, end}."""
-    d = d or {}
+    d = d if isinstance(d, dict) else {}
     return {
         "enabled": bool(d.get("enabled", True)),
         "start":   str(d.get("start", "22:00")),
@@ -2651,7 +2665,8 @@ def _operating_schedule(settings: dict) -> list:
     sched = settings.get("operating_schedule")
     if isinstance(sched, list) and len(sched) == 7:
         return [_norm_day(d) for d in sched]
-    days  = settings.get("operating_days") or [0, 1, 2, 3, 4, 5, 6]
+    days  = settings.get("operating_days")
+    days  = days if isinstance(days, list) and days else [0, 1, 2, 3, 4, 5, 6]
     start = str(settings.get("operating_start", "22:00"))
     end   = str(settings.get("operating_end", "06:00"))
     return [{"enabled": (i in days), "start": start, "end": end} for i in range(7)]
@@ -3441,13 +3456,49 @@ def _assert_overrides_absolute() -> None:
         raise HTTPException(400, "Eigener G-code nicht prüfbar: " + "; ".join(e["message"] for e in rel[:3]))
 
 
+def _refuse_geometry(messages: list) -> None:
+    mehr = f" (und {len(messages) - 3} weitere)" if len(messages) > 3 else ""
+    raise HTTPException(400, "Geometrie nicht fahrbar — im Drucker-Tab oder in der Regal-Konfiguration "
+                             "korrigieren: " + "; ".join(messages[:3]) + mehr)
+
+
+def _assert_drivable(bambu_id, seq_data: dict) -> Optional[str]:
+    """Start nur, wenn alles fahrbar ist, was die Farm als Printloom-G-code fahren
+    wird. Bis v1.1.101 fiel z. B. ein zu hohes Fach erst mit der fertigen Platte im
+    Greifer auf. → Warnung zur Tür für das Log (nach dem Leeren des Logs), sonst None."""
+    steps_new = _filter_disabled(seq_data.get("seq_new") or [])
+    steps_next = _filter_disabled(seq_data.get("seq_next") or [])
+    try:
+        geom = _load_farm_geometry()
+        printer = _farm_printer_of(_motion.printer_list(geom), bambu_id)
+        ops = start_checks.driven_ops(steps_new + steps_next, geom, printer, _macro_kind)
+        problems = []
+        if ops:
+            # Erst die echten Fahrten: Sie benennen auch eine Bewegung, die sich gar
+            # nicht erzeugen lässt; die Strukturprüfung ergänzt, was keine Achse zeigt.
+            problems = (start_checks.motion_problems(geom, start_checks.calls_for(ops, geom), printer)
+                        or start_checks.structure_problems(geom, ops, printer))
+        door = start_checks.door_at_eject(steps_new, steps_next, geom, printer, _macro_kind)
+    except storage.BrokenFile:
+        raise
+    except Exception as e:
+        logger.exception("Geometry check at start failed")
+        raise HTTPException(400, f"Geometrie nicht prüfbar — Drucker-Tab prüfen ({e})")
+    if problems:
+        _refuse_geometry(problems)
+    if door == "block":
+        raise HTTPException(400, "Die Tür ist beim Auswerfen noch geschlossen — der Arm führe dagegen. "
+                                 "Im Sequenz-Editor vor „Auswerfen“ den Schritt „Tür öffnen“ ergänzen.")
+    return door
+
+
 def _assert_compact_entry() -> None:
     """Kompakt-Regal ohne Einlege-Punkt: Das Ablegen scheiterte erst nach dem Auswerfen,
     mit der Platte im Greifer. Darum schon beim Start."""
     geom = _load_farm_geometry()
     if _motion.is_compact(geom) and _motion.compact_entry(geom) is None:
         raise HTTPException(400, "Kompakt-Regal: Der Einlege-Punkt ist noch nicht eingemessen. "
-                                 "Im Setup-Assistenten unter „Einmessen“ setzen, dann erneut starten.")
+                                 "Auf der Seite „Kalibrierung“ setzen, dann erneut starten.")
 
 
 def _assert_bed_width_known(bambu_id, settings: dict) -> None:
@@ -4384,7 +4435,28 @@ def _read_sequences() -> Optional[dict]:
     seq_next = d.get("seq_next") or []
     if not seq_next:
         return None
-    return {"seq_new": d.get("seq_new") or [], "seq_next": seq_next}
+    seq_new = d.get("seq_new") or []
+    # Dieselbe Tür-Prüfung wie beim Start: Eine im Lauf geänderte Sequenz darf den Arm
+    # nicht gegen die geschlossene Tür schicken.
+    door = None
+    steps_new, steps_next = _filter_disabled(seq_new), _filter_disabled(seq_next)
+    if start_checks.closes_door(steps_new + steps_next, _macro_kind):
+        try:
+            geom = _farm.get("geometry") or _load_farm_geometry()
+            printer = _farm_printer_of(_motion.printer_list(geom), _farm.get("bambu_id"))
+            door = start_checks.door_at_eject(steps_new, steps_next, geom, printer, _macro_kind)
+        except Exception as e:
+            logger.warning(f"Door check of the reloaded sequence not possible: {e}")
+            door = "block"
+    if door == "block":
+        if not _farm.get("_seq_door_logged"):
+            _farm["_seq_door_logged"] = True
+            _log("⚠ Geänderte Sequenz nicht übernommen: Vor „Auswerfen“ fehlt „Tür öffnen“ (oder die "
+                 "Geometrie ist nicht lesbar) — der Lauf fährt die bisherige Fassung weiter",
+                 en='⚠ Changed sequence not applied: "Open door" is missing before "Eject" (or the '
+                    'geometry is unreadable) — this run keeps the previous version')
+        return None
+    return {"seq_new": seq_new, "seq_next": seq_next}
 
 
 def _fresh_cycle_tail(started_with: list) -> Optional[list]:
@@ -5206,6 +5278,15 @@ class SettingsPayload(BaseModel):
     operating_end:           str  = "06:00"
     operating_days:          List[int] = [0, 1, 2, 3, 4, 5, 6]
 
+    @field_validator("poll_interval", "min_print_minutes", "power_price_eur_kwh", "machine_rate_eur_h",
+                     "filament_price_eur_kg", "idle_off_min", "move_timeout_s", "progress_stall_min",
+                     "failed_retries", mode="before")
+    @classmethod
+    def _kein_bool(cls, v):
+        if isinstance(v, bool):         # pydantic machte aus True sonst eine 1
+            raise ValueError("Zahl erwartet, kein Ja/Nein")
+        return v
+
 class QueuePayload(BaseModel):
     jobs: List[dict] = []
 
@@ -5452,8 +5533,9 @@ async def _start_farm(req: StartRequest):
     # Koordinaten des ersten Druckers fahren — also gegen den falschen Drucker.
     _assert_printer_geometry(req.bambu_id)
     _assert_moon_ready(req.bambu_id, seq_data)
-    _assert_overrides_absolute()
     _assert_compact_entry()
+    door_warning = _assert_drivable(req.bambu_id, seq_data)
+    _assert_overrides_absolute()
     _assert_bed_width_known(req.bambu_id, _settings)
     if _plate_left():
         # Bis v1.1.46 setzte der Start Greifer und Bett einfach auf leer.
@@ -5508,6 +5590,12 @@ async def _start_farm(req: StartRequest):
     _farm.pop("_conn_skip_logged", None)
     _farm.pop("_prep_warned", None)
     _farm.pop("_seq_broken_logged", None)
+    _farm.pop("_seq_door_logged", None)
+    if door_warning:
+        _log("⚠ Die Sequenz schließt die Tür und wirft aus, ohne „Tür öffnen“ dazwischen — prüfen, "
+             "ob das Auswurf-Macro bzw. der eigene G-code die Tür selbst öffnet",
+             en='⚠ The sequence closes the door and ejects without "Open door" in between — check '
+                'that the eject macro or your own G-code opens the door itself')
 
     _farm.pop("_no_slot_logged", None)   # „Regal voll"-Log-Dedup nicht über Läufe schleppen
     _farm.pop("_settings_mtime", None)   # nächster Durchlauf liest die Einstellungen frisch
@@ -5567,9 +5655,32 @@ async def _assert_fits_farm_printer(file_id, plate) -> None:
         raise HTTPException(400, f"Nicht für den Farm-Drucker: {problem}")
 
 
+async def _assert_plate_exists(file_id, plate) -> None:
+    """Eine Platte, die es in der Datei nicht gibt, gar nicht erst einreihen. Ist die
+    Datei nicht lesbar, bleibt es beim bisherigen Weg (Ablehnung vor der Bewegung)."""
+    if plate is None:
+        return
+    db = SessionLocal()
+    try:
+        f = db.query(UploadedFile).filter(UploadedFile.id == file_id).first()
+        path, ftype = (f.file_path, f.file_type) if f else (None, None)
+    finally:
+        db.close()
+    if not path or not os.path.exists(path):
+        return
+    if ftype == ".3mf":
+        plates = await asyncio.get_running_loop().run_in_executor(None, print_file.list_plates, path)
+    else:
+        plates = [1]
+    if plates and plate not in plates:
+        raise HTTPException(422, f"Platte {plate} gibt es in dieser Datei nicht (vorhanden: "
+                                 f"{', '.join(str(p) for p in plates)})")
+
+
 async def _prepare_job(job: EnqueueRequest) -> dict:
     """Job-Eintrag vorbereiten: Höhe aus der Datei (await). Angehängt wird getrennt
     (_append_jobs, ohne await), damit nichts zwischen Prüfen und Anhängen passiert."""
+    await _assert_plate_exists(job.fileId, job.plate)
     await _assert_fits_farm_printer(job.fileId, job.plate)
     # Analyze height server-side so runtime slot assignment has clearance data.
     # The slot is forced to "1-0" so the print picks a real free slot at start time
@@ -6528,6 +6639,18 @@ async def _start_stress_test(body: Optional[StressStartBody]):
         raise HTTPException(400, "Die Magazine sind leer — nichts zu verteilen.")
     if not plan["moves"]:
         raise HTTPException(400, "Kein freies Fach für die Platten — erst Fächer räumen.")
+    try:
+        geom = _stress_geometry()
+        printer = _farm_printer(geom)
+        problems = start_checks.motion_problems(
+            geom, start_checks.stress_calls(geom, printer, plan["moves"], body.include_printer), printer)
+    except storage.BrokenFile:
+        raise
+    except Exception as e:
+        logger.exception("Geometry check before the stress test failed")
+        raise HTTPException(400, f"Geometrie nicht prüfbar — Drucker-Tab prüfen ({e})")
+    if problems:
+        _refuse_geometry(problems)
     _clear_error()                     # Karte des letzten Farm-Laufs
     _stress["running"] = True          # schon jetzt, nicht erst wenn die Task anläuft
     _stress_task = asyncio.create_task(
@@ -6999,6 +7122,9 @@ async def save_settings(payload: SettingsPayload):
     if bad:
         raise HTTPException(400, "„Zurückstellen“ gibt es nur für Filament passt nicht und "
                                  f"Regal voll, nicht für: {', '.join(bad)}")
+    problems = farm_settings.problems(sent, current)
+    if problems:
+        raise HTTPException(422, "Nicht gespeichert: " + "; ".join(problems))
     current.update(sent)
     _write_config(SETTINGS_PATH, current)
     return {"success": True}

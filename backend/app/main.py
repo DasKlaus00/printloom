@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
-from app.routers import (bed_check, files, devices, control, printer, rack_manager, system, autofarm,
+from app.routers import (bed_check, files, devices, control, calibration, printer, rack_manager, system, autofarm,
                          project, profiles, filaments, push, folders, online, slicer, dry_run, mcp)
 from app.db.database import init_db, SessionLocal
 from app import paths
@@ -258,6 +258,7 @@ app.add_middleware(_RequestLog)
 app.include_router(devices.router,       prefix="/api/devices",       tags=["Devices"])
 app.include_router(files.router,         prefix="/api/files",         tags=["File Management"])
 app.include_router(control.router,       prefix="/api/control",       tags=["Control"])
+app.include_router(calibration.router,   prefix="/api/control/ottoeject/calibration", tags=["Control"])
 app.include_router(printer.router,       prefix="/api/printer",       tags=["Printer"])
 app.include_router(rack_manager.router,  prefix="/api/rack-manager",  tags=["Rack Manager"])
 app.include_router(system.router,        prefix="/api/system",        tags=["System"])

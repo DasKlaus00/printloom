@@ -69,7 +69,8 @@ function backendKeys() {
   const keys = new Map()
   const files = ['app/services/geometry_check.py', 'app/services/farm_layout.py',
                  'app/routers/autofarm.py', 'app/routers/devices.py', 'app/routers/files.py',
-                 'app/routers/filaments.py', 'app/routers/control.py']
+                 'app/routers/filaments.py', 'app/routers/control.py',
+                 'app/services/calibration.py', 'app/routers/calibration.py']
   for (const rel of files) {
     const p = path.join(BACKEND, rel)
     if (!fs.existsSync(p)) continue
@@ -88,9 +89,10 @@ function backendKeys() {
       }
     }
     // Feste Meldungen (kein f-String): apiError schickt sie durch tr() (seit v1.1.66).
-    const reHttp = /HTTPException\(\s*(?:status_code=)?\d+\s*,\s*(?:detail=)?"((?:\\.|[^"\\])*)"\s*\)/g
+    // Auch über mehrere Zeilen und als Konstante wie JOG_BIG_FORWARD (seit v1.1.102).
+    const reHttp = /(?:HTTPException\(\s*(?:status_code=)?\d+\s*,\s*(?:detail=)?|^[A-Z_]+\s*=\s*\()((?:"(?:\\.|[^"\\])*"\s*)+)\)/gm
     while ((m = reHttp.exec(src))) {
-      const key = m[1]
+      const key = pyJoin(m[1])
       if (HAS_LETTER.test(key) && /[a-zäöü]/.test(key) && !/^[A-Z_]+$/.test(key) && !keys.has(key)) keys.set(key, rel)
     }
     const reNote = /entry\["note"\]\s*=\s*"((?:\\.|[^"\\])*)"/g

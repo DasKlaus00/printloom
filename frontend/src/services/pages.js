@@ -21,6 +21,7 @@ export const PAGES = [
   { id: 'library',       path: '/bibliothek',    title: 'Bibliothek',       group: 'jobs',  icon: 'library' },
   // „Farm-Layout" ist seit v1.1.8 Teil des Drucker-Tabs — alte Lesezeichen landen dort.
   { id: 'drucker',       path: '/drucker',       title: 'Drucker',          group: 'setup', icon: 'drucker', extraPaths: ['/layout'] },
+  { id: 'kalibrierung',  path: '/kalibrierung',  title: 'Kalibrierung',     group: 'setup', icon: 'calibrate' },
   { id: 'sequence',      path: '/sequence',      title: 'Sequenz-Editor',   group: 'setup', icon: 'sequence' },
   { id: 'profiles',      path: '/profiles',      title: 'Profile',          group: 'setup', icon: 'profiles' },
   { id: 'filamente',     path: '/filamente',     title: 'Filamente',        group: 'setup', icon: 'filamente' },

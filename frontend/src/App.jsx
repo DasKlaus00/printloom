@@ -49,6 +49,7 @@ const FileLibrary     = React.lazy(() => import('./pages/FileLibrary'))
 const FilamentLibrary = React.lazy(() => import('./pages/FilamentLibrary'))
 const RackManager     = React.lazy(() => import('./pages/RackManager'))
 const Drucker         = React.lazy(() => import('./pages/Drucker'))
+const Kalibrierung    = React.lazy(() => import('./pages/Kalibrierung'))
 const AutoFarm        = React.lazy(() => import('./pages/AutoFarm'))
 const Steuerung       = React.lazy(() => import('./pages/Steuerung'))
 const System          = React.lazy(() => import('./pages/System'))
@@ -86,7 +87,7 @@ const pageFromPath = () => pageForPath(stripBase(window.location.pathname))
 const PAGE_COMPONENTS = {
   dashboard: Dashboard, files: FileLibrary, filamente: FilamentLibrary, analyze: FileAnalyzer,
   diagnose: AmsDiagnostics, steuerung: Steuerung, autofarm: AutoFarm, history: History,
-  library: Library, projekt: Projekt, rack: RackManager, drucker: Drucker,
+  library: Library, projekt: Projekt, rack: RackManager, drucker: Drucker, kalibrierung: Kalibrierung,
   configuration: Configuration, system: System, sequence: SequenceEditor, profiles: Profiles,
   setup: Setup, ai: AiAccess,
 }

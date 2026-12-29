@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { prepAllowed } from './sequenceRules'
+import { doorClosedAtEject } from './sequenceRules'
 import { DEFAULT_SEQ_NEXT } from './sequenceData'
 
 describe('Vorziehen (⏱)', () => {
@@ -18,5 +19,18 @@ describe('Vorziehen (⏱)', () => {
     const vor = DEFAULT_SEQ_NEXT.filter(s => s.prep)
     expect(vor.length).toBeGreaterThan(0)
     expect(vor.every(prepAllowed)).toBe(true)
+  })
+})
+
+describe('Tür beim Auswerfen', () => {
+  const op = (value, extra) => ({ type: 'app_op', value, ...extra })
+  it('der mitgelieferte Ablauf öffnet sie vorher', () => {
+    expect(doorClosedAtEject(DEFAULT_SEQ_NEXT)).toBe(false)
+  })
+  it('fehlt der Schritt oder ist er abgeschaltet, fällt es auf', () => {
+    expect(doorClosedAtEject([op('open_door'), op('place'), op('close_door'), op('eject')])).toBe(true)
+    expect(doorClosedAtEject([op('close_door'), op('open_door', { disabled: true }), op('eject')])).toBe(true)
+    expect(doorClosedAtEject([op('eject'), op('close_door')])).toBe(true)
+    expect(doorClosedAtEject([op('place'), op('eject')])).toBe(false)
   })
 })

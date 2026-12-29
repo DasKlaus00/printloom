@@ -362,7 +362,7 @@ export function CompactRackMeasure() {
         <p className="text-xs text-surface-500">
           {tr('Drei Handgriffe. Printloom fährt jeweils hin, du justierst mit den Pfeilen, „Übernehmen" speichert die echte Position.')}
         </p>
-        <HoldButton onConfirm={home} disabled={busy} className="btn btn-hold btn-sm shrink-0"
+        <HoldButton short onConfirm={home} disabled={busy} className="btn btn-hold btn-sm shrink-0"
           hint={tr('Der OTTOeject-Arm fährt sofort los. Arbeitsbereich vorher prüfen.')}>
           {tr('⌂ Referenzfahrt')}
         </HoldButton>
@@ -438,13 +438,13 @@ export function CompactRackMeasure() {
           {tr('Erst holen, dann ablegen. Die Farm-Buchhaltung ändert sich dabei nicht — lege die Platte danach von Hand zurück.')}
         </p>
         <div className="flex flex-wrap gap-2">
-          <HoldButton disabled={busy || !src} className="btn btn-primary btn-sm"
+          <HoldButton short disabled={busy || !src} className="btn btn-primary btn-sm"
             targetKey={src ? `grab-${src[0]}-${src[1]}` : 'grab'}
             hint={src ? tr('Der Arm holt die oberste leere Platte aus Regal {0} Fach {1}.', src[0], src[1]) : ''}
             onConfirm={() => runTest('grab', src[0], src[1])}>
             {src ? tr('Leere Platte holen (Regal {0} · Fach {1})', src[0], src[1]) : tr('Keine leere Platte eingetragen')}
           </HoldButton>
-          <HoldButton disabled={busy || !geo.compact_entry_mm} className="btn btn-primary btn-sm"
+          <HoldButton short disabled={busy || !geo.compact_entry_mm} className="btn btn-primary btn-sm"
             targetKey="store-1-1"
             hint={tr('Der Arm legt die Platte im Greifer in Regal 1 Fach {0} ab (Vorderkante an den Eingang, dann hineinschieben).', 1)}
             onConfirm={() => runTest('store', 1, 1)}>

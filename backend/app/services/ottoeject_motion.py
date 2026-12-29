@@ -74,8 +74,11 @@ DEFAULT_GEOMETRY = {
     "printer": {
         "eject": {"x": 442, "y": 319, "z": 21},
         "load":  {"x": 425, "y": 340, "z": 17.5},
-        "door":  {"open":  {"x": 104, "y": 319, "z": 105, "d": 370},
-                  "close": {"x": 103, "y": 322, "z": 105, "d": 375}},
+        # Erster Fahrpunkt (siehe open_door). Umgerechnet aus dem Original-Makro, das den
+        # Eingriff am Türblatt nennt (X104 Y319 Z105): Y − DOOR_HOOK_MM, Z − DOOR_ENGAGE_MM.
+        # Bis v1.1.101 standen hier die Makro-Zahlen selbst, der Arm sollte auf Y382.
+        "door":  {"open":  {"x": 104, "y": 276, "z": 75, "d": 370},
+                  "close": {"x": 460, "y": 0, "z": 75, "d": 370}},
     },
     "speed_factor": 100,     # globaler M220-Vorschub in % (100 = normal, bis 500 schneller) — Fallback
     "speed_factors": {},     # {op: %} — Vorschub PRO Operation (überschreibt speed_factor); für schnellen, feinjustierten Wechsel
@@ -115,6 +118,14 @@ DEFAULT_GEOMETRY = {
     # hängt am Aufbau und wird eingemessen — ohne ihn gibt es keine Ablage-Bewegung.
     "compact_lift_mm": 5.0,
     "compact_entry_mm": None,
+    # Eingelernter Ablauf am Kompakt-Regal (seit v1.1.102, services/calibration.py):
+    # Höhen relativ zur aufliegenden Platte, siehe COMPACT_PATH. None = der feste
+    # Ablauf bis v1.1.101 („Klassisch“), bestehende Anlagen fahren unverändert.
+    "compact_path": None,
+    # Feinkorrektur EINES Fachs: {"2-5": {"y": 0, "z": 0.4}}. Fehlt = 0.
+    "slot_trim": {},
+    # Wann wurde welcher Punkt eingemessen? {"rack:1": ISO-Zeit, …}, nur Anzeige.
+    "calibrated": {},
     # Achsgrenzen des Geräts in mm ({} = unbekannt) — für die Plausibilitätsprüfung
     # (geometry_check). Am besten per „Grenzen vom Gerät holen" aus Klipper geholt,
     # dann wird eine Bewegung außerhalb der Achse gar nicht erst gesendet. Leer
@@ -147,7 +158,7 @@ def _num(v, d=0.0):
         f = float(v)
     except (TypeError, ValueError):
         return float(d)
-    return f if f == f else float(d)   # NaN (f != f) → Default
+    return f if math.isfinite(f) else float(d)   # NaN und Unendlich → Default
 
 
 def _n(v):
@@ -221,6 +232,12 @@ def _sanitize_geometry(g: dict) -> dict:
             bsf = blk.get("speed_factors")
             if isinstance(bsf, dict):
                 blk["speed_factors"] = {k: _num(v, 100) for k, v in bsf.items() if v is not None}
+    g["compact_path"] = _clean_compact_path(g.get("compact_path"))
+    st = g.get("slot_trim")
+    g["slot_trim"] = {str(k): {a: max(-lim, min(lim, _num(v.get(a)))) for a, lim in SLOT_TRIM_MAX.items()}
+                      for k, v in st.items() if isinstance(v, dict)} if isinstance(st, dict) else {}
+    cal = g.get("calibrated")
+    g["calibrated"] = {str(k): v for k, v in cal.items() if isinstance(v, dict)} if isinstance(cal, dict) else {}
     # Werte je Regal: nur vorhandene Schlüssel anfassen — ein fehlender Schlüssel
     # bedeutet „gilt der gemeinsame Wert", nicht „0".
     if isinstance(g.get("rack_geo"), dict):
@@ -501,6 +518,12 @@ def expand(g: dict) -> dict:
     nicht. Idempotent: eine bereits volle Geometrie kommt unverändert zurück.
     """
     g = merge_defaults(g)
+    # Aus Backup oder Datei kann auch null kommen; das darf nicht jedes Laden abbrechen.
+    for k in ("calibrated", "slot_trim"):
+        v = g.get(k)
+        g[k] = {str(a): b for a, b in v.items() if isinstance(b, dict)} if isinstance(v, dict) else {}
+    if not isinstance(g.get("remeasure"), list):
+        g["remeasure"] = []
     blocks = printer_list(g)
     g["printers"] = deepcopy(blocks)
     rg = {}
@@ -516,6 +539,20 @@ def expand(g: dict) -> dict:
         if b["name"]:
             rg[str(r)]["name"] = b["name"]
     g["rack_geo"] = rg
+    # Umbau Original ↔ Kompakt: Fach 1 wechselt von unten nach oben. Korrekturen einzelner Fächer
+    # träfen ein anderes Fach, und die alte Höhe ist keine mehr. Die Werte bleiben stehen,
+    # hineinfahren darf die Kalibrierung aber erst nach neuer Messung (`remeasure`).
+    if g.get("built_compact") not in (None, is_compact(g)):
+        g["slot_trim"], g["remeasure"] = {}, rack_numbers(g)
+    g["built_compact"] = is_compact(g)
+    g["remeasure"] = [r for r in g["remeasure"] if str(r) in rg]
+    g["slot_trim"] = {k: t for k, t in g["slot_trim"].items() if k.split("-")[0] in rg}
+    # „Eingemessen“ gilt für das Regal, das da stand: Fällt ein Regal weg, gehen mit dem
+    # nächsten Speichern auch seine Werte; beim Umbau Original ↔ Kompakt wechselt Fach 1 von
+    # unten nach oben. Eine stehen gebliebene Marke gäbe „Ganz hineinfahren“ mit falschen Werten frei.
+    g["calibrated"] = {k: m for k, m in g["calibrated"].items()
+                       if not (k.startswith("rack:") and k[5:] not in rg)
+                       and m.get("compact", is_compact(g)) == is_compact(g)}
     return g
 
 
@@ -612,11 +649,13 @@ def slot_position(g: dict, rack: int, slot: int) -> tuple[float, float, float, f
     hängt an der PLATTE, nicht am Regal, und bleibt deshalb gemeinsam.
     """
     r = rack_block(g, rack)
-    zt = float(g.get("rack_z_trim", {}).get(str(rack), 0) or 0)
+    zt = _num((g.get("rack_z_trim") or {}).get(str(rack)))
     step = (int(slot) - 1) * (r["slot_gap"] + SLOT_Z_EXTRA)
     # Kompakt-Regal: Fach 1 ist OBEN, first_z ist seine Höhe, es geht nach unten.
     z = (r["first_z"] - step if is_compact(g) else r["first_z"] + step) + zt
-    return r["x"], r["y_engage"], z, float((g.get("storage") or {}).get("y_pullback_limit", 5))
+    trim = (g.get("slot_trim") or {}).get(f"{int(rack)}-{int(slot)}") or {}
+    return (r["x"], r["y_engage"] + _num(trim.get("y")), z + _num(trim.get("z")),
+            _num((g.get("storage") or {}).get("y_pullback_limit"), 5))
 
 
 def _magnet_z(g: dict) -> tuple[float, float, float]:
@@ -897,7 +936,7 @@ def _store_magnet(g, rack, slot, x_slot, y_engage, z_flat, y_pb) -> list[str]:
 # eigene, gemessene Wege — eine andere Bewegung still zu fahren, wäre falsch.
 COMPACT_LIFT_MM = 5.0
 COMPACT_NEEDS_MAGNET = "Das Kompakt-Regal ist für den Magnet-Greifer gebaut — im Setup-Assistenten unter Komponenten den Magnet-Greifer wählen"
-COMPACT_ENTRY_MISSING = "Kompakt-Regal: Der Einlege-Punkt ist noch nicht eingemessen (Setup-Assistent → Einmessen)"
+COMPACT_ENTRY_MISSING = "Kompakt-Regal: Der Einlege-Punkt ist noch nicht eingemessen (Kalibrierung)"
 
 
 def _compact_lift(g: dict) -> float:
@@ -918,8 +957,95 @@ def compact_entry(g: dict) -> float | None:
     return v if v > 0 else None
 
 
+# Eingelernter Ablauf (seit v1.1.102). Bezug ist die AUFLIEGENDE Platte (z = 0).
+# Holen:   grab_below darunter hinein, auf grab_out heben, herausziehen.
+# Ablegen: store_high darüber vor, bis die Vorderkante aufliegt (compact_entry_mm; die
+#          Platte biegt sich vorne durch), auf store_in absenken, gerade hineinschieben bis
+#          store_back vor „ganz drin“, store_release darunter, heraus.
+# Wert → (Vorgabe, kleinster, größter), alles mm.
+COMPACT_PATH = {
+    "grab_below":    (5.0, 0.0, 15.0),
+    "grab_out":      (0.0, -3.0, 15.0),
+    "store_high":    (5.0, 0.0, 30.0),
+    "store_in":      (0.0, -3.0, 15.0),
+    "store_back":    (2.0, 0.0, 30.0),
+    "store_release": (8.0, 0.0, 20.0),
+}
+
+
+# Größte Feinkorrektur eines einzelnen Fachs (mm). Mehr ist kein Fein-Versatz mehr,
+# sondern ein falsch eingemessenes Regal.
+SLOT_TRIM_MAX = {"y": 20.0, "z": 5.0}
+
+
+def _clean_compact_path(raw) -> dict | None:
+    """Gespeicherte Form: alle Werte in ihren Grenzen, dazu `on`. Mit on=False fährt die
+    Farm „Klassisch“, die eingelernten Werte bleiben für später erhalten."""
+    if not isinstance(raw, dict):
+        return None
+    return {"on": raw.get("on") is not False,
+            **{k: min(hi, max(lo, _num(raw.get(k), d))) for k, (d, lo, hi) in COMPACT_PATH.items()}}
+
+
+def compact_path(g: dict) -> dict | None:
+    """Der eingelernte Ablauf mit allen Werten, oder None = fester Ablauf („Klassisch“)."""
+    p = _clean_compact_path(g.get("compact_path"))
+    if p is None or not p.pop("on"):
+        return None
+    return p
+
+
+def compact_waypoints(g: dict, op: str, rack: int, slot: int) -> list[dict]:
+    """Fahrpunkte des eingelernten Ablaufs: [{id, x, y, z, f}, …] — EINE Quelle für die
+    Farm, den Einzelschritt beim Einlernen und die Vorschau. Je Schritt ändert sich nur,
+    was sich bewegen soll (keine schräge Fahrt im Fach)."""
+    p = _clean_compact_path(g.get("compact_path") or {})
+    x, y_in, rest, y_pb = slot_position(g, rack, slot)
+    y_travel, y_clear, y_retract = _magnet_y(g)
+    out: list[dict] = []
+
+    def go(pid, f, **axes):
+        prev = out[-1] if out else {}
+        out.append({"id": pid, "x": axes.get("x", prev.get("x")), "y": axes.get("y", prev.get("y")),
+                    "z": axes.get("z", prev.get("z")), "f": f, "axes": sorted(axes)})
+
+    if op == "grab":
+        low = rest - p["grab_below"]
+        go("travel", 4000, x=x, y=y_travel)
+        go("height", 1000, z=low)
+        go("front", 4000, y=y_in - y_clear)
+        go("in", 600, y=y_in)
+        go("lift", 300, z=rest + p["grab_out"])
+        go("out", 2000, y=_y_loaded(g, y_retract))
+        return out
+    entry = compact_entry(g)
+    go("carry", 4000, x=x + _num(g.get("magnet_store_x_mm"), 0.0), y=_y_loaded(g, y_pb),
+       z=rest + p["store_high"])
+    if entry is None:
+        return out                       # mehr ist noch nicht eingelernt
+    go("entry", 1500, y=_y_loaded(g, y_in - entry))
+    go("level", 300, z=rest + p["store_in"])
+    go("push", 600, y=y_in - p["store_back"])
+    # Unterstes Fach: nicht unter den Endschalter. Es reicht, wenn der Arm so tief kommt wie
+    # beim Holen; ist auch das nicht möglich, bleibt der Wert negativ und wird abgelehnt.
+    low = rest - p["store_release"]
+    go("release", 300, z=0.0 if low < 0 and rest >= p["grab_below"] else low)
+    go("leave", 2000, y=y_in - y_clear)
+    return out
+
+
+def _compact_script(g, op, rack, slot) -> list[str]:
+    lines = [f"M117 {'Grab' if op == 'grab' else 'Store'} rack {rack} slot {slot} (compact)..."]
+    for w in compact_waypoints(g, op, rack, slot):
+        ziel = " ".join(f"{a.upper()}{_n(w[a])}" for a in ("x", "y", "z") if a in w["axes"])
+        lines += [f"G1 {ziel} F{w['f']}", "M400"]
+    return lines
+
+
 def _grab_compact(g, rack, slot, x_slot, y_engage, z_flat) -> list[str]:
     _assert_compact_gripper(g)
+    if compact_path(g):
+        return _compact_script(g, "grab", rack, slot)
     lift = _compact_lift(g)
     y_travel, y_clear, y_retract = _magnet_y(g)
     return [
@@ -939,6 +1065,8 @@ def _store_compact(g, rack, slot, x_slot, y_engage, z_flat, y_pb) -> list[str]:
     entry = compact_entry(g)
     if entry is None:
         raise ValueError(COMPACT_ENTRY_MISSING)
+    if compact_path(g):
+        return _compact_script(g, "store", rack, slot)
     lift = _compact_lift(g)
     _lift, _store_z, release = _magnet_z(g)
     _y_travel, y_clear, _y_retract = _magnet_y(g)
@@ -987,7 +1115,7 @@ def move_to_printer(g: dict, printer=None) -> list[str]:
     p = pb.get("move") or pb["eject"]
     x = float(p["x"])
     z_flat = float(p["z"])
-    y_pb = float(g["storage"]["y_pullback_limit"])
+    y_pb = _num(g["storage"].get("y_pullback_limit"), 5)
     return [
         f"M117 Moving to {pb['name']}...",
         f"G1 Z{_n(z_flat)} Y{_n(_y_loaded(g, y_pb))} F3000", "M400",   # sichere Höhe + zurückziehen
@@ -1049,7 +1177,7 @@ def eject_from_printer(g: dict, printer=None) -> list[str]:
     p = pb["eject"]
     x_unclamp = float(p["x"])
     y_engage, z_flat = float(p["y"]), float(p["z"])
-    y_pb = float(g["storage"]["y_pullback_limit"])
+    y_pb = _num(g["storage"].get("y_pullback_limit"), 5)
     if gripper_motion(g) == "magnet":
         return _eject_magnet(g, pb["name"], x_unclamp, y_engage, z_flat, y_pb)
     x_mid = x_unclamp + _clamp_push(g)
@@ -1081,7 +1209,7 @@ def load_onto_printer(g: dict, printer=None) -> list[str]:
     p = pb["load"]
     x_unclamp = float(p["x"])
     y_engage, z_flat = float(p["y"]), float(p["z"])
-    y_pb = float(g["storage"]["y_pullback_limit"])
+    y_pb = _num(g["storage"].get("y_pullback_limit"), 5)
     if gripper_motion(g) == "magnet":
         return _place_magnet(g, pb["name"], x_unclamp, y_engage, z_flat, y_pb)
     x_mid = x_unclamp + _clamp_push(g)
@@ -1225,11 +1353,18 @@ def close_door(g: dict, printer=None) -> list[str]:
 
 def approach_slot(g: dict, rack: int, slot: int) -> list[str]:
     """Nur vor das Fach fahren (zum Kalibrieren) — greift nicht."""
-    x_unclamp, y_engage, z_flat, _ = slot_position(g, rack, slot)
-    return [
-        "G90",
-        f"G1 X{_n(x_unclamp)} Y280 Z{_n(z_flat)} F3000",
-    ]
+    x_unclamp, _y_engage, z_flat, _ = slot_position(g, rack, slot)
+    return ["G90", *safe_travel(g, x_unclamp, z_flat), "G1 Y280 F3000"]
+
+
+def safe_travel(g: dict, x: float, z: float) -> list[str]:
+    """Erst gerade zurückziehen, dann quer und in der Höhe fahren.
+
+    Bis v1.1.101 fuhr „Anfahren“ X, Y und Z in EINEM Zug: Steckte der Arm vom Einmessen
+    noch im Fach oder im Drucker, zog die schräge Linie ihn durch Regal oder Gehäuse."""
+    y_pb = _num((g.get("storage") or {}).get("y_pullback_limit"), 5)
+    return [f"G1 Y{_n(_y_loaded(g, y_pb))} F3000", "M400",
+            f"G1 X{_n(x)} Z{_n(z)} F3000", "M400"]
 
 
 def park() -> list[str]:
@@ -1351,6 +1486,7 @@ def op_template(g: dict, op: str, rack: int = 1, slot: int = 1) -> str:
                      "first_z": _TPL_MARK["slot_z"]}
     g["rack_geo"] = rg
     g["storage"] = {**(g.get("storage") or {}), "y_pullback_limit": _TPL_MARK["y_pullback"]}
+    g["slot_trim"] = {}               # die Korrektur EINES Fachs gilt nicht für alle
     g["magazine_counts"] = []         # keine Durchbiegung in die Vorlage einrechnen
     script = build_op(g, op, rack=rack, slot=1, check=False)
     lines = [ln for ln in _to_placeholders(script).splitlines()

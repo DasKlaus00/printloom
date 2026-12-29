@@ -19,3 +19,23 @@ export function prepAllowed(step) {
   }
   return false
 }
+
+/* Wird ausgeworfen, während die Tür noch zu ist? Der Zyklus wiederholt sich, also zählt
+   auch der letzte Tür-Schritt des vorigen Auftrags. Dieselbe Frage stellt das Backend
+   beim Farmstart (services/start_checks.py). */
+const doorOp = (s) => {
+  const v = String(s?.value || '')
+  if (s?.type === 'app_op') return v
+  if (s?.type !== 'macro') return ''
+  return /OPEN_DOOR/i.test(v) ? 'open_door' : /CLOSE_DOOR/i.test(v) ? 'close_door' : /EJECT_FROM/i.test(v) ? 'eject' : ''
+}
+export function doorClosedAtEject(steps) {
+  const ops = (steps || []).filter(s => !s.disabled).map(doorOp)
+  let closed = false
+  for (const op of [...ops, ...ops]) {
+    if (op === 'close_door') closed = true
+    else if (op === 'open_door') closed = false
+    else if (op === 'eject' && closed) return true
+  }
+  return false
+}

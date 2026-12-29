@@ -9,6 +9,7 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="theme-color" content="#dfdfd8" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Printloom" />
@@ -25,6 +26,23 @@
         }
         if (t === 'auto') t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
         document.documentElement.setAttribute('data-theme', t)
+
+        /* Eigene Farben (services/customTheme.js): ausgerechnet abgelegt, hier nur
+           geprüft und gesetzt. Bei jedem Zweifel bleibt es ganz bei OG aus dem CSS. */
+        try {
+          var id = localStorage.getItem('printloom_palette')
+          if (!id || id === 'og') return
+          var c = JSON.parse(localStorage.getItem('printloom_palette_vars'))
+          if (!c || c.id !== id) return
+          var v = c[t], keys = Object.keys(v)
+          var ok = keys.every(function (k) {
+            return /^--[a-z]+(-\d+)?$/.test(k) && typeof v[k] === 'string' && /^\d{1,3} \d{1,3} \d{1,3}$/.test(v[k])
+          })
+          if (!ok || !v['--paper'] || !v['--ink'] || !v['--frame'] || !v['--s-950']) return
+          keys.forEach(function (k) { document.documentElement.style.setProperty(k, v[k]) })
+          var meta = document.querySelector('meta[name="theme-color"]')
+          if (meta) meta.setAttribute('content', 'rgb(' + v['--frame'].split(' ').join(', ') + ')')
+        } catch (e) { /* kaputte Daten: OG */ }
       })()
     </script>
   </head>

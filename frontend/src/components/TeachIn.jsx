@@ -21,7 +21,7 @@ import Icon from './Icon'
    `onApply(pos)` bekommt {x, y, z} der Ist-Position. Was davon übernommen wird,
    entscheidet die aufrufende Stelle (z. B. nur X bei der Regal-Position). */
 
-const STEPS_MM = [0.1, 0.5, 1, 5, 10]
+export const STEPS_MM = [0.1, 0.5, 1, 5, 10, 25, 50, 100]
 
 export default function TeachIn({
   title,                 // z. B. „Fach 1 in Regal 1"
@@ -60,8 +60,11 @@ export default function TeachIn({
     if (busy) return
     setBusy(true); setErr(false); setMsg('')
     try {
-      const r = await controlService.jog(axis, dir * step)
+      // Hier hängt oft eine Platte am Greifer (Einlege-Punkt): immer die engere Grenze.
+      const r = await controlService.jog(axis, dir * step, undefined, true)
       setMsg(tr('{0} {1} → {2} mm', axis.toUpperCase(), dir > 0 ? `+${step}` : `−${step}`, r.data.to))
+      if (r.data.running) await untilStill(controlService.getKlipperPosition, () => alive.current)
+      if (!alive.current) return
       // Kurz warten, bis die (kurze) Bewegung durch ist, dann Ist-Position holen.
       setTimeout(readPos, 350)
     } catch (e) {
@@ -140,7 +143,7 @@ export default function TeachIn({
       </div>
 
       {/* Schrittweite */}
-      <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1">
         <span className="text-[11px] text-surface-500 mr-1">{tr('Schritt')}</span>
         {STEPS_MM.map(s => (
           <button key={s} onClick={() => setStep(s)}
@@ -171,7 +174,7 @@ export default function TeachIn({
 
       <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-surface-700">
         {onApproach && (
-          <HoldButton onConfirm={approach} disabled={busy}
+          <HoldButton short onConfirm={approach} disabled={busy}
             hint={tr('Der OTTOeject-Arm fährt sofort los. Arbeitsbereich vorher prüfen.')}>{tr('→ Position anfahren')}</HoldButton>
         )}
         <button onClick={apply} disabled={busy || !pos}

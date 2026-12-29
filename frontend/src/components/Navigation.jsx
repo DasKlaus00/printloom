@@ -69,6 +69,11 @@ const icons = {
       <rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
     </svg>
   ),
+  calibrate: (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.5"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>
+    </svg>
+  ),
   sequence: (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/>
@@ -251,7 +256,7 @@ function Navigation({ currentPage, setCurrentPage, updateAvailable, collapsed, o
             </div>
           ))}
         </div>
-        <div className="border-t border-rule pt-1">
+        <div className="border-t border-rule pt-1 pb-[env(safe-area-inset-bottom)]">
           {bottom.map(entry)}
           <div className="pt-1"><QuickUpload compact={collapsed} /></div>
           <div className={`px-3 pb-2 ${collapsed ? 'rail:hidden' : ''}`}><LanguageToggle /></div>

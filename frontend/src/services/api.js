@@ -124,7 +124,21 @@ export const controlService = {
   checkGeometry:       (g)     => api.post('/control/ottoeject/geometry/check', { geometry: g }),
   getAxisLimits:       ()      => api.get('/control/ottoeject/limits'),
   // Einmessen: eine Achse um `delta` mm verfahren (gegen die Achsgrenzen geprüft)
-  jog:                 (axis, delta, feed) => api.post('/control/ottoeject/jog', { axis, delta, feed }),
+  jog:                 (axis, delta, feed, loaded) => api.post('/control/ottoeject/jog', { axis, delta, feed, loaded }),
+}
+
+// Kalibrierung: Der Server liest die Armposition selbst, rechnet um, speichert und
+// antwortet mit dem Stand, der ab jetzt gefahren wird (backend/app/routers/calibration.py).
+const CAL = '/control/ottoeject/calibration'
+export const calibrationService = {
+  get:   (params) => api.get(CAL, { params }),
+  goto:  (body)   => api.post(`${CAL}/goto`, body),
+  step:  (body)   => api.post(`${CAL}/step`, body),
+  retract: ()     => api.post(`${CAL}/retract`),
+  teach: (body)   => api.post(`${CAL}/teach`, body),
+  nudge: (body)   => api.post(`${CAL}/nudge`, body),
+  path:  (on)     => api.post(`${CAL}/path`, { on }),
+  use:   (body)   => api.post(`${CAL}/use`, body),
 }
 
 // Printer-Status koaleszieren: viele gleichzeitig gemountete Seiten (Dashboard,

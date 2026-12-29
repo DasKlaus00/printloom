@@ -7,6 +7,7 @@ Joggen, G-code und die Drucker-Tab-Bewegungen fuhren trotzdem los.
 import asyncio
 from typing import Optional
 import logging
+import math
 import re
 from datetime import datetime, timezone
 
@@ -719,11 +720,22 @@ async def get_ottoeject_limits(db: Session = Depends(get_db)):
     return {"success": True, "limits": limits, "standard": _geometry_check.STANDARD_LIMITS}
 
 
+JOG_NEAR_MM = 10.0        # größere Schritte nur mit freiem Arm
+JOG_FREE_Y_MM = 280.0     # Reise-Y: bis hier steht der LEERE Arm vor Regal und Drucker
+# Eine Platte am Greifer ragt rund 250 mm voraus und liegt schon ab etwa Y 90 im Fach. Ob
+# eine dranhängt, weiß der Server nicht: Quer und hoch gilt darum immer die engere Grenze.
+JOG_LOADED_Y_MM = 90.0
+JOG_BIG_NEEDS_ROOM = ("Mit so großen Schritten nur seitlich oder in der Höhe fahren, wenn der Arm "
+                      "zurückgezogen ist (Y bis 90). Erst Y zurück oder höchstens 10 mm wählen.")
+JOG_BIG_FORWARD = "Ab Y 280 geht es in Regal oder Drucker, dort höchstens 10 mm je Schritt."
+JOG_BIG_LOADED = "Mit Platte am Greifer ab Y 90 höchstens 10 mm je Schritt."
+
+
 @router.post("/ottoeject/jog")
 async def jog_ottoeject(request: dict, db: Session = Depends(get_db)):
     """Einmessen: den Arm um einen kleinen Weg verfahren und die neue Position melden.
 
-    Body: {axis: "x"|"y"|"z", delta: mm, feed?: mm/min}
+    Body: {axis: "x"|"y"|"z", delta: mm, feed?: mm/min, loaded?: Platte am Greifer}
 
     Der Weg wird VORHER gegen die Achsgrenzen geprüft (sofern bekannt) und gegen 0 —
     beim Einmessen tippt man sich sonst schnell aus der Achse, und Klipper bricht dann
@@ -736,6 +748,8 @@ async def jog_ottoeject(request: dict, db: Session = Depends(get_db)):
     try:
         delta = float(request.get("delta"))
     except (TypeError, ValueError):
+        raise HTTPException(400, "Kein gültiger Weg (delta)")
+    if not math.isfinite(delta):         # NaN besteht jeden Größenvergleich
         raise HTTPException(400, "Kein gültiger Weg (delta)")
     if delta == 0:
         raise HTTPException(400, "Weg ist 0")
@@ -758,6 +772,8 @@ async def jog_ottoeject(request: dict, db: Session = Depends(get_db)):
     except (IndexError, TypeError, ValueError):
         raise HTTPException(502, "Position nicht lesbar (unerwartete Antwort)")
 
+    if not math.isfinite(current):
+        raise HTTPException(502, "Position nicht lesbar (unerwartete Antwort)")
     target = round(current + delta, 3)
     limits = _geometry_check.limits_from(_load_geometry())
     if target < 0:
@@ -766,10 +782,28 @@ async def jog_ottoeject(request: dict, db: Session = Depends(get_db)):
         raise HTTPException(400, f"{axis.upper()} {target:g} mm läge über der Achsgrenze "
                                  f"{limits[axis]:g} mm")
 
+    if abs(delta) > JOG_NEAR_MM:
+        # Große Schritte sind zum Hinfahren da. Steckt der Arm im Regal oder im Drucker,
+        # träfe ein Tipp mit falscher Schrittweite gegen das nächste Fach oder die Wand.
+        try:
+            y_now = float(pos[1])
+            if not math.isfinite(y_now):
+                raise ValueError("nicht endlich")
+        except (IndexError, TypeError, ValueError):
+            raise HTTPException(502, "Position nicht lesbar (unerwartete Antwort)")
+        if "y" not in homed:
+            raise HTTPException(400, "Achse Y ist nicht referenziert — erst homen")
+        if axis != "y" and y_now > JOG_LOADED_Y_MM:
+            raise HTTPException(409, JOG_BIG_NEEDS_ROOM)
+        if axis == "y" and target > JOG_FREE_Y_MM and target > current:
+            raise HTTPException(409, JOG_BIG_FORWARD)
+        if axis == "y" and request.get("loaded") and target > JOG_LOADED_Y_MM and target > current:
+            raise HTTPException(409, JOG_BIG_LOADED)
+    schnell = 3000 if abs(delta) > JOG_NEAR_MM else 1500
     try:
-        feed = max(60, min(6000, int(request.get("feed", 1500))))
-    except (TypeError, ValueError):
-        feed = 1500
+        feed = max(60, min(6000, int(request.get("feed") or schnell)))
+    except (TypeError, ValueError, OverflowError):
+        feed = schnell
     script = f"G90\nG1 {axis.upper()}{target:g} F{feed}\nM400"
     # Noch einmal prüfen und zählen: Während der Positionsabfrage kann die Farm gestartet, der
     # Notaus ausgelöst oder „Home“ losgeschickt worden sein.

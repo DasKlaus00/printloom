@@ -1,0 +1,164 @@
+"""Prüfungen vor dem ersten Schritt eines Farm- oder Stresstest-Starts.
+
+Geprüft wird nur, was wirklich gefahren wird: Ein Fehler in einer ungenutzten
+Vorlage (z. B. Tür bei Geräte-Macros) darf eine laufende Anlage nicht aussperren.
+Und unlesbar heißt nicht in Ordnung: Was sich nicht erzeugen oder prüfen lässt,
+ist ein Fehler.
+"""
+from app.services import geometry_check, stress_test
+from app.services import ottoeject_motion as motion
+
+# Fach-Fahrten, die Werte des Regals brauchen
+_RACK_OPS = ("grab", "grab_magazine", "store")
+
+
+def _step_op(step: dict, kind_of):
+    t, v = step.get("type"), str(step.get("value") or "")
+    if t == "app_op":
+        return motion.canon_op(v)
+    return motion.canon_op(kind_of(v)) if t == "macro" and kind_of(v) else None
+
+
+def driven_ops(steps: list, geom: dict, printer, kind_of) -> set:
+    """Operationen, die die Farm aus diesen Schritten als Printloom-G-code fährt.
+    `steps` sind die aktiven Schritte, `kind_of` erkennt die Art eines Geräte-Macros."""
+    ops = set()
+    for st in steps:
+        op = _step_op(st, kind_of)
+        if op and (st.get("type") == "app_op" or motion.op_uses_gcode(geom, op, printer)):
+            ops.add(op)
+    if motion.is_compact(geom):     # Greifen und Ablegen fahren dort immer als G-code
+        ops |= {"grab", "store"}
+    return ops
+
+
+def calls_for(ops: set, geom: dict) -> list:
+    """(op, Regal, Fach) für JEDES Fach, das die Farm vergeben oder anfahren kann.
+
+    Bewusst alle statt nur der gerade freien: Ein unerreichbares Fach fiele sonst
+    erst mit der fertigen Platte im Greifer auf."""
+    racks = motion.rack_numbers(geom)
+    spr = int(geom.get("storage_slots") or 0)
+    mag = motion.magazine_slot(geom)
+    stock = [s for s in range(1, spr + 1) if s != mag]
+    calls = []
+    for op in sorted(ops):
+        if op in ("grab", "grab_magazine"):
+            if mag > 0:
+                calls += [(op, r, mag) for r in racks]
+            else:       # ohne Magazin liegen die leeren Platten in den Lagerfächern
+                calls += [("grab", r, s) for r in racks for s in stock]
+        elif op == "store":
+            calls += [(op, r, s) for r in racks for s in stock]
+        else:
+            calls.append((op, 1, 1))
+    return calls
+
+
+def _count_variants(geom: dict, op: str) -> list:
+    """Beim Klemm-Greifer hängt die Magazin-Höhe vom Füllstand ab: eine und volle
+    Belegung prüfen, damit nicht der zufällige Bestand beim Start entscheidet."""
+    if op not in ("grab", "grab_magazine") or motion.magazine_slot(geom) <= 0:
+        return [geom]
+    from app.services import rack_store
+    data = rack_store.load()
+    full = max([1, *data.get("magazine_counts", []), *data.get("magazine_defaults", [])])
+    n = len(motion.rack_numbers(geom))
+    return [{**geom, "magazine_counts": [c] * n} for c in (1, full)]
+
+
+def motion_problems(geom: dict, calls: list, printer) -> list:
+    """Meldungen (Text) zu allen Fahrten, die nicht gefahren werden können. Je
+    Operation und Achse nur die erste, sonst wären es hunderte."""
+    found = {}
+    for op, rack, slot in calls:
+        for g in _count_variants(geom, op):
+            try:
+                script = motion.build_op(g, op, rack=rack, slot=slot, check=False, printer=printer)
+                problems = geometry_check.check_script(script, g, op, rack, slot, printer)
+            except Exception as e:     # nicht erzeugbar = nicht in Ordnung
+                found.setdefault((op, None), f"„{op}“ (Regal {rack}, Fach {slot}) "
+                                             f"ist nicht erzeugbar: {e}")
+                continue
+            for p in problems:
+                if p.get("severity") == "error":
+                    found.setdefault((op, p.get("axis") or p.get("code")), p["message"])
+    return list(found.values())
+
+
+def structure_problems(geom: dict, ops: set, printer) -> list:
+    """Strukturfehler der Geometrie, die eine gefahrene Operation betreffen."""
+    pb = motion.printer_block(geom, printer)
+    builtin_rack = any(op in ops and not motion.op_override(geom, op) for op in _RACK_OPS)
+    out = []
+    for p in geometry_check.check_geometry(geom).get("errors") or []:
+        code = p.get("code")
+        if p.get("op"):
+            continue            # Achsfehler: motion_problems prüft die echten Fahrten
+        if code in ("rack_too_close_to_home", "printer_too_close_to_limit"):
+            continue            # trifft nur die eingebaute Bewegung, siehe Achsprüfung
+        if code == "printers_same_x":
+            if pb.get("name") not in p.get("params", []) or not ops & set(motion.PRINTER_OPS):
+                continue
+        elif not str(code).startswith("compact_") and not builtin_rack:
+            continue
+        out.append(p["message"])
+    return out
+
+
+def closes_door(steps: list, kind_of) -> bool:
+    """Schließt überhaupt ein Schritt die Tür? Ohne das gibt es nichts zu prüfen."""
+    return any(_step_op(st, kind_of) == "close_door" for st in steps)
+
+
+def door_at_eject(seq_new: list, seq_next: list, geom: dict, printer, kind_of):
+    """Wird hinter „Tür schließen“ ohne „Tür öffnen“ ausgeworfen?
+
+    → "block" (eingebauter Auswurf, der Zusammenstoß ist sicher), "warn" (Macro oder
+    eigener G-code öffnet womöglich selbst) oder None. Die aktiven Schritte werden in
+    Listenreihenfolge durchlaufen: Arm-Schritte laufen auch in ∥-Gruppen so, und an
+    Tür und Auswurf wirkt ⏱ nicht. Der Zyklus zählt zweimal (Zustand vom Vor-Job)."""
+    pb = motion.printer_block(geom, printer)
+    if not pb.get("enclosed"):
+        return None
+    closed = unsure = False
+    result = None
+    for st in [*seq_new, *seq_next, *seq_next]:
+        t = st.get("type")
+        op = _step_op(st, kind_of)
+        ours = bool(op) and (t == "app_op" or motion.op_uses_gcode(geom, op, printer))
+        override = ours and bool(motion.op_override(geom, op, printer))
+        maybe = bool((st.get("condition") or {}).get("check"))
+        if op in ("close_door", "open_door"):
+            if ours and not override and not pb.get("door"):
+                continue        # ohne Tür-Positionen bewegt die Printloom-Op nichts
+            if op == "close_door":
+                closed, unsure = True, maybe
+            elif maybe:
+                unsure = True
+            else:
+                closed = False
+        elif op == "eject" and closed:
+            if ours and not override and not unsure:
+                return "block"
+            result = "warn"
+        elif closed and (t == "klipper_gcode" or (t == "macro" and not op and str(
+                st.get("value") or "").strip().upper() not in ("OTTOEJECT_HOME", "PARK_OTTOEJECT"))):
+            unsure = True       # könnte die Tür öffnen
+    return result
+
+
+def stress_calls(geom: dict, printer, moves: list, include_printer: bool) -> list:
+    """Alle Fahrten des geplanten Stresstests."""
+    around = stress_test.printer_ops(geom, printer) if include_printer else ()
+    calls = []
+    if include_printer and stress_test.has_door(geom, printer):
+        calls += [("open_door", 1, 1), ("close_door", 1, 1)]
+    for m in moves:
+        if "to_rack" not in m:
+            continue
+        calls.append(("grab_magazine" if m.get("from_magazine") else "grab",
+                      m["from_rack"], m["from_slot"]))
+        calls += [(op, 1, 1) for op in around]
+        calls.append(("store", m["to_rack"], m["to_slot"]))
+    return calls

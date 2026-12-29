@@ -1,6 +1,7 @@
 /* Web-Push client helpers: register SW, subscribe/unsubscribe, report state. */
 import { pushService } from './api'
 import { tr } from './i18n'
+import { withBase } from './basePath'
 
 export function pushSupported() {
   return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
@@ -43,7 +44,7 @@ function urlB64ToUint8Array(base64String) {
 
 export async function getRegistration() {
   if (!('serviceWorker' in navigator)) return null
-  return navigator.serviceWorker.register('/sw.js')
+  return navigator.serviceWorker.register(withBase('/sw.js'), { scope: withBase('/') })
 }
 
 export async function isSubscribed() {

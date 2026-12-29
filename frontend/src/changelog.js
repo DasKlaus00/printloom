@@ -4,6 +4,39 @@
 
 export const CHANGELOG = [
   {
+    version: '1.1.102',
+    de: [
+      'Neue Seite „Kalibrierung“: Einmessen geht jetzt an einer Stelle und der Reihe nach, mit Fortschritt je Stufe (Regale, Nehmen, Ablegen, Drucker, Tür, Testen, Feinjustieren). Nach „Position übernehmen“ steht dort der gespeicherte Wert, und genau dorthin fährt der Arm ab jetzt. Der Setup-Assistent führt nach dem letzten Schritt direkt auf diese Seite.',
+      'Kompakt-Regal: Du lernst den Ablauf Schritt für Schritt ein, für alle Regale auf einmal. Nehmen: unter die Platte hinein, anheben, herausziehen. Ablegen: etwas höher vorfahren, bis die Platte vorne aufliegt, absenken, gerade hineinschieben, nach unten lösen, zurück. Der bisherige Ablauf bleibt unter „Klassisch“ erhalten. Bestehende Anlagen fahren ihn weiter, bis du auf „Neuen Ablauf verwenden“ drückst.',
+      'Feinjustieren ohne Armfahrt: ganzes Regal, Fachabstand, einzelnes Fach, Ablauf und Druckerpunkte in kleinen Schritten verschieben. Zum Bewegen des Arms gibt es jetzt auch 25, 50 und 100 mm; große Schritte sind gesperrt, sobald der Arm im Regal oder Drucker steckt.',
+      'Anfahren fährt jetzt immer erst zurück, dann seitlich und in der Höhe, dann gerade vor. Bisher ging es schräg, auch wenn der Arm noch im Fach steckte.',
+      'Der Drucker-Tab holt Werte, die an anderer Stelle gespeichert wurden, selbst nach.',
+      'Knöpfe zum Anfahren, Einmessen, Greifen testen und Ablegen testen reagieren schon nach knapp einer halben Sekunde Halten.',
+      'Wichtig bei Druckern mit Tür: Fährt die Farm eine Sequenz, in der vor „Auswerfen“ der Schritt „Tür öffnen“ fehlt, startet sie nicht mehr, denn der Arm führe gegen die Tür. Ergänze den Schritt im Sequenz-Editor, er weist dich darauf hin. Die Standard-Sequenz enthält ihn jetzt.',
+      'Türvorlagen: Die Startwerte zum Öffnen und Schließen der Tür waren falsch berechnet und sind korrigiert. Gespeicherte Werte ändern sich nicht. Hast du sie aus einer Vorlage übernommen, miss die Tür neu ein.',
+      'Die Farm und der Stresstest starten nicht mehr, wenn eine Bewegung, die sie fahren würden, außerhalb der Achsen liegt, auch bei nur einem Fach. Ungültige Eingaben bei Fächern, Farm-Einstellungen und Plattennummern werden mit Erklärung abgelehnt.',
+      'Eigene Farben: Unter System → Darstellung kannst du die heutigen Farben („OG Printloom“) kopieren und für Hell und Dunkel anpassen, dazu als Datei sichern oder weitergeben. Printloom warnt bei schlecht lesbaren Kombinationen. Die Farben bleiben auf deinem Gerät.',
+      'Als App installieren: Die Anleitung für iPad, iPhone, Android und Windows-Taskleiste steht unter System. Je nach Browser geht das nur über HTTPS.',
+      'Behoben: Push-Mitteilungen funktionieren auch, wenn Printloom unter einem Unterpfad läuft.',
+      'Die neuen Abläufe sind in der Simulation geprüft, noch nicht an einer echten Anlage. Bleib beim ersten Einmessen und beim ersten Lauf daneben.',
+    ],
+    en: [
+      'New “Calibration” page: calibrating now happens in one place and in order, with progress per stage (racks, pick up, store, printer, door, test, fine-tune). After “Save position” you see the saved value, and that is exactly where the arm goes from now on. The setup assistant leads straight to this page after its last step.',
+      'Compact rack: you teach the sequence step by step, once for all racks. Pick up: go in under the plate, lift, pull out. Store: move forward slightly higher until the front of the plate rests, lower, push straight in, release downwards, move back. The previous sequence is still available under “Classic”. Existing setups keep using it until you press “Use the new sequence”.',
+      'Fine-tune without moving the arm: shift the whole rack, slot spacing, a single slot, the sequence and the printer points in small steps. For moving the arm there are now 25, 50 and 100 mm steps as well; large steps are locked while the arm is inside the rack or printer.',
+      'Moving to a point now always goes back first, then sideways and in height, then straight forward. Before, it moved diagonally, even if the arm was still inside a slot.',
+      'The Printer tab now picks up values saved elsewhere by itself.',
+      'Buttons for moving to a point, calibrating, testing pick-up and testing storing now react after just under half a second of holding.',
+      'Important for printers with a door: if the farm runs a sequence that lacks the step “Open door” before “Eject”, it no longer starts, because the arm would hit the door. Add the step in the sequence editor, which points it out. The default sequence now includes it.',
+      'Door presets: the starting values for opening and closing the door were calculated wrongly and have been corrected. Saved values do not change. If you took them from a preset, calibrate the door again.',
+      'The farm and the stress test no longer start if a movement they would run is outside the axis limits, even for a single slot. Invalid slot values, farm settings and plate numbers are rejected with an explanation.',
+      'Your own colours: under System → Appearance you can copy today’s colours (“OG Printloom”), adjust them for light and dark, and save or share them as a file. Printloom warns about combinations that are hard to read. The colours stay on your device.',
+      'Install as an app: instructions for iPad, iPhone, Android and the Windows taskbar are under System. Depending on the browser this only works over HTTPS.',
+      'Fixed: push notifications also work when Printloom runs under a sub-path.',
+      'The new sequences were checked in a simulation, not yet on a real machine. Stay next to it for the first calibration and the first run.',
+    ],
+  },
+  {
     version: '1.1.101',
     de: [
       'KI-Zugriff: Die KI kann auf Wunsch nachsehen, ob das Druckbett leer ist, und es für einen Direktdruck freigeben (Bambu Lab X1, X1C und X1E). Der Schalter „KI darf das Druckbett freigeben“ ist ab Werk aus. Bestätigt wird nur eine sichtbar leere Platte, jede Bestätigung steht mit Bild und Uhrzeit im Protokoll. Vor dem Start der Farm nimmst du die Platte weiterhin selbst heraus.',

@@ -49,8 +49,8 @@ Design-Schritt · `🔒` braucht Hardware, eine Messung oder eine Entscheidung �
 
 Neue Funktionen sind wenig wert, solange die vorhandenen nicht an der Hardware gelaufen sind.
 
-1. 🔒 **Kompakt-Regal einmessen und fahren.** Hub (5 mm), Absenken (5 mm), Zugabe (8 mm)
-   und Einlege-Weg sind nur Startwerte. Ob der Arm zwischen 16-mm-Fächer passt, hat noch
+1. 🔒 **Kompakt-Regal einmessen und fahren.** Auf der Seite „Kalibrierung“ (seit
+   v1.1.102). Die Höhen im Ablauf, die Zugabe (8 mm) und der Einlege-Weg sind nur Startwerte. Ob der Arm zwischen 16-mm-Fächer passt, hat noch
    niemand gemessen. Am Ende stehen gemessene Vorgaben, und das Badge „Neu“ fällt weg.
 2. 🔒 **Trockenlauf an der echten Anlage fahren:** Dauer jeder Fahrt bei halbem Tempo,
    Stopp während der Referenzfahrt.

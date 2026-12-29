@@ -176,3 +176,33 @@ def test_ohne_ottoeject_klare_meldung():
     with pytest.raises(HTTPException) as e:
         asyncio.run(control.jog_ottoeject({"axis": "x", "delta": 1}, db=FakeDB(None)))
     assert "OTTOeject" in str(e.value.detail)
+
+
+# ── Große Schritte (bis 100 mm, v1.1.102) ───────────────────────────────────
+@pytest.mark.parametrize("pos,axis,delta", [((100, 320, 100), "z", 50), ((100, 91, 100), "x", -25),
+                                            ((100, 250, 100), "y", 50)])
+def test_grosse_schritte_nur_mit_freiem_arm(monkeypatch, pos, axis, delta):
+    SENT.clear()
+    monkeypatch.setattr(control, "httpx", _fake_httpx(position=pos))
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(control.jog_ottoeject({"axis": axis, "delta": delta}, FakeDB()))
+    assert e.value.status_code == 409 and not SENT
+
+
+@pytest.mark.parametrize("pos,axis,delta", [((100, 90, 100), "z", 100), ((100, 320, 100), "y", -100),
+                                            ((100, 320, 100), "z", 10), ((100, 100, 100), "y", 100)])
+def test_grosse_schritte_mit_freiem_arm(monkeypatch, pos, axis, delta):
+    SENT.clear()
+    monkeypatch.setattr(control, "httpx", _fake_httpx(position=pos))
+    assert asyncio.run(control.jog_ottoeject({"axis": axis, "delta": delta}, FakeDB()))["success"]
+    assert len(SENT) == 1
+
+
+def test_mit_platte_am_greifer_gelten_engere_grenzen(monkeypatch):
+    """Eine Platte ragt 250 mm voraus: Ab Y 90 steckt sie schon im Fach."""
+    SENT.clear()
+    monkeypatch.setattr(control, "httpx", _fake_httpx(position=(100, 100, 100)))
+    with pytest.raises(HTTPException) as e:
+        _jog(axis="y", delta=50, loaded=True)
+    assert e.value.status_code == 409 and not SENT
+    assert _jog(axis="y", delta=-50, loaded=True)["success"]

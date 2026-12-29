@@ -11,6 +11,9 @@ import DataFiles from '../components/DataFiles'
 import { pushSupported, pushUnsupportedReason, isSubscribed, syncSubscription, subscribe as pushSubscribe, unsubscribe as pushUnsubscribe } from '../services/push'
 import { VERSION } from '../version'
 import { THEMES, getTheme, applyTheme } from '../services/theme'
+import ThemeEditor from '../components/ThemeEditor'
+import InstallApp from '../components/InstallApp'
+import { activeTheme } from '../services/customTheme'
 import { ThemeIcon } from '../components/ThemeToggle'
 import { useLanguage, setLanguage, availableLanguages } from '../services/i18n'
 import { getHoldMode, setHoldMode } from '../services/hold'
@@ -31,10 +34,11 @@ function ThemePicker() {
     return () => window.removeEventListener('printloom:themeChanged', sync)
   }, [])
   // Vorschau je Thema: Seite · Block · Akzent (feste Farben, damit man sieht,
-  // wie es aussieht, BEVOR man umschaltet).
+  // wie es aussieht, BEVOR man umschaltet). Bei eigenen Farben deren Werte.
+  const own = activeTheme()
   const PREVIEW = {
-    light: ['#dfdfd8', '#fcfcf7', '#303e34'],
-    dark:  ['#191e1a', '#222922', '#cde2d2'],
+    light: own ? [own.light.frame, own.light.paper, own.light.cta] : ['#dfdfd8', '#fcfcf7', '#303e34'],
+    dark:  own ? [own.dark.frame, own.dark.paper, own.dark.cta] : ['#191e1a', '#222922', '#cde2d2'],
   }
   return (
     <div className="card space-y-3">
@@ -69,6 +73,7 @@ function ThemePicker() {
           )
         })}
       </div>
+      <ThemeEditor />
       <LanguagePicker />
       <HoldModePicker />
     </div>
@@ -446,6 +451,8 @@ export default function System({ onUpdateAvailable, onUpdatePhase, setCurrentPag
       <PageHeader title={tr('System')} subtitle={tr('Darstellung, Versionsverwaltung & Updates')} />
 
       <ThemePicker />
+
+      <InstallApp />
 
       {/* Setup-Assistent — sitzt hier statt in der Seitenleiste (einmalige Einrichtung) */}
       <div className="card p-4 space-y-2">

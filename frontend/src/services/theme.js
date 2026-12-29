@@ -12,6 +12,8 @@
 // Gleiche Logik als Vorab-Skript in index.html (gegen das Aufblitzen) — beide
 // zusammen ändern.
 
+import { activeTheme, applyVars, selectPalette, writeCache, OG_ID } from './customTheme'
+
 export const THEMES = [
   { id: 'light', label: 'Hell',   barColor: '#dfdfd8' },
   { id: 'dark',  label: 'Dunkel', barColor: '#191e1a' },
@@ -45,14 +47,22 @@ export function resolveTheme(id) {
 let mql = null
 const onSystemChange = () => { if (getTheme() === 'auto') paint('auto') }
 
-function paint(id) {
-  const resolved = resolveTheme(id)
+// Vorschau des Farbeditors: { mode, colors } — wird nie gespeichert.
+let preview = null
+
+function paint(id, notify = true) {
+  const resolved = preview?.mode ?? resolveTheme(id)
   const root = document.documentElement
   root.setAttribute('data-theme', resolved)
+  // Eigene Farben liegen über index.css; „OG Printloom“ (colors = null) räumt sie weg.
+  const colors = preview ? preview.colors : activeTheme()?.[resolved]
+  applyVars(root, colors ?? null, resolved)
   // Statusleisten-Farbe (Mobil/PWA) mitziehen.
   const meta = document.querySelector('meta[name="theme-color"]')
-  if (meta) meta.setAttribute('content', THEMES.find(x => x.id === resolved)?.barColor || '#dfdfd8')
-  window.dispatchEvent(new CustomEvent('printloom:themeChanged', { detail: resolved }))
+  if (meta) meta.setAttribute('content', colors?.frame || THEMES.find(x => x.id === resolved)?.barColor || '#dfdfd8')
+  // Die Vorschau ist keine Wahl: Würde sie gemeldet, stellte der Editor seinen Reiter
+  // sofort wieder auf die gespeicherte Darstellung zurück.
+  if (notify) window.dispatchEvent(new CustomEvent('printloom:themeChanged', { detail: resolved }))
 }
 
 function watchSystem() {
@@ -66,6 +76,7 @@ function watchSystem() {
 /** Beim Start: anwenden, was gilt — ohne etwas zu speichern. */
 export function initTheme() {
   watchSystem()
+  writeCache()   // nach einem Update kann der Rechenweg ein anderer sein
   paint(getTheme())
 }
 
@@ -74,5 +85,21 @@ export function applyTheme(id) {
   const theme = THEMES.some(x => x.id === id) ? id : DEFAULT_THEME
   try { localStorage.setItem(CHOICE_KEY, theme) } catch { /* Privatmodus */ }
   watchSystem()
+  preview = null
   paint(theme)
+}
+
+/** Eigene Farben wählen (Hell/Dunkel/System bleibt davon unberührt). */
+export function applyPalette(id = OG_ID) {
+  const ok = selectPalette(id)
+  preview = null
+  paint(getTheme())
+  return ok
+}
+
+/** Farbeditor: sofort zeigen, ohne zu speichern. null = zurück zum Gespeicherten. */
+export function previewPalette(next) {
+  if (!next && !preview) return
+  preview = next
+  paint(getTheme(), false)
 }

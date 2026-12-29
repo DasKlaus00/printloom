@@ -6,23 +6,21 @@ import { patchGeometry, saveGeometry } from '../services/geometryClient'
 import { useLanguage, setLanguage, availableLanguages, trProblem } from '../services/i18n'
 import { TIMEZONES, SETUP_DONE_KEY } from '../services/constants'
 import { PRINTERS } from '../services/printers'
-import SetupHealth from '../components/SetupHealth'
 import { askChoice } from '../services/choice'
 import { rackSaveError } from '../services/rackForm'
 import { isExistingInstall, hasMixedSlotGaps, printerBlockIsCalibrated } from '../services/setupGuard'
 import RackPreview from '../components/RackPreview'
-import FirstCalibration from '../components/FirstCalibration'
 import { COMPONENT_GROUPS, derivedConfig, savedSlotGap, loadComponents, saveComponents,
          pitchToGap, gapToPitch, VENDOR_LABEL,
          isCompactSelection, lockedBy, selectComponent } from '../services/hardware'
-import { CompactRackPlan, CompactRackMeasure } from '../components/CompactRack'
+import { CompactRackPlan } from '../components/CompactRack'
 import { driverOf, canSave, devicePayload, nameForModel, setupPrinter,
          moonrakerPrinters, armCandidates, MOONRAKER_PORT } from '../services/setupPrinter'
 import Icon from '../components/Icon'
 import BusyButton from '../components/BusyButton'
 
 
-const STEPS = ['Willkommen', 'Komponenten', 'Drucker', 'OTTOeject', 'Regal', 'Kalibrierung', 'Einmessen']
+const STEPS = ['Willkommen', 'Komponenten', 'Drucker', 'OTTOeject', 'Regal', 'Kalibrierung']
 
 function StepDots({ step }) {
   const { tr } = useLanguage()
@@ -41,51 +39,6 @@ function StepDots({ step }) {
           {i < STEPS.length - 1 && <div className={`flex-1 h-px ${i < step ? 'bg-emerald-600' : 'bg-surface-700'}`} />}
         </React.Fragment>
       ))}
-    </div>
-  )
-}
-
-/* Ergebnis des Trockenlaufs: Schrittliste mit Ziel-Fach und Achs-Problemen.
-   Bewusst kompakt — es geht um „passt das?", nicht um eine G-code-Anzeige. */
-function DryRunResult({ dry, tr }) {
-  if (dry.error) return <p className="text-xs text-red-400">{tr(dry.error)}</p>
-  const errs = dry.errors ?? []
-  // Fach-Angaben baut die Oberfläche selbst aus Regal/Fach — das Backend kennt die
-  // eingestellte Sprache nicht (siehe trProblem in services/i18n).
-  const slotText = (rack, slot, fallback) =>
-    (rack != null && slot != null) ? tr('R{0} Fach {1}', rack, slot) : (fallback || '')
-  return (
-    <div className="space-y-2">
-      <div className="text-[11px] text-surface-400 font-mono">
-        {tr('Quelle')}: {slotText(dry.start?.source_rack, dry.start?.source_slot, dry.start?.source)} ·{' '}
-        {tr('Ziel-Fach')}: {dry.start?.target_slot || '—'} ·{' '}
-        {tr('{0} Platten bereit', dry.start?.plates_available ?? 0)}
-      </div>
-      {(dry.warnings ?? []).map((w, i) => (
-        <p key={i} className="text-[11px] text-amber-300">⚠ {trProblem(w)}</p>
-      ))}
-      {errs.length > 0 && (
-        <div className="rounded-lg border border-red-800 bg-red-950/30 p-2 space-y-1">
-          {errs.map((e, i) => <p key={i} className="text-[11px] text-red-300">{trProblem(e)}</p>)}
-        </div>
-      )}
-      <ol className="space-y-0.5">
-        {(dry.steps ?? []).map((s, i) => (
-          <li key={i} className="flex items-center gap-2 text-[11px]">
-            <span className="font-mono text-surface-700 w-6 text-right">{i + 1}</span>
-            <span className={s.problems?.length ? 'text-red-300' : 'text-surface-300'}>{tr(s.label)}</span>
-            {(s.target || s.target_rack != null) && (
-              <span className="font-mono text-surface-600">
-                {slotText(s.target_rack, s.target_slot, s.target)}
-              </span>
-            )}
-            {s.note && <span className="text-surface-600">· {tr(s.note)}</span>}
-          </li>
-        ))}
-      </ol>
-      {!errs.length && (dry.steps ?? []).length > 0 && (
-        <p className="text-[11px] text-emerald-400">{tr('✓ Kein Schritt würde aus der Achse fahren.')}</p>
-      )}
     </div>
   )
 }
@@ -143,8 +96,6 @@ export default function Setup({ setCurrentPage }) {
   const [limitsBusy, setLimitsBusy] = useState(false)
   const [limitsMsg, setLimitsMsg]   = useState('')
   const [limitsErr, setLimitsErr]   = useState(false)
-  const [dry, setDry]         = useState(null)
-  const [dryBusy, setDryBusy] = useState(false)
 
   // Achsgrenzen aus Klipper lesen und in die Geometrie schreiben (read-modify-write,
   // damit die übrigen Werte stehen bleiben).
@@ -158,15 +109,6 @@ export default function Setup({ setCurrentPage }) {
       setLimitsErr(true)
       setLimitsMsg(apiError(e, tr('Fehler')))
     } finally { setLimitsBusy(false) }
-  }
-
-  const runDry = async () => {
-    setDryBusy(true); setDry(null)
-    try {
-      setDry((await autofarmService.dryRun({ which: 'both' }))?.data || null)
-    } catch (e) {
-      setDry({ error: apiError(e, tr('Fehler')) })
-    } finally { setDryBusy(false) }
   }
 
   // Netzwerk-Suche (gilt für Schritt 1 Drucker + Schritt 2 OTTOeject)
@@ -277,11 +219,11 @@ export default function Setup({ setCurrentPage }) {
   const next = () => setStep(s => Math.min(STEPS.length - 1, s + 1))
   const prev = () => setStep(s => Math.max(0, s - 1))
 
-  // Abschluss führt direkt auf die Drucker-Seite (dort werden die Positionen je
-  // Operation eingestellt) — das ist der nächste sinnvolle Schritt nach dem Setup.
+  // Abschluss führt direkt auf die Seite „Kalibrierung“. Bis
+  // v1.1.101 war das Einmessen ein eigener Schritt im Assistenten, neben dem Drucker-Tab.
   const finish = () => {
     localStorage.setItem(SETUP_DONE_KEY, '1')
-    setCurrentPage?.('drucker')
+    setCurrentPage?.('kalibrierung')
   }
 
   const skip = () => {
@@ -942,49 +884,7 @@ export default function Setup({ setCurrentPage }) {
 
             <div className="flex justify-between pt-2">
               <button onClick={prev} className="btn-secondary text-sm">{tr('← Zurück')}</button>
-              <button onClick={next} className="btn-primary text-sm">{tr('Weiter zum Einmessen →')}</button>
-            </div>
-          </div>
-        )}
-
-        {/* ── Step 6: Geführtes Einmessen ──
-            Eigener Schritt und nicht unten an die Kalibrierung gehängt: Homing-Datei
-            und Achsgrenzen sind die VORAUSSETZUNG (ohne sie kein geprüftes Jog), das
-            Einmessen die Arbeit danach. In einem Schritt wäre es eine lange Wand. */}
-        {step === 6 && (
-          <div className="space-y-3">
-            <p className="text-xs text-surface-500">
-              {isCompactSelection(components)
-                ? tr('Jetzt die echten Positionen: erst das Kompakt-Regal, dann der Drucker. Printloom fährt hin, du justierst nach.')
-                : tr('Jetzt die echten Positionen: Regal 1 als Anker, dann Magazin, äußerstes Regal und Drucker. Printloom fährt hin, du justierst nach.')}
-            </p>
-
-            {isCompactSelection(components) && <CompactRackMeasure />}
-            <FirstCalibration numRacks={+nr || 1} magazineSlot={+magSlot || 0}
-              withRacks={!isCompactSelection(components)} />
-
-            {/* Trockenlauf: die Sequenz durchspielen, ohne etwas zu senden. */}
-            <div className="border-t border-surface-700 pt-3 space-y-2">
-              <p className="text-xs font-medium text-surface-300">{tr('Trockenlauf')}</p>
-              <p className="text-[10px] text-surface-600">
-                {tr('Spielt die Sequenz Schritt für Schritt durch, OHNE etwas an Drucker oder OTTOeject zu senden — zeigt, welches Fach getroffen würde und ob eine Bewegung aus der Achse fährt.')}
-              </p>
-              <BusyButton busy={dryBusy} busyLabel={tr('Läuft…')} onClick={runDry} disabled={dryBusy} className="btn-secondary text-sm disabled:opacity-50">{tr('▶ Trockenlauf starten')}</BusyButton>
-              {dry && <DryRunResult dry={dry} tr={tr} />}
-            </div>
-
-            {/* 2.9 — Einrichtungs-Checkliste: was ist bereit, was fehlt noch */}
-            <div className="border-t border-surface-700 pt-3">
-              <p className="text-xs font-medium text-surface-300 mb-2">{tr('Einrichtungs-Status')}</p>
-              <SetupHealth />
-            </div>
-
-            <p className="text-[10px] text-surface-600">
-              {tr('Feinjustage, Tür und Greif-Test danach im Drucker-Tab — dorthin führt der Knopf unten. Sequenzen im')} <span className="text-surface-400">{tr('Sequenz-Editor')}</span>.
-            </p>
-            <div className="flex justify-between pt-2">
-              <button onClick={prev} className="btn-secondary text-sm">{tr('← Zurück')}</button>
-              <button onClick={finish} className="btn-primary text-sm"><Icon name="printer" /> {tr('Drucker einrichten →')}</button>
+              <button onClick={finish} className="btn-primary text-sm">{tr('Weiter zum Einmessen →')}</button>
             </div>
           </div>
         )}

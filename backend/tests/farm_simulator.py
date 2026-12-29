@@ -32,7 +32,8 @@ NEW = [_s("macro", "OTTOeject homen", "OTTOEJECT_HOME"), _s("app_op", "Tür öff
 NEXT = [_s("app_op", "Holen", "grab_magazine"), _s("app_op", "Platte einlegen", "place"),
         _s("app_op", "Tür schließen", "close_door"), _s("send_file", "Druckdatei senden"),
         _s("macro", "Parken", "PARK_OTTOEJECT"), _s("wait_print", "Warten"),
-        _s("macro", "OTTOeject homen", "OTTOEJECT_HOME"), _s("app_op", "Auswerfen", "eject"),
+        _s("macro", "OTTOeject homen", "OTTOEJECT_HOME"), _s("app_op", "Tür öffnen", "open_door"),
+        _s("app_op", "Auswerfen", "eject"),
         _s("app_op", "Platte zurücklegen", "store")]
 
 

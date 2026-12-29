@@ -8,10 +8,11 @@
    hint      Folge der Aktion. Steht beim Überfahren, beim Fokus, beim Halten und nach
              einem zu kurzen Tipp an der Taste.
    targetKey stabile ID des Objekts; wechselt sie, bricht das Halten ab.
+   short     kurzes Halten (0,45 s) zum Einmessen und Testen, nie zum Löschen oder Stoppen.
    compact   für reine Symbol-Tasten: der Zustand steht dann nur im Hinweis. */
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { createHold, getHoldMode, HOLD_MODE_EVENT } from '../services/hold'
+import { createHold, getHoldMode, HOLD_MODE_EVENT, HOLD_MS, HOLD_SHORT_MS } from '../services/hold'
 import { useLanguage } from '../services/i18n'
 import { pushToast } from '../services/toast'
 import { apiError } from '../services/apiError'
@@ -48,7 +49,7 @@ function Hint({ anchor, id, children }) {
 }
 
 export default function HoldButton({
-  onConfirm, targetKey, hint = '', disabled = false, compact = false,
+  onConfirm, targetKey, hint = '', disabled = false, compact = false, short = false,
   className = 'btn btn-hold btn-sm', children, title, 'aria-label': ariaLabel, ...rest
 }) {
   const { tr } = useLanguage()
@@ -66,6 +67,7 @@ export default function HoldButton({
   const machine = useRef(null)
   if (!machine.current) {
     machine.current = createHold({
+      ms: short ? HOLD_SHORT_MS : HOLD_MS,
       onPhase: setPhase,
       onFire: async () => {
         try { await action.current?.() } catch (e) { pushToast(apiError(e, tr('Aktion fehlgeschlagen')), 'error') }
@@ -167,7 +169,7 @@ export default function HoldButton({
     : phase === 'ready' ? tr('Loslassen')
       : phase === 'armed' ? tr('Nochmal = ausführen')
         : busy ? tr('Läuft …') : null
-  const how = twice ? tr('Zweimal aktivieren.') : tr('1 Sekunde halten, dann loslassen.')
+  const how = twice ? tr('Zweimal aktivieren.') : short ? tr('Kurz halten, dann loslassen.') : tr('1 Sekunde halten, dann loslassen.')
   const showHint = !busy && !disabled && (over || missed || phase !== 'idle')
 
   return (

@@ -1,0 +1,560 @@
+/* Kalibrierung (seit v1.1.102): ein Ablauf für Setup-Assistent, eigene Seite und
+   Drucker-Tab. Links was zu tun ist, rechts immer dieselbe Steuerung für den Arm.
+
+   Die Seite rechnet keine Positionen. „Position übernehmen“ sagt dem Server nur, WELCHER
+   Punkt gemeint ist; er liest die echte Armposition, speichert und schickt zurück, wohin
+   der Arm ab jetzt fährt. Darum steht hier nach jedem Übernehmen der gespeicherte Wert
+   und nicht das, was die Seite zu wissen glaubt.
+
+   Reihenfolge und Fortschritt: services/calibrationFlow.js. Das frühere Einmessen liegt
+   unverändert unter „Klassisch“ am Ende der Seite. */
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { apiError } from '../services/apiError'
+import { calibrationService, controlService } from '../services/api'
+import { untilStill } from '../services/armStill'
+import { DOOR_POINTS, FLOW, PRINTER_POINTS, farSlot, farmOps, nextStep, signed, stagesOf, stepPoint } from '../services/calibrationFlow'
+import { useLanguage, trProblem } from '../services/i18n'
+import { usePageActive } from '../services/useAutoRefresh'
+import { CompactRackMeasure } from './CompactRack'
+import FirstCalibration from './FirstCalibration'
+import GlideTabs from './GlideTabs'
+import HoldButton from './HoldButton'
+import Icon from './Icon'
+import SequencePreview from './SequencePreview'
+import SetupHealth from './SetupHealth'
+import Switch from './Switch'
+import { STEPS_MM } from './TeachIn'
+
+const FINE_MM = [0.1, 0.5, 1, 5]
+const fmt = (p, axes = ['x', 'y', 'z']) =>
+  axes.filter(a => p?.[a] != null).map(a => `${a.toUpperCase()} ${Math.round(p[a] * 100) / 100}`).join(' · ') || '—'
+
+/* ── Armsteuerung ─────────────────────────────────────────────── */
+function JogPanel({ pos, step, setStep, busy, onJog, onHome, onRetract, onRead, axes, tr }) {
+  const homed = String(pos?.homed_axes ?? '').toLowerCase()
+  const ready = ['x', 'y', 'z'].every(a => homed.includes(a))
+  const Arrow = ({ axis, dir, label, className = '' }) => (
+    <button type="button" onClick={() => onJog(axis, dir)} disabled={busy || !ready}
+      aria-label={`${axis.toUpperCase()} ${dir > 0 ? '+' : '−'} ${step} mm: ${label}`}
+      className={`btn btn-secondary flex-col !gap-0 min-h-[52px] disabled:opacity-40 ${axes.includes(axis) ? '' : 'opacity-60'} ${className}`}>
+      <span className="font-mono text-sm">{axis.toUpperCase()} {dir > 0 ? '+' : '−'}</span>
+      <span className="text-[11px] font-normal">{label}</span>
+    </button>
+  )
+  return (
+    <section className="card p-4 space-y-3" aria-label={tr('Arm bewegen')}>
+      <div className="flex items-center justify-between gap-2">
+        <p className="section-label">{tr('Arm bewegen')}</p>
+        <button type="button" onClick={onRead} className="hit text-xs text-blue-400" aria-label={tr('Position neu lesen')} title={tr('Position neu lesen')}>↻</button>
+      </div>
+      <dl className="grid grid-cols-3 gap-2 text-center">
+        {['x', 'y', 'z'].map(a => (
+          <div key={a} className="rounded border border-surface-700 bg-surface-900 py-1.5">
+            <dt className="text-[11px] text-surface-500">{a.toUpperCase()}</dt>
+            <dd className="font-mono text-base text-surface-100">{pos?.[a] ?? '—'}</dd>
+          </div>
+        ))}
+      </dl>
+      {pos && !ready && (
+        <p className="text-[12px] text-amber-300">{tr('Der Arm kennt seine Position noch nicht. Zuerst die Referenzfahrt.')}</p>
+      )}
+      <div>
+        <p className="text-[11px] text-surface-500 mb-1">{tr('Schrittweite in mm')}</p>
+        <div className="grid grid-cols-4 gap-1" role="radiogroup" aria-label={tr('Schrittweite in mm')}>
+          {STEPS_MM.map(s => (
+            <button key={s} type="button" role="radio" aria-checked={step === s} onClick={() => setStep(s)}
+              className={`min-h-[44px] rounded border font-mono text-sm ${step === s ? 'bg-select text-ink border-edge font-semibold' : 'border-surface-700 text-surface-400'}`}>{s}</button>
+          ))}
+        </div>
+      </div>
+      <div className="grid grid-cols-3 gap-1.5">
+        <Arrow axis="z" dir={1} label={tr('hoch')} />
+        <Arrow axis="y" dir={1} label={tr('hinein')} />
+        <Arrow axis="x" dir={1} label={tr('weg von Home')} />
+        <Arrow axis="z" dir={-1} label={tr('runter')} />
+        <Arrow axis="y" dir={-1} label={tr('zurück')} />
+        <Arrow axis="x" dir={-1} label={tr('Richtung Home')} />
+      </div>
+      <HoldButton short onConfirm={onRetract} disabled={busy || !ready} className="btn btn-hold btn-sm w-full"
+        hint={tr('Fährt gerade zurück. Liegt eine Platte auf dem Greifer, bleibt sie im Fach.')}>{tr('Arm zurückziehen')}</HoldButton>
+      <HoldButton short onConfirm={onHome} disabled={busy} className="btn btn-hold btn-sm w-full"
+        hint={tr('Der OTTOeject-Arm fährt sofort los. Arbeitsbereich vorher prüfen.')}>{tr('⌂ Referenzfahrt')}</HoldButton>
+    </section>
+  )
+}
+
+/* ── Ein Messpunkt: anfahren, nachstellen, übernehmen ─────────── */
+function Point({ title, text, value, done, estimated, active, onOpen, children }) {
+  const { tr } = useLanguage()
+  return (
+    <li className={`rounded border ${active ? 'border-edge bg-surface-900' : 'border-surface-700'} `}>
+      <button type="button" onClick={onOpen} aria-expanded={active}
+        className="w-full flex items-center gap-3 px-3 py-2 min-h-[52px] text-left">
+        <span aria-hidden="true" className={`w-6 h-6 rounded-full border flex-none grid place-items-center text-xs ${done ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-surface-600 text-surface-500'}`}>{done ? '✓' : ''}</span>
+        <span className="flex-1 min-w-0">
+          <span className="block text-sm text-surface-100">{title}</span>
+          <span className="block text-[12px] font-mono text-surface-500">
+            {estimated ? tr('noch nicht eingemessen, Höhe geschätzt') : `${value}${done ? '' : ` · ${tr('Vorgabe')}`}`}
+          </span>
+        </span>
+        <Icon name={active ? 'arrowUp' : 'arrowDown'} size={14} />
+      </button>
+      {active && <div className="px-3 pb-3 space-y-3"><p className="text-[13px] text-surface-400">{text}</p>{children}</div>}
+    </li>
+  )
+}
+
+function SlotPicker({ data, rack, slot, onRack, onSlot, busy, tr }) {
+  return (
+    <div className="flex flex-wrap items-end gap-3">
+      {data.racks.length > 1 && (
+        <GlideTabs label={tr('Regal')} value={rack} className={busy ? 'opacity-50 pointer-events-none' : ''}
+          options={data.racks.map(r => ({ id: r.nr, label: tr('Regal {0}', r.nr) }))} onChange={onRack} />
+      )}
+      <label className="block">
+        <span className="block text-[11px] text-surface-500">{data.compact ? tr('Fach (1 ist oben)') : tr('Fach (1 ist unten)')}</span>
+        <select value={slot} disabled={busy} onChange={e => onSlot(+e.target.value)} className="text-sm min-h-[44px]">
+          {Array.from({ length: Math.max(data.slots, data.magazine_slot || 0) }, (_, i) => i + 1).map(s => (
+            <option key={s} value={s}>{s === data.magazine_slot ? tr('{0} (Magazin)', s) : s}</option>
+          ))}
+        </select>
+      </label>
+    </div>
+  )
+}
+
+/* ── Feinjustieren: gespeicherte Werte in kleinen Schritten ─────
+   axes: [Achse, Name, Wert, flip]. flip = die Zahl ist ein Abstand zum Fach und wird kleiner,
+   wenn der Arm weiter vorfährt; „+“ soll trotzdem die Zahl erhöhen. */
+function FineRow({ label, value, axes, onNudge, busy, note }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 border-b border-surface-700 last:border-0">
+      <div className="flex-1 min-w-[11rem]">
+        <p className="text-sm text-surface-200">{label}</p>
+        {note && <p className="text-[11px] text-surface-500">{note}</p>}
+      </div>
+      <div className="flex flex-wrap gap-3">
+        {axes.map(([axis, name, val, flip]) => (
+          <div key={axis} className="flex items-center gap-1">
+            <button type="button" disabled={busy || value === null} onClick={() => onNudge(axis, flip ? 1 : -1)}
+              aria-label={`${label}, ${name} −`} className="btn btn-secondary btn-sm w-11 min-h-[44px]">−</button>
+            <span className="font-mono text-sm text-center w-20 text-surface-100">
+              <span className="block text-[10px] text-surface-500">{name}</span>{val ?? '—'}
+            </span>
+            <button type="button" disabled={busy || value === null} onClick={() => onNudge(axis, flip ? -1 : 1)}
+              aria-label={`${label}, ${name} +`} className="btn btn-secondary btn-sm w-11 min-h-[44px]">+</button>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+export default function CalibrationGuide({ setCurrentPage, showClassic = true }) {
+  const { tr } = useLanguage()
+  const active = usePageActive()
+  const [data, setData] = useState(null)
+  const [pos, setPos] = useState(null)
+  const [stage, setStage] = useState('racks')
+  const [open, setOpen] = useState('rack:1')
+  const [rack, setRack] = useState(1)
+  const [slot, setSlot] = useState(1)
+  const [printer, setPrinter] = useState('')
+  const [at, setAt] = useState({ grab: -1, store: -1 })     // zuletzt gefahrener Schritt
+  const [step, setStep] = useState(1)
+  const [fine, setFine] = useState(0.1)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState(null)                      // { text, err }
+  const [classic, setClassic] = useState(false)
+  const alive = useRef(true)
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+
+  const say = (text, err = false) => alive.current && setMsg({ text, err })
+  const readPos = useCallback(async () => {
+    try {
+      const r = await controlService.getKlipperPosition()
+      if (alive.current) setPos(r.data)
+      return r.data
+    } catch (e) {
+      if (alive.current) { setPos(null); setMsg({ text: apiError(e, tr('Position nicht lesbar')), err: true }) }
+      return null
+    }
+  }, [tr])
+  const load = useCallback(async () => {
+    try {
+      const r = await calibrationService.get({ rack, slot })
+      if (alive.current) setData(r.data)
+    } catch (e) { if (alive.current) setMsg({ text: apiError(e, tr('Geometrie nicht lesbar')), err: true }) }
+  }, [rack, slot, tr])
+  useEffect(() => { if (active) load() }, [active, load])
+  useEffect(() => { if (active) readPos() }, [active, readPos])
+
+  /* Alles, was den Arm bewegt oder speichert, läuft hier durch: eins nach dem anderen,
+     erst fertig, wenn der Arm wirklich steht. */
+  const act = async (fn, okText) => {
+    if (busy) return false
+    setBusy(true); setMsg(null)
+    try {
+      const r = await fn()
+      if (r?.data?.running) {
+        say(tr('Arm fährt noch …'))
+        await untilStill(controlService.getKlipperPosition, () => alive.current)
+      }
+      if (!alive.current) return false
+      await readPos()
+      say(typeof okText === 'function' ? okText(r?.data) : okText)
+      return r?.data || true
+    } catch (e) {
+      say(apiError(e, tr('Bewegung abgelehnt')), true)
+      return false
+    } finally { if (alive.current) setBusy(false) }
+  }
+  const saved = (d) => {
+    setData(d)
+    load()      // die Antwort gilt für den gemessenen Punkt, die Anzeige für das gewählte Fach
+    // Andere offene Seiten (Drucker-Tab) sollen den neuen Stand holen.
+    window.dispatchEvent(new CustomEvent('printloom:geometrySaved', { detail: { revision: d.revision, source: 'kalibrierung' } }))
+  }
+
+  const jog = (axis, dir) => act(() => controlService.jog(axis, dir * step, undefined, stage === 'store' || (stage === 'grab' && at.grab >= 4)),
+    d => tr('{0} steht jetzt auf {1} mm', axis.toUpperCase(), d.to))
+  const home = () => act(async () => {
+    const r = await controlService.executeMacro({ macro_name: 'OTTOEJECT_HOME' })
+    if (r?.data?.success === false) throw new Error(r.data.message || tr('Referenzfahrt fehlgeschlagen'))
+    return r
+  }, tr('✓ Referenzfahrt fertig'))
+  const retract = () => act(() => calibrationService.retract(), tr('✓ Arm ist zurückgezogen'))
+  const goto = (body) => act(() => calibrationService.goto(body), tr('Angefahren. Jetzt mit den Pfeilen genau einstellen, dann übernehmen.'))
+  const teach = async (body) => {
+    const r = await act(async () => {
+      // Direkt nach einer Fahrt meldet Klipper noch kurz Bewegung.
+      const p = await readPos()
+      if (p?.moving) await untilStill(controlService.getKlipperPosition, () => alive.current)
+      return calibrationService.teach(body)
+    }, d => tr('✓ Gespeichert: {0}. Dorthin fährt der Arm ab jetzt.', fmt(d.saved.pos)))
+    if (r) saved(r)
+    return r
+  }
+  const nudge = async (body) => {
+    const r = await act(() => calibrationService.nudge({ ...body, delta: body.delta * fine }),
+      d => tr('✓ Gespeichert: {0}', fmt(d.saved.pos)))
+    if (r) saved(r)
+  }
+
+  if (!data) return <p className="text-sm text-surface-500">{msg?.text || tr('Lade…')}</p>
+
+  const pid = data.printers.find(p => p.id === printer)?.id || data.printers[0]?.id || ''
+  const p = data.printers.find(x => x.id === pid)
+  const stages = stagesOf(data, pid)
+  const cur = stages.find(s => s.id === stage) || stages[0]
+  const goStage = (id) => {
+    setStage(id); setMsg(null); setAt({ grab: -1, store: -1 })
+    setOpen(id === 'racks' ? `rack:${data.racks.find(r => !r.calibrated)?.nr ?? 1}`
+      : id === 'printer' ? 'eject' : id === 'door' ? 'door_open' : '')
+  }
+  const after = stages[stages.indexOf(cur) + 1]
+  const jogAxes = cur.id === 'grab' || cur.id === 'store'
+    ? (FLOW[cur.id][Math.max(0, at[cur.id])]?.axes || ['x', 'y', 'z']) : ['x', 'y', 'z']
+
+  const pointButtons = (body, { inside = true, onDone } = {}) => (
+    <div className="flex flex-wrap gap-2">
+      <HoldButton short disabled={busy} targetKey={`goto:${JSON.stringify(body)}`} onConfirm={() => goto(body)}
+        hint={tr('Der Arm fährt zurück, dann seitlich und in der Höhe, dann gerade vor. Er bleibt kurz davor stehen.')}>{tr('1. Davor fahren')}</HoldButton>
+      {inside && (
+        <HoldButton short disabled={busy} targetKey={`in:${JSON.stringify(body)}`} onConfirm={() => goto({ ...body, inside: true })}
+          hint={tr('Fährt bis auf den gespeicherten Punkt. Nur, wenn er schon ungefähr stimmt.')}>{tr('Ganz hineinfahren')}</HoldButton>
+      )}
+      <button type="button" disabled={busy || !pos} className="btn btn-primary btn-sm min-h-[44px]"
+        onClick={async () => { if (await teach(body)) onDone?.() }}>{tr('2. Position übernehmen')}</button>
+    </div>
+  )
+
+  const printerPicker = data.printers.length > 1 && (
+    <GlideTabs label={tr('Drucker')} value={pid} options={data.printers.map(x => ({ id: x.id, label: x.name }))} onChange={setPrinter} />
+  )
+  const pointList = (list, before) => (
+    <div className="space-y-3">
+      {printerPicker}
+      <p className="text-[13px] text-amber-300">{before}</p>
+      <ol className="space-y-2">
+        {list.map((pt, i) => {
+          const v = p?.points?.[pt.key]
+          return (
+            <Point key={pt.key} title={tr(pt.title)} text={tr(pt.text)} value={fmt(v?.pos || p?.points?.eject?.pos)}
+              done={!!v?.calibrated} active={open === pt.key} onOpen={() => setOpen(o => (o === pt.key ? '' : pt.key))}>
+              {pointButtons({ key: pt.key, printer: pid }, {
+                inside: pt.key === 'eject' || pt.key === 'load', onDone: () => setOpen(list[i + 1]?.key || ''),
+              })}
+            </Point>
+          )
+        })}
+      </ol>
+    </div>
+  )
+
+  const flow = (op) => {
+    const i = at[op]
+    const run = async (index) => {
+      const def = FLOW[op][index]
+      // Der Einlege-Punkt ist beim ersten Mal unbekannt: dann fährt der Mensch hin.
+      if (index > 0 && !stepPoint(data, op, def.id)) { setAt(a => ({ ...a, [op]: index })); setStep(10); return }
+      const ok = await act(() => calibrationService.step({ op, index, rack, slot }), def.key
+        ? tr('Steht. Passt es? Sonst mit den Pfeilen nachstellen und übernehmen.') : tr('✓ Schritt gefahren'))
+      if (ok) setAt(a => ({ ...a, [op]: index }))
+    }
+    const def = FLOW[op][i]
+    const pending = def && i > 0 && !stepPoint(data, op, def.id)
+    const next = i < 0 ? 0 : nextStep(op, i)
+    const last = i === FLOW[op].length - 1
+    const mustTeach = pending
+    return (
+      <div className="space-y-3">
+        {!data.path.on && (
+          <div role="status" className="rounded border border-amber-700 bg-amber-950 px-3 py-2 flex flex-wrap items-center gap-3">
+            <p className="flex-1 min-w-[14rem] text-[13px] text-amber-300">{tr('Die Farm fährt noch den klassischen Ablauf. Die Höhen von hier gelten erst nach dem Umschalten, Regaltiefe und Einlege-Punkt sofort.')}</p>
+            <button type="button" className="btn btn-primary btn-sm min-h-[44px]" disabled={busy} onClick={() => switchPath(true)}>{tr('Neuen Ablauf verwenden')}</button>
+          </div>
+        )}
+        <p className="text-[13px] text-surface-400">
+          {op === 'grab'
+            ? tr('Lege eine leere Platte in das gewählte Fach. Dann Schritt für Schritt fahren; was du übernimmst, gilt für alle Regale und Fächer.')
+            : tr('Am Greifer muss eine leere Platte hängen (am einfachsten direkt nach „Nehmen“), das gewählte Fach und das darunter sind leer. Was du übernimmst, gilt für alle Regale und Fächer.')}
+        </p>
+        <SlotPicker data={data} rack={rack} slot={slot} busy={busy} tr={tr}
+          onRack={r => { setRack(r); setAt(a => ({ ...a, [op]: -1 })) }} onSlot={s => { setSlot(s); setAt(a => ({ ...a, [op]: -1 })) }} />
+        <p className="text-[12px] font-mono text-surface-500">{tr('Platte liegt in diesem Fach auf {0}', fmt(data.path.rest, ['z', 'y']))}</p>
+        <ol className="space-y-1">
+          {FLOW[op].map((s, n) => {
+            const w = stepPoint(data, op, s.id)
+            const here = n === i
+            return (
+              <li key={s.id} aria-current={here ? 'step' : undefined}
+                className={`flex items-start gap-3 rounded border px-3 py-2 ${here ? 'border-edge bg-surface-900' : 'border-transparent'}`}>
+                <span aria-hidden="true" className={`mt-0.5 w-6 h-6 rounded-full border flex-none grid place-items-center text-xs font-mono ${n < i || (here && last) ? 'bg-emerald-600 border-emerald-600 text-white' : here ? 'bg-select text-ink border-edge' : 'border-surface-600 text-surface-500'}`}>{n + 1}</span>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm text-surface-100">{tr(s.title)}
+                    {s.key && data.path.calibrated[s.key] && <span className="ml-2 text-emerald-400" title={tr('eingemessen')}>✓</span>}</p>
+                  {here && <p className="text-[13px] text-surface-400">{tr(s.text)}</p>}
+                </div>
+                <span className="font-mono text-[12px] text-surface-500 text-right shrink-0">{w ? fmt(w, s.axes || (n ? ['y', 'z'] : ['x'])) : tr('fehlt noch')}</span>
+              </li>
+            )
+          })}
+        </ol>
+        <div className="flex flex-wrap gap-2">
+          {!last && !mustTeach && (
+            <HoldButton short disabled={busy} targetKey={`${op}:${next}:${rack}:${slot}`} onConfirm={() => run(next)} className="btn btn-primary min-h-[44px]"
+              hint={tr(FLOW[op][next].text)}>{tr('Fahren: {0}', tr(FLOW[op][next].title))}</HoldButton>
+          )}
+          {def?.key && (
+            <button type="button" disabled={busy || !pos} className={`btn min-h-[44px] ${mustTeach ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => teach({ key: def.key, rack, slot })}>{tr('Position übernehmen')}</button>
+          )}
+          {i > 0 && !mustTeach && (
+            <HoldButton short disabled={busy} targetKey={`${op}:again:${i}`} onConfirm={() => run(i)}
+              hint={tr('Fährt noch einmal auf den gespeicherten Punkt dieses Schritts.')}>{tr('Schritt wiederholen')}</HoldButton>
+          )}
+          {i >= 0 && <button type="button" disabled={busy} className="btn btn-ghost btn-sm min-h-[44px]" onClick={() => setAt(a => ({ ...a, [op]: -1 }))}>{tr('Von vorn')}</button>}
+        </div>
+      </div>
+    )
+  }
+
+  const switchPath = async (on) => {
+    const r = await act(() => calibrationService.path(on), on ? tr('✓ Die Farm fährt den eingelernten Ablauf') : tr('✓ Die Farm fährt den klassischen Ablauf'))
+    if (r) { saved(r); load() }
+  }
+  const runOp = (op) => act(async () => {
+    // Steckt der Arm vom Einmessen noch im Fach oder Drucker, zuerst gerade heraus.
+    const p = await readPos()
+    if (p?.y == null) throw new Error(tr('Position nicht lesbar'))
+    if (p.y > 280) {
+      const r = await calibrationService.retract()
+      if (r?.data?.running) await untilStill(controlService.getKlipperPosition, () => alive.current)
+    }
+    return controlService.runOp({ op, rack, slot, printer: pid })
+  }, tr('✓ Bewegung fertig'))
+  const setUse = async (o, on) => {
+    const r = await act(() => calibrationService.use({ ops: [o.op], on, printer: o.printer }), tr('✓ Gespeichert'))
+    if (r) { saved(r); load() }
+  }
+
+  const body = {
+    racks: () => (
+      <div className="space-y-3">
+        <p className="text-[13px] text-surface-400">
+          {data.compact
+            ? tr('Lege in jedes Regal eine leere Platte in Fach 1 (oben). Ziel: Der Greifer steckt ganz unter der Platte und berührt sie gerade eben von unten.')
+            : tr('Ziel: Der Greifer steckt in Fach 1 (unten) so tief und so hoch, wie er die Platte greift.')}
+        </p>
+        <ol className="space-y-2">
+          {data.racks.map(r => (
+            <Point key={r.nr} title={tr('Regal {0}, Fach {1}', r.nr, r.slot)} done={!!r.calibrated} estimated={r.estimated}
+              value={fmt(r.pos)} active={open === `rack:${r.nr}`} onOpen={() => setOpen(o => (o === `rack:${r.nr}` ? '' : `rack:${r.nr}`))}
+              text={tr('Davor fahren, seitlich ausrichten, dann mit kleinen Schritten hinein und die Höhe einstellen.')}>
+              {pointButtons({ key: 'rack', rack: r.nr, slot: r.slot }, {
+                inside: !r.estimated,
+                onDone: () => setOpen(data.racks.find(x => x.nr !== r.nr && !x.calibrated) ? `rack:${data.racks.find(x => x.nr !== r.nr && !x.calibrated).nr}` : 'pitch'),
+              })}
+            </Point>
+          ))}
+          <Point title={tr('Fachabstand')} value={tr('{0} mm von Fach zu Fach', data.pitch)} done={!!data.pitch_calibrated} active={open === 'pitch'}
+            onOpen={() => setOpen(o => (o === 'pitch' ? '' : 'pitch'))}
+            text={tr('Dasselbe an einem weit entfernten Fach, nur die Höhe zählt. Daraus rechnet Printloom den genauen Abstand für alle Regale.')}>
+            {(() => {
+              const r = data.racks.find(x => x.calibrated)
+              if (!r) return <p className="text-[13px] text-amber-300">{tr('Erst ein Regal einmessen.')}</p>
+              const s = farSlot(data, r.nr)
+              return <>
+                <p className="text-sm text-surface-200">{tr('Regal {0}, Fach {1}', r.nr, s)}</p>
+                {pointButtons({ key: 'pitch', rack: r.nr, slot: s }, { onDone: () => setOpen('') })}
+              </>
+            })()}
+          </Point>
+        </ol>
+      </div>
+    ),
+    grab: () => flow('grab'),
+    store: () => flow('store'),
+    printer: () => pointList(PRINTER_POINTS, tr('Vorher: Drucker leer, Druckbett in der Wechselposition, Tür offen.')),
+    door: () => pointList(DOOR_POINTS, tr('Vorher: Drucker im Leerlauf. Fürs Öffnen die Tür zu, fürs Schließen die Tür auf.')),
+    test: () => (
+      <div className="space-y-4">
+        {[...data.check.errors, ...data.warnings, ...data.check.warnings].map((w, n) => (
+          <p key={n} className={`text-[13px] rounded border px-3 py-2 ${w.severity === 'error' ? 'border-red-700 bg-red-950 text-red-300' : 'border-amber-700 bg-amber-950 text-amber-300'}`}>{trProblem(w)}</p>
+        ))}
+        <div className="space-y-2">
+          <p className="section-label">{tr('Ganze Bewegung fahren')}</p>
+          <p className="text-[13px] text-surface-400">{tr('Daneben stehen bleiben, der Notaus ist oben in der Kopfzeile. Die Farm-Buchhaltung ändert sich dabei nicht.')}</p>
+          <SlotPicker data={data} rack={rack} slot={slot} onRack={setRack} onSlot={setSlot} busy={busy} tr={tr} />
+          <div className="flex flex-wrap gap-2">
+            {[['grab', tr('▶ Greifen testen')], ['store', tr('▶ Ablegen testen')]].map(([op, label]) => (
+              <HoldButton key={op} short disabled={busy} targetKey={`${op}:${rack}:${slot}`} onConfirm={() => runOp(op)}
+                hint={tr('Regal {0}, Fach {1}: Der Arm fährt die ganze Bewegung.', rack, slot)}>{label}</HoldButton>
+            ))}
+            {farmOps(data, pid).filter(o => o.printer).map(o => (
+              <HoldButton key={o.op} short disabled={busy} targetKey={`${o.op}:${pid}`} onConfirm={() => runOp(o.op)}
+                hint={tr('Der OTTOeject-Arm fährt sofort los. Arbeitsbereich vorher prüfen.')}>▶ {tr(o.title)}</HoldButton>
+            ))}
+          </div>
+          {printerPicker}
+        </div>
+        <SequencePreview />
+        <div>
+          <p className="section-label">{tr('Was die Farm benutzt')}</p>
+          <p className="text-[13px] text-surface-400 mb-1">{tr('Eingeschaltet fährt die Farm mit deinen eingemessenen Werten, ausgeschaltet mit den Makros auf der OTTOeject. Erst einschalten, wenn der Test sauber lief.')}</p>
+          {data.compact && <p className="text-[13px] text-surface-300 py-1">✓ {tr('Kompakt-Regal: Holen und Ablegen fährt immer mit den Werten von hier.')}</p>}
+          {farmOps(data, pid).map(o => (
+            <label key={o.op} className="flex items-center justify-between gap-3 min-h-[48px] border-b border-surface-700 last:border-0 cursor-pointer">
+              <span className="text-sm text-surface-200">{tr(o.title)}</span>
+              <Switch on={o.on} disabled={busy} label={tr(o.title)} onChange={v => setUse(o, v)} />
+            </label>
+          ))}
+        </div>
+        <div>
+          <p className="section-label mb-2">{tr('Einrichtungs-Status')}</p>
+          <SetupHealth />
+        </div>
+      </div>
+    ),
+    fine: () => {
+      const r = data.racks.find(x => x.nr === rack) || data.racks[0]
+      const trim = data.slot_trim[`${rack}-${slot}`] || { y: 0, z: 0 }
+      const v = data.path?.values
+      const go = (key, extra = {}) => (axis, dir) => nudge({ key, axis, delta: dir, rack, slot, ...extra })
+      return (
+        <div className="space-y-4">
+          <p className="text-[13px] text-surface-400">{tr('Jeder Tipp verschiebt den gespeicherten Wert, der Arm bewegt sich dabei nicht. Danach unter „Testen“ prüfen.')}</p>
+          <GlideTabs label={tr('Schrittweite in mm')} value={fine} onChange={setFine} options={FINE_MM.map(s => ({ id: s, label: `${s} mm` }))} />
+          <SlotPicker data={data} rack={rack} slot={slot} onRack={setRack} onSlot={setSlot} busy={busy} tr={tr} />
+          <div>
+            <FineRow label={tr('Ganzes Regal {0}', rack)} busy={busy} onNudge={go('rack')}
+              axes={[['x', 'X', r.pos.x], ['y', tr('Tiefe Y'), r.pos.y], ['z', tr('Höhe Z'), r.pos.z]]} />
+            <FineRow label={tr('Nur Regal {0}, Fach {1}', rack, slot)} busy={busy} onNudge={go('slot')} note={tr('Abweichung nur für dieses eine Fach')}
+              axes={[['y', tr('Tiefe Y'), signed(trim.y)], ['z', tr('Höhe Z'), signed(trim.z)]]} />
+            <FineRow label={tr('Fachabstand')} busy={busy} onNudge={go('pitch')} note={data.pitch_mixed ? tr('gilt für Regal {0} und Regale mit demselben Abstand', rack) : tr('gilt für alle Regale')} axes={[['z', 'mm', data.pitch]]} />
+          </div>
+          {v && (
+            <div>
+              <p className="section-label">{tr('Ablauf, für alle Regale')}</p>
+              <p className="text-[11px] text-surface-500">{tr('Höhen gerechnet von der aufliegenden Platte')}</p>
+              <FineRow label={tr('Nehmen: darunter hinein')} busy={busy} onNudge={go('grab_in')} axes={[['z', 'Z', signed(-v.grab_below)]]} />
+              <FineRow label={tr('Nehmen: herausziehen')} busy={busy} onNudge={go('grab_lift')} axes={[['z', 'Z', signed(v.grab_out)]]} />
+              <FineRow label={tr('Ablegen: vorfahren, bis sie aufliegt')} value={data.path.entry === null ? null : undefined} busy={busy} onNudge={go('store_entry')}
+                axes={[['y', tr('vor dem Fach'), data.path.entry, true], ['z', 'Z', signed(v.store_high)]]} />
+              <FineRow label={tr('Ablegen: hineinschieben')} value={data.path.entry === null ? null : undefined} busy={busy} onNudge={go('store_level')} axes={[['z', 'Z', signed(v.store_in)]]} />
+              <FineRow label={tr('Ablegen: wie weit hinein')} value={data.path.entry === null ? null : undefined} busy={busy} onNudge={go('store_push')} axes={[['y', tr('fehlt bis ganz drin'), v.store_back, true]]} />
+              <FineRow label={tr('Ablegen: nach unten lösen')} value={data.path.entry === null ? null : undefined} busy={busy} onNudge={go('store_release')} axes={[['z', 'Z', signed(-v.store_release)]]} />
+            </div>
+          )}
+          <div>
+            <p className="section-label">{tr('Drucker')}</p>
+            {printerPicker}
+            {[...PRINTER_POINTS, ...(p?.enclosed && p?.door ? DOOR_POINTS : [])].map(pt => {
+              const q = p?.points?.[pt.key]?.pos
+              return q && <FineRow key={pt.key} label={tr(pt.title)} busy={busy} onNudge={go(pt.key, { printer: pid })}
+                axes={['x', 'y', 'z'].map(a => [a, a.toUpperCase(), q[a]])} />
+            })}
+          </div>
+        </div>
+      )
+    },
+  }
+
+  return (
+    <div className="space-y-4">
+      <nav aria-label={tr('Stufen der Kalibrierung')} className="flex flex-wrap gap-1.5">
+        {stages.map((s, n) => (
+          <button key={s.id} type="button" onClick={() => goStage(s.id)} disabled={busy} aria-current={s.id === cur.id ? 'step' : undefined}
+            className={`min-h-[44px] px-3 rounded border text-sm flex items-center gap-2 ${s.id === cur.id ? 'bg-select text-ink border-edge font-semibold' : 'border-surface-700 text-surface-300'}`}>
+            <span className="font-mono text-[12px] text-surface-500">{n + 1}</span>{tr(s.title)}
+            {s.total > 0 && <span className={`font-mono text-[12px] ${s.done === s.total ? 'text-emerald-400' : 'text-surface-500'}`}>{s.done === s.total ? '✓' : `${s.done}/${s.total}`}</span>}
+          </button>
+        ))}
+      </nav>
+
+      <div role="status" aria-live="polite" className={`sticky top-0 z-10 rounded border px-3 py-2 text-[13px] min-h-[44px] flex items-center ${msg?.err ? 'border-red-700 bg-red-950 text-red-300' : msg ? 'border-emerald-700 bg-emerald-950 text-emerald-300' : 'border-surface-700 bg-surface-950 text-surface-500'}`}>
+        {msg?.text || (busy ? tr('Arbeite …') : tr('Bereit. Beim Einmessen immer daneben stehen.'))}
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] items-start">
+        <section className="card p-4 space-y-3 min-w-0" aria-label={tr(cur.title)}>
+          <h2 className="font-display text-xl font-semibold text-ink">{tr(cur.title)}</h2>
+          {body[cur.id]()}
+          {after && (
+            <div className="flex justify-end pt-2 border-t border-surface-700">
+              <button type="button" disabled={busy} className="btn btn-secondary min-h-[44px]" onClick={() => goStage(after.id)}>{tr('Weiter: {0}', tr(after.title))}</button>
+            </div>
+          )}
+        </section>
+        <div className="lg:sticky lg:top-16">
+          {cur.id !== 'fine' && (
+            <JogPanel pos={pos} step={step} setStep={setStep} busy={busy} onJog={jog} onHome={home} onRetract={retract} onRead={readPos} axes={jogAxes} tr={tr} />
+          )}
+        </div>
+      </div>
+
+      {showClassic && (
+        <div className="card p-4 space-y-3">
+          <button type="button" className="hit text-sm text-surface-400" aria-expanded={classic} onClick={() => setClassic(c => !c)}>
+            {classic ? '▾' : '▸'} {tr('Klassisch: das frühere Einmessen')}
+          </button>
+          {classic && <>
+            {data.compact && (
+              <div className="space-y-1">
+                <GlideTabs label={tr('Ablauf am Kompakt-Regal')} value={data.path.on ? 'neu' : 'alt'} onChange={v => switchPath(v === 'neu')}
+                  options={[{ id: 'neu', label: tr('Eingelernter Ablauf') }, { id: 'alt', label: tr('Klassischer Ablauf') }]} />
+                <p className="text-[13px] text-surface-500">{tr('Beide bleiben gespeichert, du kannst jederzeit wechseln.')}</p>
+              </div>
+            )}
+            {data.compact && <CompactRackMeasure />}
+            <FirstCalibration numRacks={data.racks.length} magazineSlot={data.magazine_slot} withRacks={!data.compact} />
+          </>}
+          {setCurrentPage && (
+            <button type="button" className="hit text-sm text-blue-400" onClick={() => setCurrentPage('drucker')}>{tr('Alle Werte als Zahlen: Drucker & Regale →')}</button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}

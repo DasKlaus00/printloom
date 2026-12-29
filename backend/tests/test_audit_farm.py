@@ -527,7 +527,7 @@ def test_kompakt_ohne_einlege_punkt_startet_nicht(monkeypatch, punkt, gesperrt):
         return af._assert_compact_entry()
     with pytest.raises(HTTPException) as e:
         af._assert_compact_entry()
-    assert e.value.status_code == 400 and "Einmessen" in e.value.detail
+    assert e.value.status_code == 400 and "Kalibrierung" in e.value.detail
 
 
 def test_start_prueft_den_einlege_punkt(start, monkeypatch):

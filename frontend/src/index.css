@@ -119,6 +119,9 @@
 
   body {
     @apply bg-frame text-ink font-sans;
+    /* Als App auf dem Home-Bildschirm (viewport-fit=cover) sonst unter der Aussparung. */
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
     font-size: 15px;
     line-height: 1.4;
   }
@@ -180,6 +183,10 @@
   .cam-surface { background-color: #000; color: rgb(255 255 255 / 0.8); }
   .cam-surface .cam-muted { color: rgb(255 255 255 / 0.55); }
   .cam-surface .cam-error { color: #ff9b91; }
+  /* Lesbarkeits-Warnung des Farbeditors: feste Farben, denn gerade dann können die
+     eigenen unlesbar sein. */
+  .fixed-contrast { background-color: #fff; color: #111; border: 2px solid #111; }
+  .fixed-contrast button { background-color: #111; color: #fff; }
   .btn-icon {
     @apply inline-flex items-center justify-center p-1.5 rounded border border-transparent bg-transparent
            text-sub hover:text-ink hover:bg-pale hover:border-line transition-colors;

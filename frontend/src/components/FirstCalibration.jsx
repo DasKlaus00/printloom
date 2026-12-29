@@ -1,7 +1,7 @@
 import React, { useState, useCallback } from 'react'
 import HoldButton from './HoldButton'
 import { apiError } from '../services/apiError'
-import { controlService } from '../services/api'
+import { calibrationService, controlService } from '../services/api'
 import { patchGeometry as patchGeometryRev } from '../services/geometryClient'
 import { useLanguage } from '../services/i18n'
 import { SLOT_Z_EXTRA } from '../services/hardware'
@@ -148,7 +148,8 @@ export default function FirstCalibration({ numRacks = 1, magazineSlot = 7, onDon
 
   const approachSlot = (rack, slot) => () =>
     controlService.runOp({ op: 'approach', rack, slot })
-  const approachPrinter = () => controlService.runOp({ op: 'move_to_printer' })
+  // Vor den Punkt selbst: „Vor Drucker fahren“ blieb weit hinten stehen (bis v1.1.101).
+  const approachPrinter = (key) => () => calibrationService.goto({ key })
 
   /* Stationen. Das Magazin fällt weg, wenn keins konfiguriert ist; das letzte Regal,
      wenn es nur eines gibt — eine Station, die dasselbe zweimal messen ließe, wäre
@@ -172,12 +173,12 @@ export default function FirstCalibration({ numRacks = 1, magazineSlot = 7, onDon
     {
       id: 'eject', label: tr('Drucker: Auswurf'), tag: tr('Drucker'),
       hint: tr('Der Greifer muss genau an der Platte im Drucker ansetzen.'),
-      approach: approachPrinter, apply: applyPrinter('eject', 'eject'),
+      approach: approachPrinter('eject'), apply: applyPrinter('eject', 'eject'),
     },
     {
       id: 'place', label: tr('Drucker: Einlegen'), tag: tr('Drucker'),
       hint: tr('Position, an der die Platte im Drucker abgesetzt wird.'),
-      approach: approachPrinter, apply: applyPrinter('load', 'place'),
+      approach: approachPrinter('load'), apply: applyPrinter('load', 'place'),
     },
   ].filter(st => st && IDS.includes(st.id)).sort((a, b) => IDS.indexOf(a.id) - IDS.indexOf(b.id))
 
@@ -198,7 +199,7 @@ export default function FirstCalibration({ numRacks = 1, magazineSlot = 7, onDon
         homing === 'ok'  ? 'border-emerald-800/60 bg-emerald-950/20'
         : homing === 'err' ? 'border-red-800/60 bg-red-950/20'
         : 'border-amber-800/60 bg-amber-950/20'}`}>
-        <HoldButton onConfirm={runHome} disabled={homing === 'run'} className="btn btn-hold btn-sm shrink-0"
+        <HoldButton short onConfirm={runHome} disabled={homing === 'run'} className="btn btn-hold btn-sm shrink-0"
           hint={tr('Der OTTOeject-Arm fährt sofort los. Arbeitsbereich vorher prüfen.')}>
           {homing === 'run' ? tr('Fährt…') : tr('⌂ OTTOeject homen')}
         </HoldButton>

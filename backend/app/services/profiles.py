@@ -130,6 +130,8 @@ def _apply_settings(incoming) -> bool:
     # Version stammt), bleibt, wie es ist — statt auf die Vorgabe zurückzufallen.
     # Streng: Eine kaputte Einstellungs-Datei nicht mit dem Profil zusammenmischen.
     current = farm_settings.read_checked()
+    if farm_settings.problems(validated, current):
+        return False
     current.update(validated)
     storage.write_json(farm_settings.PATH, current)
     return True

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { createHold, HOLD_MS } from './hold'
+import { createHold, HOLD_MS, HOLD_SHORT_MS } from './hold'
 
 function setup(fire = vi.fn()) {
   let t = 1000
@@ -31,6 +31,18 @@ describe('Halten zum Ausführen (M07)', () => {
     await settle()
     expect(fire).toHaveBeenCalledTimes(1)
     expect(h.phase).toBe('idle')
+  })
+  it('kurzes Halten: ein Tipp reicht nicht, eine knappe halbe Sekunde schon', async () => {
+    let t = 0
+    const fire = vi.fn()
+    const h = createHold({ now: () => t, onFire: fire, ms: HOLD_SHORT_MS })
+    h.press('p1'); t = HOLD_SHORT_MS - 1
+    expect(h.release('p1')).toBe(false)
+    h.press('p1'); t += HOLD_SHORT_MS
+    expect(h.release('p1')).toBe(true)
+    await settle()
+    expect(fire).toHaveBeenCalledTimes(1)
+    expect(HOLD_SHORT_MS).toBeLessThan(HOLD_MS / 2)
   })
   it('außerhalb losgelassen: Abbruch', async () => {
     const { h, fire, wait } = setup()
