@@ -593,7 +593,7 @@ def update_slot(slot: str, status: str, file_name: str = None,
         if object_height_mm is not None:
             s["object_height_mm"] = object_height_mm
         if status == "free":
-            s["object_height_mm"] = None
+            s.update(object_height_mm=None, file_id=None, file_name=None)
         if empty_plate is not None:
             s["empty_plate"] = bool(empty_plate)
     return True

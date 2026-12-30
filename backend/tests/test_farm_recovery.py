@@ -391,7 +391,7 @@ def reserviert(state, tmp_path, monkeypatch):
     rs = autofarm.rack_store
     monkeypatch.setattr(rs, "SLOTS_PATH", str(tmp_path / "rack.json"))
     d = rs.default_data(1, 6)
-    d["slots"]["1-1"].update(status="printing", object_height_mm=30)
+    d["slots"]["1-1"].update(status="printing", object_height_mm=30, file_name="teil.3mf")
     d["slots"]["1-2"].update(status="done", object_height_mm=20)
     d["slots"]["1-3"].update(status="locked")
     rs.save(d)
@@ -407,6 +407,7 @@ def test_bestaetigt_leer_gibt_das_reservierte_fach_frei(reserviert):
     r = asyncio.run(autofarm.dismiss_recovery({"arm_cleared": True, "bed_cleared": True}))
     assert r["pending"] is False and r["freed_slots"] == ["1-1"]
     assert reserviert() == ["free", "done", "locked"]
+    assert autofarm.rack_store.load()["slots"]["1-1"].get("file_name") is None    # kein alter Name im freien Fach
     assert not autofarm._farm.get("_hand_plate")
 
 

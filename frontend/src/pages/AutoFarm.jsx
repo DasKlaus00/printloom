@@ -512,6 +512,11 @@ function AutoFarm({ setCurrentPage } = {}) {
   // Bis v1.1.57 stand hier ein Effekt, der die ganze lokale Liste 800 ms nach jeder
   // Änderung zurückschrieb (PUT /queue) — samt Löschen dessen, was anderswo dazukam.
 
+  // Nach einer Bestätigung sofort nur das Regal holen: `load` wartet auch auf Dateien und
+  // Geräte, so lange widerspräche die Ansicht dem Hinweis „Fach … ist wieder frei“.
+  const loadRack = useCallback(() => rackManagerService.getAll().then(r => setRackData(r.data))
+    .catch(e => console.warn('Regal nicht geladen:', e?.message || e)), [])
+
   /* ── Load ────────────────────────────────────────────────── */
   const load = useCallback(async () => {
     const [r, f, d, fp] = await Promise.allSettled([
@@ -1190,9 +1195,12 @@ function AutoFarm({ setCurrentPage } = {}) {
 
       {/* Unterbrochener Lauf (Neustart/Update mitten im Zyklus) — ganz oben, weil
           es beantwortet werden muss, bevor irgendetwas wieder losfährt. */}
-      <RecoveryBanner onDismissed={() => load()} reloadKey={`${running}-${recoveryPing}`}
+      <RecoveryBanner onDismissed={() => { loadRack(); load() }} reloadKey={`${running}-${recoveryPing}`}
         hidden={replacesRecovery(farmStatus?.error_help)} />
-      <FaultCard status={farmStatus} onReload={fetchStatus} setCurrentPage={setCurrentPage} />
+      <FaultCard status={farmStatus} onReload={() => {
+        setRecoveryPing(n => n + 1)   // sonst fragt der Hinweis bis zu 5 s lang noch einmal dasselbe
+        return Promise.all([fetchStatus(), loadRack()])
+      }} setCurrentPage={setCurrentPage} />
 
       {queueError && (
         <div className="rounded-lg border border-red-700 bg-red-950 px-4 py-2 flex flex-wrap items-center gap-3" role="alert">

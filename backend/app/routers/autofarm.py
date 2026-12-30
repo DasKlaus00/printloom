@@ -6799,8 +6799,7 @@ def _free_reserved_slots() -> list:
         with rack_store.edit() as data:
             for key, slot_data in data.get("slots", {}).items():
                 if slot_data.get("status") == "printing":
-                    slot_data["status"] = "free"
-                    slot_data["object_height_mm"] = None
+                    slot_data.update(status="free", object_height_mm=None, file_id=None, file_name=None)
                     freed.append(key)
     return freed
 
