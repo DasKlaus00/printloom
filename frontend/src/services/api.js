@@ -111,6 +111,7 @@ export const controlService = {
   emergencyState:      ()      => api.get('/control/emergency-state'),
   armOwner:            ()      => api.get('/control/arm-owner'),
   takeOverArm:         ()      => api.post('/control/arm-owner/take-over'),
+  confirmArmCheck:     ()      => api.post('/control/arm-owner/check'),
   getStatus:           ()      => api.get('/control/status'),
   sendKlipperGcode:    (gcode) => api.post('/control/klipper/gcode', { gcode }),
   getKlipperPosition:  ()      => api.get('/control/klipper/position'),

@@ -147,6 +147,14 @@ CLASSES = {
         "Ein anderes Printloom steuert den Arm",
         "Dort die Farm stoppen oder den Arm hier übernehmen, dann fortsetzen. Bis dahin fährt von hier nichts.",
         _RESUME_STOP),
+    "arm_unchecked": (
+        "Ein anderes Printloom hat den Arm bewegt",
+        "Greifer, Druckbett und Regal ansehen und oben bestätigen, dann fortsetzen.",
+        ("open_rack",) + _RESUME_STOP),
+    "arm_unreachable": (
+        "Moonraker-Datenbank antwortet nicht",
+        "OTTOeject und Netzwerk prüfen, dann fortsetzen. Ohne die Datenbank ist unbekannt, wer den Arm steuert.",
+        _RESUME_STOP),
     "internal_error": (
         "Unerwarteter Fehler in der Farm",
         "Arm, Drucker und Regal prüfen, dann die Farm neu starten.",

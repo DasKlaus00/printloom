@@ -12,7 +12,9 @@ Adresse des Geräts vom Typ `klipper` hierher.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
 import platform
 import uuid
 from dataclasses import dataclass
@@ -28,12 +30,22 @@ logger = logging.getLogger(__name__)
 
 NAMESPACE, KEY = "printloom", "arm_owner"
 ITEM = "/server/database/item"
-# Kurz: Moonraker steht im Heimnetz und antwortet auch während einer Fahrt sofort.
-TIMEOUT = httpx.Timeout(5.0, connect=3.0)
+# Kurz: Moonraker steht im Heimnetz und antwortet auch während einer Fahrt sofort. Gelesen wird
+# höchstens READ_TRIES-mal, zusammen wenige Sekunden.
+TIMEOUT = httpx.Timeout(2.0)
+READ_TRIES, READ_PAUSE_S = 3, 0.3
 
 FOREIGN = "Ein anderes Printloom steuert den Arm. Hier ist nur Zusehen möglich — erst den Arm übernehmen."
 UNREADABLE = "Wer den Arm steuert, ist nicht lesbar. Es fährt nichts — erst den Arm übernehmen."
+NO_ANSWER = "Die Moonraker-Datenbank antwortet nicht: Wer den Arm steuert, ist unbekannt. Es fährt nichts."
+UNCHECKED = "Ein anderes Printloom hat den Arm bewegt. Greifer, Druckbett und Regal ansehen und bestätigen — bis dahin fährt von hier nichts."
+BAD_ID = "Die Kennung dieser Installation ist nicht lesbar. Die Datei instance_id.json im Datenordner prüfen oder löschen."
 NO_DATABASE = "Dieser Moonraker hat keine Datenbank — wer den Arm steuert, lässt sich dort nicht hinterlegen."
+
+# Je Programmstart neu: Zwei Installationen mit derselben Kennung (kopierter Datenordner, geklonte
+# VM) unterscheidet nur das.
+SESSION = uuid.uuid4().hex
+UNKNOWN_MOVER = "unknown"
 
 # Bewusst NICHT in Backup oder Profil: Zwei Installationen mit derselben Kennung hielten
 # sich beide für den Besitzer.
@@ -50,6 +62,10 @@ class ArmUnreachable(ArmRefused):
     status = 502
 
 
+class ArmUnchecked(ArmRefused):
+    """Der Arm gehört wieder hierher, aber zuletzt fuhr ein anderer: erst nachsehen."""
+
+
 @dataclass
 class Owner:
     kind: str                       # free | own | foreign | unreadable
@@ -58,18 +74,28 @@ class Owner:
 
 _unsupported_told: set = set()
 _memory_id: dict = {}
+_written: set = set()           # Arme, an denen DIESER Programmlauf schon geschrieben hat
 
 
 def instance_id(create: bool = True) -> Optional[str]:
-    """Kennung dieser Installation. `create=False`: nur lesen (GET ohne Nebenwirkung)."""
-    data = storage.read_json(ID_FILE, None)
-    value = data.get("id") if isinstance(data, dict) else None
-    if isinstance(value, str) and value:
+    """Kennung dieser Installation, nach dem ersten Lesen im Speicher. `create=False`: nichts
+    anlegen (GET ohne Nebenwirkung). Eine vorhandene, unlesbare Datei wird nie ersetzt."""
+    if ID_FILE in _memory_id:
+        return _memory_id[ID_FILE]
+    if os.path.exists(ID_FILE):
+        try:
+            data = storage.read_json_checked(ID_FILE, None)
+            value = data.get("id")
+            if not isinstance(value, str) or not value:
+                raise ValueError("id")
+        except Exception as e:
+            logger.warning(f"Instance id not readable: {type(e).__name__}")
+            raise ArmRefused(BAD_ID) from e
+        _memory_id[ID_FILE] = value
         return value
     if not create:
-        return _memory_id.get(ID_FILE)
-    if ID_FILE not in _memory_id:
-        _memory_id[ID_FILE] = uuid.uuid4().hex
+        return None
+    _memory_id[ID_FILE] = uuid.uuid4().hex
     try:
         storage.write_json(ID_FILE, {"id": _memory_id[ID_FILE]})
     except Exception as e:
@@ -93,20 +119,42 @@ async def _request(method: str, base: str, body: Optional[dict] = None) -> tuple
             else:
                 r = await client.post(f"{base}{ITEM}", json=body)
     except Exception as e:
-        raise ArmUnreachable(f"Verbindung zu Moonraker fehlgeschlagen: {type(e).__name__}") from e
+        logger.warning(f"Moonraker database not reachable: {type(e).__name__}")
+        raise ArmUnreachable(NO_ANSWER) from e
     try:
         return r.status_code, r.json()
     except ValueError:
         return r.status_code, None
 
 
+async def _get(base: str) -> tuple:
+    """Lesen mit kurzer Wiederholung: Ein einzelner Aussetzer soll nichts anhalten."""
+    for attempt in range(1, READ_TRIES + 1):
+        try:
+            status, data = await _request("GET", base)
+            if status in (200, 404):
+                return status, data
+            logger.warning(f"Moonraker database answers HTTP {status}")
+        except ArmUnreachable:
+            if attempt == READ_TRIES:
+                raise
+        if attempt < READ_TRIES:
+            await asyncio.sleep(READ_PAUSE_S)
+    raise ArmUnreachable(NO_ANSWER)
+
+
+def _cloned(entry: dict) -> bool:
+    """Eigene Kennung, aber ein fremder Programmlauf, obwohl dieser hier schon geschrieben
+    hat: eine zweite Installation mit derselben Kennung. Nach einem Neustart hat dieser
+    Lauf noch nichts geschrieben, dann ist der Eintrag der eigene."""
+    return entry.get("session") != SESSION
+
+
 async def read(base: str) -> Owner:
     """Wer steuert den Arm? Liest nur."""
-    status, data = await _request("GET", base)
+    status, data = await _get(base)
     if status == 404:                   # kein Schlüssel oder keine Datenbank: erst das Schreiben zeigt es
         return Owner("free")
-    if status != 200:
-        raise ArmUnreachable(f"Moonraker: HTTP {status}")
     try:
         value = data["result"]["value"]
         owner = value["instance"]
@@ -114,7 +162,16 @@ async def read(base: str) -> Owner:
             raise ValueError("instance")
     except (KeyError, TypeError, ValueError):
         return Owner("unreadable")      # nie als frei werten
-    return Owner("own" if owner == instance_id(create=False) else "foreign", value)
+    own = owner == instance_id(create=False) and not (base in _written and _cloned(value))
+    return Owner("own" if own else "foreign", value)
+
+
+def stale(owner: Owner) -> bool:
+    """Eigener Arm, aber zuletzt fuhr ein anderer. Steht am Arm, übersteht also Stopp,
+    Neustart und ein gescheitertes Zurücklesen beim Übernehmen."""
+    if owner.kind != "own":
+        return False
+    return owner.entry.get("last_mover") not in (None, owner.entry.get("instance"))
 
 
 async def _write(base: str, value: dict) -> bool:
@@ -126,7 +183,9 @@ async def _write(base: str, value: dict) -> bool:
             logger.warning("Moonraker has no database: cannot record which Printloom controls the arm")
         return False
     if status != 200:
-        raise ArmUnreachable(f"Moonraker: HTTP {status}")
+        logger.warning(f"Moonraker database answers HTTP {status} on write")
+        raise ArmUnreachable(NO_ANSWER)
+    _written.add(base)
     back = await read(base)
     if back.kind != "own":
         raise ArmRefused(FOREIGN if back.kind == "foreign" else UNREADABLE)
@@ -135,9 +194,16 @@ async def _write(base: str, value: dict) -> bool:
 
 def _entry(previous: Optional[dict], farm_running: bool) -> dict:
     previous = previous or {}
-    return {"instance": instance_id(), "name": instance_name(),
+    return {"instance": instance_id(), "session": SESSION, "name": instance_name(),
             "since": previous.get("since") or now_iso(), "farm_running": bool(farm_running),
             "last_mover": previous.get("last_mover")}
+
+
+def _check(owner: Owner) -> None:
+    if owner.kind == "foreign":
+        raise ArmRefused(FOREIGN)
+    if owner.kind == "unreadable":
+        raise ArmRefused(UNREADABLE)
 
 
 async def require(base: str, *, claim: bool = False, moves: bool = False,
@@ -148,10 +214,9 @@ async def require(base: str, *, claim: bool = False, moves: bool = False,
     diese Installation ein. `moves`: Es folgt unmittelbar eine Fahrt; wer zuletzt
     gefahren ist, entscheidet nach einem Wechsel, ob die Buchung noch gilt."""
     owner = await read(base)
-    if owner.kind == "foreign":
-        raise ArmRefused(FOREIGN)
-    if owner.kind == "unreadable":
-        raise ArmRefused(UNREADABLE)
+    _check(owner)
+    if stale(owner):
+        raise ArmUnchecked(UNCHECKED)
     if not claim:
         return
     value = _entry(owner.entry, farm_running)
@@ -159,29 +224,47 @@ async def require(base: str, *, claim: bool = False, moves: bool = False,
         value["last_mover"] = value["instance"]
     if owner.kind == "free":
         await _write(base, value)
-    elif (moves and owner.entry.get("last_mover") != value["instance"]) \
-            or bool(owner.entry.get("farm_running")) != value["farm_running"]:
+        return
+    if all(owner.entry.get(k) == value[k] for k in ("session", "farm_running", "last_mover")):
+        return
+    try:
         await _write(base, value)
+    except ArmUnreachable:
+        # Gelesen ist: Der Arm gehört hierher. Nur das Auffrischen ging nicht.
+        logger.warning("Arm owner entry not updated, moving on the entry read just before")
 
 
 async def take_over(base: str, farm_running: bool = False) -> bool:
     """Bewusster Wechsel hierher. → True, wenn zuletzt eine andere Installation gefahren
-    ist: Dann stimmt die eigene Buchung über Arm und Greifer nicht mehr sicher."""
+    ist: Dann stimmt die eigene Buchung über Arm, Bett und Regal nicht mehr sicher."""
     owner = await read(base)
     previous = owner.entry if isinstance(owner.entry, dict) else {}
-    value = _entry({"last_mover": previous.get("last_mover")}, farm_running)
+    me = instance_id()
+    last = previous.get("last_mover")
+    # Unlesbar, oder die Kopie mit derselben Kennung war dran: Wer gefahren ist, weiß niemand.
+    if owner.kind == "unreadable" or (owner.kind == "foreign" and previous.get("instance") == me):
+        last = UNKNOWN_MOVER
+    value = _entry({"last_mover": last}, farm_running)
     if not await _write(base, value):
         raise ArmRefused(NO_DATABASE)
-    last = previous.get("last_mover")
-    # Unlesbar: Wer gefahren ist, weiß niemand.
-    return owner.kind == "unreadable" or bool(last and last != value["instance"])
+    return bool(last and last != me)
 
 
-async def farm_ended(base: str) -> None:
+async def confirm(base: str, farm_running: bool = False) -> None:
+    """Ein Mensch hat Greifer, Bett und Regal angesehen: Die eigene Buchung gilt wieder."""
+    owner = await read(base)
+    _check(owner)
+    if owner.kind == "own":
+        value = _entry(owner.entry, farm_running)
+        value["last_mover"] = value["instance"]
+        await _write(base, value)
+
+
+async def farm_ended(base: str, still_stopped=lambda: True) -> None:
     """„Farm läuft“ zurücknehmen, sonst warnt das andere Printloom grundlos."""
     try:
         owner = await read(base)
-        if owner.kind == "own" and owner.entry.get("farm_running"):
+        if owner.kind == "own" and owner.entry.get("farm_running") and still_stopped():
             await _write(base, _entry(owner.entry, False))
     except ArmRefused as e:
         logger.warning(f"Farm flag at the arm not cleared: {type(e).__name__}")
@@ -192,9 +275,11 @@ async def status(base: str) -> dict:
     try:
         owner = await read(base)
     except ArmUnreachable:
-        return {"state": "unknown", "foreign": False}
+        return {"state": "unknown", "foreign": False, "check": False}
+    except ArmRefused:                  # eigene Kennung unlesbar
+        return {"state": "unreadable", "foreign": True, "check": False}
     entry = owner.entry if isinstance(owner.entry, dict) else {}
-    out = {"state": owner.kind, "foreign": owner.kind in ("foreign", "unreadable")}
+    out = {"state": owner.kind, "foreign": owner.kind in ("foreign", "unreadable"), "check": stale(owner)}
     if owner.kind == "foreign":
         out.update(name=str(entry.get("name") or "")[:60], since=str(entry.get("since") or "")[:40],
                    farm_running=bool(entry.get("farm_running")))

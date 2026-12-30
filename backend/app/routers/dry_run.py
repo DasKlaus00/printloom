@@ -195,6 +195,8 @@ async def _check(run: Optional[dry.Run], device_id: Optional[int]) -> tuple:
         return [reason("not_compact", "Den Trockenlauf gibt es nur für das Kompakt-Regal")], ctx
     if autofarm._notaus_aktiv():
         reasons.append(reason("emergency_stop", control.NOTAUS_AKTIV))
+    if autofarm._farm.get("arm_check"):
+        foreign = arm_owner.UNCHECKED
     if foreign:
         reasons.append(reason("arm_foreign", foreign))
     wartung = autofarm.maintenance_reason()

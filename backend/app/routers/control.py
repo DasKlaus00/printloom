@@ -106,6 +106,9 @@ def _klipper(db: Session, bewegt: bool = False, greift: bool = True, faehrt: boo
     if bewegt and not klipper.is_active:
         raise HTTPException(409, NOTAUS_AKTIV)
     if bewegt:
+        from app.routers import autofarm
+        if faehrt and autofarm._farm.get("arm_check"):
+            raise HTTPException(409, arm_owner.UNCHECKED)
         # Nur einer bewegt den Arm: Farm und Stresstest gehen über arm_access,
         # Handfahrten hier vorbei. Darum hier fragen, wer den Arm gerade hat.
         from app.routers import autofarm
@@ -169,6 +172,26 @@ def _base(klipper: Device) -> str:
     return f"http://{klipper.ip_address}:{klipper.port}"
 
 
+_estops = 0      # Notaus-Zähler dieses Programmlaufs: Ein Senden, das vorher begann, entfällt
+
+
+def estop_count() -> int:
+    return _estops
+
+
+def _assert_still_allowed(estops: int, script: str) -> None:
+    """Unmittelbar vor dem Senden, ohne await danach: Notaus oder ein inzwischen gestarteter
+    Ablauf während der Prüfungen davor."""
+    if not _moves(script):
+        return
+    if _estops != estops:
+        raise HTTPException(409, NOTAUS_AKTIV)
+    from app.routers import autofarm
+    grund = autofarm.motion_owner()
+    if grund:
+        raise HTTPException(409, grund)
+
+
 async def _assert_arm_ours(base: str, claim: bool = False, lenient: bool = False) -> None:
     """Nur EIN Printloom steuert den Arm (services/arm_owner). `claim`: unmittelbar vor dem
     Senden. `lenient`: Vorab-Prüfung vor der eigenen Buchung; ist Moonraker nicht
@@ -181,6 +204,8 @@ async def _assert_arm_ours(base: str, claim: bool = False, lenient: bool = False
         if not lenient:
             raise HTTPException(e.status, str(e))
     except arm_owner.ArmRefused as e:
+        if isinstance(e, arm_owner.ArmUnchecked):
+            autofarm.need_arm_check()
         raise HTTPException(e.status, str(e))
 
 
@@ -260,9 +285,11 @@ async def _fire_moonraker_script(url: str, script: str) -> bool:
     still running when the wait window elapsed, False if it already finished. Raises
     HTTPException on a real failure (Klipper rejected it, or the host is unreachable)."""
     script = _force_absolute(script)
+    estops = _estops
     await _assert_arm_ours(url.rsplit("/printer/gcode/script", 1)[0], claim=_moves(script))
     try:
         async with httpx.AsyncClient(timeout=_MOONRAKER_TRIGGER_TIMEOUT) as client:
+            _assert_still_allowed(estops, script)
             r = await client.post(url, json={"script": script})
         if r.status_code != 200:
             raise HTTPException(502, f"Moonraker: {_moonraker_reason(r)}")
@@ -435,16 +462,22 @@ async def execute_macro(request: MacroExecutionRequest, db: Session = Depends(ge
             f"Device macro {request.macro_name}: {'done' if ok else 'failed'} — \"{msg}\"")
         return MacroExecutionResponse(success=ok, macro_name=request.macro_name,
                                       message=msg, timestamp=datetime.now(timezone.utc))
+    estops = _estops
     try:
         await arm_owner.require(_base(klipper), claim=True, moves=True,
                                 farm_running=bool(autofarm._farm.get("running")))
         async with httpx.AsyncClient(timeout=120.0) as client:
+            _assert_still_allowed(estops, script)
             response = await client.post(f"{_base(klipper)}/printer/gcode/script",
                                          json={"script": script})
     except arm_owner.ArmUnreachable as e:
         return antwort(False, f"Moonraker nicht erreichbar: {e}")
     except arm_owner.ArmRefused as e:
+        if isinstance(e, arm_owner.ArmUnchecked):
+            autofarm.need_arm_check()
         raise HTTPException(e.status, str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         return antwort(False, f"Moonraker nicht erreichbar: {e}")
     if response.status_code == 200:
@@ -550,6 +583,8 @@ async def emergency_stop(db: Session = Depends(get_db)):
     # sofort los (sleep(0) lässt die Anfrage starten), gewartet wird erst nach der
     # Sperre: Bis v1.1.44 liefen Farm und Stresstest bis zu 5 s (Klipper-Timeout)
     # ohne Sperre weiter, gerade wenn Klipper nicht antwortet.
+    global _estops
+    _estops += 1
     logger.warning("EMERGENCY STOP triggered")
     try:
         arm_geraete, estops = _klipper_estop_start(db)
@@ -614,13 +649,18 @@ async def emergency_stop(db: Session = Depends(get_db)):
 
 
 async def _runs_for_other(klipper: Device) -> bool:
-    """Arbeitet dieser Arm gerade für ein anderes Printloom? Unbekannt zählt als nein."""
+    """Arbeitet dieser Arm womöglich gerade für ein anderes Printloom? Auch ein unlesbarer
+    Besitzer zählt; nur ein nicht „bereiter“ Klipper wird dann neu gestartet."""
     try:
-        if (await arm_owner.read(_base(klipper))).kind != "foreign":
+        try:
+            kind = (await arm_owner.read(_base(klipper))).kind
+        except arm_owner.ArmRefused:
+            kind = "unreadable"
+        if kind not in ("foreign", "unreadable"):
             return False
         info = await _moonraker_get(klipper, "/printer/info")
         return (info.json().get("result") or {}).get("state") == "ready"
-    except (arm_owner.ArmRefused, HTTPException, ValueError, AttributeError):
+    except (HTTPException, ValueError, AttributeError):
         return False
 
 
@@ -687,7 +727,21 @@ async def get_arm_owner(db: Session = Depends(get_db)):
     klipper = db.query(Device).filter(Device.device_type == PrinterType.KLIPPER).first()
     if not klipper:
         return {"state": "none", "foreign": False}
-    return await arm_owner.status(_base(klipper))
+    from app.routers import autofarm
+    out = await arm_owner.status(_base(klipper))
+    out["check"] = bool(autofarm._farm.get("arm_check")) or out["check"]
+    return out
+
+
+ARM_STILL_MOVING = "Der Arm fährt gerade. Erst übernehmen, wenn er stillsteht."
+
+
+@router.post("/arm-owner/check")
+async def confirm_arm_check():
+    """Bestätigt: Greifer leer, Druckbett und Regal wie eingetragen. Bewegt nichts."""
+    from app.routers import autofarm
+    await autofarm.arm_checked()
+    return {"success": True}
 
 
 @router.post("/arm-owner/take-over")
@@ -695,6 +749,12 @@ async def take_over_arm(db: Session = Depends(get_db)):
     """Den Arm bewusst hierher holen. Bewegt nichts."""
     from app.routers import autofarm
     klipper = _klipper(db)
+    try:
+        state = (await _arm_objects(klipper, "idle_timeout")).get("idle_timeout") or {}
+    except HTTPException:
+        state = {}                      # nicht erreichbar: Das Übernehmen selbst meldet es
+    if state.get("state") == "Printing":
+        raise HTTPException(409, ARM_STILL_MOVING)
     try:
         stale = await arm_owner.take_over(_base(klipper), bool(autofarm._farm.get("running")))
     except arm_owner.ArmRefused as e:

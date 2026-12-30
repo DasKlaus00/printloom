@@ -354,8 +354,10 @@ def update_slot(slot_id: str, body: dict):
         rack = int(slot_id.split("-")[0])
         if rack_logic.content_of(data, rack) == rack_logic.CONTENT_NONE and body.get("status", "free") != "free":
             raise HTTPException(400, f"An Platz {rack} steht kein Regal")
-        rack_store.settle(data, slot_id)
-        slot = data["slots"][slot_id]
+        # Geprüft wird das Fach, wie der Mensch es sieht. Die Frist zum Rückgängig endet erst,
+        # wenn nichts mehr ablehnt.
+        checked = rack_store.booked(data)
+        slot = checked["slots"][slot_id]
         old_status = slot.get("status")
         if body.get("status") == rack_logic.OFF:
             # Ein gesperrtes Fach gilt als leer: Drucke dürfen hineinragen. Von „Belegt" her hat
@@ -365,6 +367,19 @@ def update_slot(slot_id: str, body: dict):
             if old_status in _PLATE_PRESENT:
                 raise HTTPException(400, f"Fach {slot_id} ist belegt oder für einen Druck reserviert — sperren geht nur "
                                          "bei einem leeren Fach")
+        if "empty_plate" in body:
+            try:
+                want = rack_store._flag(body["empty_plate"], "empty_plate")
+            except ValueError as e:
+                raise HTTPException(422, str(e))
+            if want:
+                after = {**slot, **({"status": body["status"]} if "status" in body else {})}
+                problem = plate_target.plate_problem(
+                    {**checked, "slots": {**checked["slots"], slot_id: after}}, slot_id)
+                if problem:
+                    raise HTTPException(400, problem)
+        rack_store.settle(data, slot_id)
+        slot = data["slots"][slot_id]
         for field in ("status", "file_id", "file_name", "object_height_mm", "note"):
             if field in body:
                 slot[field] = body[field]
@@ -374,14 +389,7 @@ def update_slot(slot_id: str, body: dict):
             # „Hier liegt eine leere Platte" — nur ohne Magazin sinnvoll, sonst käme der
             # Nachschub aus zwei Quellen. Ein Fach mit Druck drin kann keine leere Platte
             # halten, deshalb nur auf freien Fächern setzbar.
-            try:
-                want = rack_store._flag(body["empty_plate"], "empty_plate")
-            except ValueError as e:
-                raise HTTPException(422, str(e))
             if want:
-                problem = plate_target.plate_problem(data, slot_id)
-                if problem:
-                    raise HTTPException(400, problem)
                 if not slot.get("empty_plate") and plate_target.open_count(data):
                     # Von Hand eingetragen: Diese Platte fehlt nicht mehr. Sonst bäte Printloom
                     # noch einmal darum, und „Liegt drin“ buchte eine, die es nicht gibt.
