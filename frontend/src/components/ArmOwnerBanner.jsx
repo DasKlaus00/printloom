@@ -26,7 +26,7 @@ export default function ArmOwnerBanner({ onOpenRack }) {
     }
     return (
       <div role="alert" className="bg-amber-900 border-b border-amber-700 px-5 py-2 flex flex-wrap items-center gap-3 flex-shrink-0">
-        <p className="text-amber-200 text-[13px] flex-1 min-w-0">
+        <p className="text-amber-200 text-[13px] w-full sm:w-auto sm:flex-1 min-w-0">
           {tr('Ein anderes Printloom hat den Arm bewegt. Ist der Greifer leer, und stimmen Druckbett und Regal mit den Einträgen? Bis zur Bestätigung fährt von hier nichts.')}
         </p>
         <button type="button" onClick={onOpenRack} className="btn btn-secondary btn-sm">{tr('Zum Regal')}</button>
@@ -47,7 +47,7 @@ export default function ArmOwnerBanner({ onOpenRack }) {
 
   return (
     <div role="alert" className="bg-amber-900 border-b border-amber-700 px-5 py-2 flex flex-wrap items-center gap-3 flex-shrink-0">
-      <div className="text-amber-200 text-[13px] flex-1 min-w-0">
+      <div className="text-amber-200 text-[13px] w-full sm:w-auto sm:flex-1 min-w-0">
         <p>
           {owner.state === 'unreadable'
             ? tr('Wer den Arm steuert, ist nicht lesbar. Es fährt nichts — erst den Arm übernehmen.')
