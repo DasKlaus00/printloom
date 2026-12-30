@@ -624,7 +624,7 @@ def test_handfahrt_waehrend_eine_position_verrechnet_wird_wird_abgelehnt(lage, m
     monkeypatch.setattr(control, "_send_script", senden)
     monkeypatch.setattr(control, "_geometry_from_request", lambda r: m.merge_defaults(magnet(**ALL_ON)))
     monkeypatch.setattr(control, "_rack_config", lambda: None)
-    monkeypatch.setattr(control.start_checks, "grab_problem", lambda *a: None)
+    monkeypatch.setattr(control.start_checks, "grab_problem", lambda *a, **k: None)
     monkeypatch.setattr(control, "_klipper", lambda *a, **k: SimpleNamespace(is_active=True))
     with pytest.raises(control.HTTPException) as e:
         asyncio.run(control.run_ottoeject_op({"op": "grab", "rack": 1, "slot": 2}, db=None))
