@@ -2902,4 +2902,5 @@ export default {
   "Über Fach 1 ist nicht genug frei, um die Platte aus Fach {0} anzuheben": "1 号格位上方空间不足，无法抬起格位 {0} 中的打印板",
   "Kein Platz für den Greifer": "夹爪没有足够空间",
   "Regal {0}: Der Arm hebt beim Ablegen zu hoch an, die Platte stieße an die darüber (Kalibrierung, Ablegen)": "料架 {0}：机械臂放置时抬得过高，打印板会撞到上方的打印板（校准，放置）",
+  "Das genannte Fach räumen und im Regal auf leer stellen, dann fortsetzen. Oder den Druck herausnehmen und bestätigen.": "请清空所示格位并在货架中将其设为空，然后继续。或者取出打印件并确认。",
 }

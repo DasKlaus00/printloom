@@ -3265,6 +3265,7 @@ const EN_STRINGS = {
   "Über Fach 1 ist nicht genug frei, um die Platte aus Fach {0} anzuheben": "Not enough clearance above slot 1 to lift the plate out of slot {0}",
   "Kein Platz für den Greifer": "No room for the gripper",
   "Regal {0}: Der Arm hebt beim Ablegen zu hoch an, die Platte stieße an die darüber (Kalibrierung, Ablegen)": "Rack {0}: the arm lifts too high when storing, the plate would hit the one above (Calibration, storing)",
+  "Das genannte Fach räumen und im Regal auf leer stellen, dann fortsetzen. Oder den Druck herausnehmen und bestätigen.": "Clear the slot named here and set it to empty in the rack, then resume. Or take the print out and confirm.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

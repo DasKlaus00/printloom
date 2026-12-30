@@ -167,6 +167,10 @@ NOTE_MANUAL = ("Zurücklegen ist hier nicht möglich: Die leere Platte von Hand 
 # Nimmt jemand den Druck von Hand heraus, entfällt der Teil des Zyklus, der die Tür öffnet.
 NOTE_DOOR_OPEN = "Nimmst du den Druck heraus, die Tür des Druckers offen lassen: Der Arm legt dort die nächste Platte ein."
 NOTE_DOOR_CLOSE = "Nimmst du den Druck heraus, die Tür des Druckers wieder schließen: Der Arm öffnet sie selbst."
+# Kein Platz am Fach, der Druck liegt noch im Drucker: der zweite Ausweg, nur mit dem Knopf.
+SLOT_BLOCKED_TAKE = ("Das genannte Fach räumen und im Regal auf leer stellen, dann fortsetzen. "
+                     "Oder den Druck herausnehmen und bestätigen.")
+
 BY_HAND = frozenset({"too_tall_end", "bed_lost", "print_failed", "slot_blocked"})
 
 _MOVES = ("confirm_gripper_empty", "confirm_bed_empty", "confirm_both_empty", "return_plate")
@@ -229,6 +233,8 @@ def help_for(cls: Optional[str], context: Optional[dict] = None) -> Optional[dic
         if a == "skip_job" and (holding != "none" or bed != "empty"):
             continue
         out.append(a)
+    if cls == "slot_blocked" and "confirm_bed_empty" in out:
+        fix = SLOT_BLOCKED_TAKE
     note = ctx.get("note") if "return_plate" in actions else None
     if ctx.get("door_note") and "confirm_bed_empty" in out:
         note = ctx["door_note"]

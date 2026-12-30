@@ -12,7 +12,11 @@ from app.services import forecast, rack_logic, store_room
 
 def plate_problem(data: dict, slot_id: str) -> str | None:
     """Warum in diesem Fach keine leere Platte liegen kann, oder None."""
-    data = store_room.planned(data)
+    return _plate_problem(store_room.planned(data), slot_id)
+
+
+def _plate_problem(data: dict, slot_id: str) -> str | None:
+    """plate_problem mit schon ergänzten Regal-Daten (store_room.planned liest die Geometrie)."""
     rack, fach = (int(x) for x in slot_id.split("-"))
     view = rack_logic.rack_cfg(data, rack)
     if rack_logic.magazine_slot_of(view) > 0:
@@ -65,7 +69,6 @@ def open_count(data: dict) -> int:
 
 def _in_the_way(data: dict, rack: int, fach: int) -> bool:
     """Nähme eine Platte hier einem reservierten Druck den Platz zum Einlagern?"""
-    data = store_room.planned(data)
     view = rack_logic.rack_cfg(data, rack)
     for key, slot in data["slots"].items():
         r, s = (int(x) for x in key.split("-"))
@@ -91,12 +94,13 @@ def _in_the_way(data: dict, rack: int, fach: int) -> bool:
 
 def target(data: dict) -> str | None:
     """Fach für die nächste leere Platte oder None: keins frei, ohne Prüfung zu verletzen."""
+    data = store_room.planned(data)      # einmal, nicht je Kandidat
     covered = forecast.covered(data)
     for r, s in places(data):
         key = f"{r}-{s}"
         slot = data["slots"].get(key)
         if (slot is None or slot.get("empty_plate") or key in covered
-                or plate_problem(data, key) or _in_the_way(data, r, s)):
+                or _plate_problem(data, key) or _in_the_way(data, r, s)):
             continue
         return key
     return None

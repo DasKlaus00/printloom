@@ -127,9 +127,11 @@ def _gap_above(geom: dict, rack: int, slot=None) -> float:
     return min(gaps, default=math.inf)
 
 
-def grab_problem(geom: dict, data: dict, op: str, rack, slot):
+def grab_problem(geom: dict, data: dict, op: str, rack, slot, removable=None):
     """Vor einem einzelnen Griff im Kompakt-Regal: Stößt die Platte beim Anheben an die darüber,
-    oder passt der Greifer nicht darunter? → Text oder None."""
+    oder passt der Greifer nicht darunter? → Text oder None. `removable` wie bei
+    rack_logic.compact_grip_problem: Die Farm holt die Platten darunter vorher (None), von Hand
+    und beim Einmessen bleiben sie liegen (leere Menge)."""
     rack, slot = int(rack), int(slot)
     if op not in ("grab", "grab_magazine") or not rack_logic.is_compact(rack_logic.rack_cfg(data, rack)) or motion.op_override(geom, op):
         return None
@@ -137,7 +139,7 @@ def grab_problem(geom: dict, data: dict, op: str, rack, slot):
             and not fits_under_plate(geom, rack, "grab", slot):
         return lift_text(rack)
     view = rack_logic.rack_cfg(store_room.planning(data, geom), rack)
-    other = rack_logic.compact_grip_problem(view, rack, slot)
+    other = rack_logic.compact_grip_problem(view, rack, slot, removable)
     return store_room.grip_text(f"{rack}-{slot}", other) if other else None
 
 

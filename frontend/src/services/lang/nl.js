@@ -2902,4 +2902,5 @@ export default {
   "Über Fach 1 ist nicht genug frei, um die Platte aus Fach {0} anzuheben": "Boven vak 1 is niet genoeg ruimte om de plaat uit vak {0} op te tillen",
   "Kein Platz für den Greifer": "Geen ruimte voor de grijper",
   "Regal {0}: Der Arm hebt beim Ablegen zu hoch an, die Platte stieße an die darüber (Kalibrierung, Ablegen)": "Rek {0}: de arm tilt bij het wegzetten te hoog op, de plaat zou de plaat erboven raken (Kalibratie, wegzetten)",
+  "Das genannte Fach räumen und im Regal auf leer stellen, dann fortsetzen. Oder den Druck herausnehmen und bestätigen.": "Maak het genoemde vak leeg en zet het in het rek op leeg, hervat dan. Of haal de print eruit en bevestig.",
 }

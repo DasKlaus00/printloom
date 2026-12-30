@@ -5,6 +5,7 @@ noch im Drucker, bucht das Auswurf-Tor um. Daten in der echten Form.
 """
 import asyncio
 import random
+import time
 
 import pytest
 
@@ -163,14 +164,16 @@ def test_ohne_passendes_fach_haelt_es_und_laesst_die_reservierung(farm, monkeypa
     assert rack_store.load()["slots"]["1-3"]["status"] == "printing"
 
 
-@pytest.mark.parametrize("aendern", ["free", "done", "locked"])
+@pytest.mark.parametrize("aendern", ["free", "done", "locked", "occupied"])
 def test_geaenderte_reservierung_wird_vor_dem_auswerfen_erkannt(farm, monkeypatch, aendern):
     data = kompakt()
     af = farm(data, geometrie())
     eintrag = reserviert(af, data, "1-1", 10)
     data["slots"]["1-1"].update(status=aendern, object_height_mm=None if aendern == "free" else 10)
     rack_store.save(data)
-    assert _tor(af, monkeypatch, eintrag) == []
+    halte = _tor(af, monkeypatch, eintrag)
+    # Ein von Hand geänderter Eintrag (dort liegt womöglich ein Druck): erst nachsehen lassen.
+    assert [c for c, _ in halte] == ([] if aendern == "free" else ["slot_blocked"])
     slots = rack_store.load()["slots"]
     assert slots[eintrag["slot"]]["status"] == "printing"
     if aendern == "free":
@@ -293,3 +296,97 @@ def test_ablegen_unter_einer_platte_braucht_platz_fuer_den_hub():
     assert pruefen(3, high=13) == start_checks.STORE_LIFT.format(1)
     assert pruefen(3, high=5) is None
     assert pruefen(5, high=13) is None
+
+
+def test_von_hand_eingelagert_und_bett_leer_bestaetigt_bucht_nicht_um(farm, monkeypatch):
+    data = kompakt()
+    af = farm(data, geometrie())
+    eintrag = reserviert(af, data, "1-1", 10)
+    ablegen(data, "1-1", 10, "done")
+    rack_store.save(data)
+    with pytest.raises(af._TakenByHand):
+        _tor(af, monkeypatch, eintrag, lambda: af._farm.update(bed="empty"))
+    assert eintrag["slot"] == "1-1"
+    assert [k for k, s in rack_store.load()["slots"].items() if s["status"] != "free"] == ["1-1"]
+
+
+def test_umbuchen_wartet_die_entnahme_frist_ab_und_speichert(farm, monkeypatch):
+    """Während des Drucker-Tors drückt jemand „Entnommen“: Erst nach der Frist wird umgebucht."""
+    data = kompakt()
+    ablegen(data, "1-1", 4)
+    af = farm(data, geometrie())
+    eintrag = reserviert(af, data, "1-3", 20)                 # braucht heute 3 Fächer
+    ablauf = []
+
+    async def frist():
+        ablauf.append(("frist", eintrag["slot"]))
+        rack_store.HOLDS.pop("1-9", None)
+
+    async def gespeichert():
+        ablauf.append(("gespeichert", eintrag["slot"]))
+
+    async def drucker_tor(device):
+        if not ablauf:
+            monkeypatch.setitem(rack_store.HOLDS, "1-9", time.monotonic() + 100)
+
+    async def halten(*a, **k):
+        raise AssertionError(a)
+    monkeypatch.setattr(af, "_await_release", frist)
+    monkeypatch.setattr(af, "_saved_gate", gespeichert)
+    monkeypatch.setattr(af, "_eject_gates", drucker_tor)
+    monkeypatch.setattr(af, "_hold_until_resumed", halten)
+    asyncio.run(af._eject_room_gate(eintrag, object()))
+    assert eintrag["slot"] != "1-3"
+    assert ablauf == [("frist", "1-3"), ("gespeichert", eintrag["slot"])]
+
+
+# ── Handgriff und Einmessen: keine Platte darunter wird vorher geholt ───────
+
+def _zwei_platten(greifer=12):
+    data = regal(greifer=greifer)
+    for k in ("1-5", "1-6"):
+        data["slots"][k]["empty_plate"] = True
+    return data
+
+
+@pytest.mark.parametrize("greifer, geht", [(12, False), (None, True)])
+def test_handgriff_sieht_die_platte_direkt_darunter(greifer, geht):
+    data, geom = _zwei_platten(greifer), geometrie()
+    assert start_checks.grab_problem(geom, data, "grab", 1, 5) is None           # Farm holt 1-6 zuerst
+    text = start_checks.grab_problem(geom, data, "grab", 1, 5, removable=set())
+    assert (text is None) is geht and (geht or "Fach 1-6" in text)
+
+
+# ── Leere Platten knapp unter dem Deckel ────────────────────────────────────
+
+def _platte_oben():
+    data = regal(frei=5)
+    data["slots"]["1-1"]["empty_plate"] = True
+    return data
+
+
+def test_grund_oben_wird_so_genannt(farm):
+    af = farm(_platte_oben(), geometrie())
+    assert af._tight_top() == store_room.grip_text("1-1", "top")
+
+
+def test_grund_oben_nicht_wenn_ein_druck_im_weg_ist(farm):
+    af = farm(_leerplatte_ueber_druck(20), geometrie())
+    assert af._tight_top() is None
+
+
+@pytest.mark.parametrize("bett, angeboten", [("printed", True), ("empty", False)])
+def test_hinweis_nennt_den_ausweg_nur_mit_knopf(bett, angeboten):
+    hilfe = farm_help.help_for("slot_blocked", {"running": True, "paused": True, "bed": bett, "holding": "none"})
+    assert ("Druck herausnehmen und bestätigen" in hilfe["fix"]) is angeboten
+
+
+def test_zielfach_liest_die_geometrie_nur_einmal(farm, monkeypatch):
+    data = kompakt()
+    ablegen(data, "1-1", 4)
+    farm(data, geometrie())
+    lesen = []
+    echt = geometry_store.load_raw
+    monkeypatch.setattr(geometry_store, "load_raw", lambda: lesen.append(1) or echt())
+    assert plate_target.target(rack_store.load())
+    assert len(lesen) == 1
