@@ -63,5 +63,6 @@ def _kein_farmlauf_wirkt_nach():
         from app.routers import autofarm
     except Exception:          # Tests ohne FastAPI
         return
-    for key in ("_door_shut", "_bed_off", "_bed_load", "_bed_job", "_cycle"):
+    for key in ("_door_shut", "_bed_off", "_bed_load", "_bed_job", "_cycle", "_known_run", "_run_device",
+                "_own_files", "_other_beds", "_z_homed_on", "_printer_held"):
         autofarm._farm.pop(key, None)

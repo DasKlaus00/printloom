@@ -11,6 +11,7 @@ on:
 
 jobs:
   backend:
+    timeout-minutes: 15          # ein hängender Test soll rot werden, nicht stundenlang laufen
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
