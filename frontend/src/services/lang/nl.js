@@ -2811,4 +2811,6 @@ export default {
   "Die Anfahrt zur Tür und das Wegfahren danach laufen mit höherem Vorschub; der Weg an der Tür selbst bleibt gleich.": "Het naderen van de deur en het wegrijden daarna gaan met een hogere voeding; de weg aan de deur zelf blijft gelijk.",
   "Beschleunigung: nur Werte von 50 bis 1000 mm/s²": "Versnelling: alleen waarden van 50 tot 1000 mm/s²",
   "Die Beschleunigung des OTTOeject ist noch erhöht und ließ sich nicht zurücksetzen. Keine Fahrt, bis das gelingt: OTTOeject prüfen": "De versnelling van de OTTOeject is nog verhoogd en kon niet worden teruggezet. Geen beweging tot dat lukt: controleer de OTTOeject",
+  "Der Arm wurde inzwischen von Hand bewegt — es wurde nichts gesendet, bitte noch einmal": "De arm is intussen met de hand bewogen — er is niets verzonden, probeer het opnieuw",
+  "Der OTTOeject wurde inzwischen anderweitig belegt — es wurde nichts gesendet": "De OTTOeject is intussen door iets anders in gebruik genomen — er is niets verzonden",
 }

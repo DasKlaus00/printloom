@@ -182,8 +182,11 @@ def arm_an(monkeypatch, y=200.0, homed="xyz", fehler=None):
         if fehler:
             raise fehler
         return {"position": [50.0, y, 100.0, 0], "homed_axes": homed}
+    async def steht(_k):
+        return True
     monkeypatch.setattr(af, "SessionLocal", DB)
     monkeypatch.setattr(control, "_toolhead", toolhead)
+    monkeypatch.setattr(control, "_arm_still", steht)
 
 
 @run
@@ -325,6 +328,12 @@ def anlage(stand, tmp_path, monkeypatch):
 
     async def frei(*a, **k):
         pass
+
+    async def steht(_k):
+        return True
+    monkeypatch.setattr(af, "SessionLocal", lambda: DB())
+    monkeypatch.setattr(DB, "close", lambda self: None, raising=False)
+    monkeypatch.setattr(control, "_arm_still", steht)
     monkeypatch.setattr(control, "_arm_objects", objects)
     monkeypatch.setattr(control, "_fire_moonraker_script", fire)
     monkeypatch.setattr(control, "_assert_printer_free", frei)

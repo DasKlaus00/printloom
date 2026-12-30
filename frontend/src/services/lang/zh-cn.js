@@ -2811,4 +2811,6 @@ export default {
   "Die Anfahrt zur Tür und das Wegfahren danach laufen mit höherem Vorschub; der Weg an der Tür selbst bleibt gleich.": "靠近舱门和之后离开时使用更高的进给速度；在门上的运动路径保持不变。",
   "Beschleunigung: nur Werte von 50 bis 1000 mm/s²": "加速度：仅限 50 至 1000 mm/s²",
   "Die Beschleunigung des OTTOeject ist noch erhöht und ließ sich nicht zurücksetzen. Keine Fahrt, bis das gelingt: OTTOeject prüfen": "OTTOeject 的加速度仍处于提高状态且无法复位。复位成功前不会移动：请检查 OTTOeject",
+  "Der Arm wurde inzwischen von Hand bewegt — es wurde nichts gesendet, bitte noch einmal": "机械臂在此期间被手动移动 — 未发送任何指令，请重试",
+  "Der OTTOeject wurde inzwischen anderweitig belegt — es wurde nichts gesendet": "OTTOeject 在此期间被其他操作占用 — 未发送任何指令",
 }

@@ -277,7 +277,7 @@ def geraet(monkeypatch):
                 raise a
             return SimpleNamespace(status_code=a, text="boom", json=lambda: {"error": {"message": "boom"}})
 
-    klipper = SimpleNamespace(ip_address="127.0.0.1", port=1, device_type=PrinterType.KLIPPER)
+    klipper = SimpleNamespace(ip_address="127.0.0.1", port=1, device_type=PrinterType.KLIPPER, is_active=True)
 
     class Query:
         def filter(self, *a):
@@ -393,6 +393,10 @@ def test_farm_liest_die_lage_nur_bei_sicher_leerem_referenziertem_arm(geraet, mo
         gefragt.append(1)
         return {"homed_axes": "xyz", "position": [1, 2, 3, 0], "max_accel": 100}
 
+    async def steht(klipper):
+        return True
+
+    monkeypatch.setattr(control, "_arm_still", steht)
     monkeypatch.setattr(control, "_toolhead", toolhead)
     monkeypatch.setattr(af, "gripper_empty_known", lambda: aendern != "leer_unbekannt")
     monkeypatch.setitem(af._farm, "needs_home", aendern == "needs_home")
@@ -423,3 +427,160 @@ def test_speichern_lehnt_werte_ausserhalb_ab(tmp_path, monkeypatch):
     r = client.put("/api/control/ottoeject/geometry", json={"fast": {"fetch": True}}, headers=head)
     assert r.status_code == 200
     assert client.get("/api/control/ottoeject/geometry").json()["geometry"]["fast"]["fetch"] is True
+
+
+# ── Offener Merker: der erhöhte Wert ist nie der alte ───────────────────────
+
+def _merker():
+    return json.loads(Path(arm_accel.PATH).read_text("utf-8"))
+
+
+RAISED = SCRIPT.replace("ACCEL=400 ; printloom-accel old=100", "ACCEL=600 ; printloom-accel old=400")
+
+
+def test_offener_merker_wird_nie_ueberschrieben(geraet):
+    arm_accel.prepare(SCRIPT)
+    out, nr = arm_accel.prepare(RAISED)
+    assert _merker()["old"] == 100 and nr is None
+    assert "SET_VELOCITY" not in out and "G1 X1" in out
+
+
+def test_antwort_einer_frueheren_fahrt_loescht_den_neueren_merker_nicht(geraet):
+    _, erste = arm_accel.prepare(SCRIPT)
+    Path(arm_accel.PATH).unlink()                       # inzwischen zurückgesetzt
+    arm_accel.prepare(SCRIPT)                           # nächste Fahrt
+    arm_accel.done(erste)
+    assert arm_accel.pending()
+
+
+@pytest.fixture
+def lage(geraet, monkeypatch):
+    """Sicher leerer Arm; das Gerät in Moonrakers Antwortform."""
+    z = SimpleNamespace(tempo=0.0, m400=200, gesendet=[], dabei=None)
+
+    async def objects(klipper, query):
+        if z.dabei:
+            z.dabei()
+        return {"toolhead": {"homed_axes": "xyz", "position": [293.0, 100.0, 70.0, 0.0], "max_accel": 400.0},
+                "motion_report": {"live_position": [293.0, 100.0, 70.0, 0.0], "live_velocity": z.tempo,
+                                  "live_extruder_velocity": 0.0}}
+
+    async def post(self, url, json=None):
+        z.gesendet.append(json["script"])
+        if isinstance(z.m400, BaseException):
+            raise z.m400
+        return SimpleNamespace(status_code=z.m400)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    monkeypatch.setattr(control, "_arm_objects", objects)
+    monkeypatch.setattr(af, "gripper_empty_known", lambda: True)
+    return z
+
+
+def _arm(fast=ALL_ON):
+    return asyncio.run(af._empty_arm("grab", m.merge_defaults(magnet(**fast))))
+
+
+def test_stehender_arm_wird_gelesen(lage):
+    assert _arm() == {"x": 293.0, "y": 100.0, "accel": 400.0}
+    assert lage.gesendet == ["M400"]
+
+
+def test_bei_offenem_merker_gilt_der_gelesene_wert_nicht_als_alter(lage):
+    arm_accel.prepare(SCRIPT)
+    assert _arm()["accel"] is None
+
+
+@pytest.mark.parametrize("aendern", [
+    {"tempo": 66.0}, {"tempo": None}, {"m400": 400}, {"m400": httpx.ReadTimeout("läuft")}])
+def test_arm_der_nicht_sicher_steht_hat_keine_lage(lage, aendern):
+    for k, v in aendern.items():
+        setattr(lage, k, v)
+    assert _arm() is None
+    assert asyncio.run(af._empty_arm_y("move_to_printer", m.merge_defaults(magnet()))) is None
+
+
+@pytest.mark.parametrize("was", ["handfahrt", "needs_home", "greifer"])
+def test_aenderung_waehrend_des_lesens_verwirft_die_lage(lage, monkeypatch, was):
+    def dabei():
+        if was == "handfahrt":
+            monkeypatch.setattr(af, "_hand_moves", af._hand_moves + 1)
+        elif was == "needs_home":
+            monkeypatch.setitem(af._farm, "needs_home", True)
+        else:
+            monkeypatch.setattr(af, "gripper_empty_known", lambda: False)
+
+    lage.dabei = dabei
+    assert _arm() is None
+
+
+def test_handfahrt_und_farm_lesen_ueber_dieselbe_funktion(lage, monkeypatch):
+    monkeypatch.setitem(af._farm, "needs_home", True)
+    assert _arm() is None and not lage.gesendet
+    assert not hasattr(control, "_empty_arm")           # keine zweite Fassung
+
+
+# ── Nach dem Warten aufs Zurücksetzen erneut prüfen ─────────────────────────
+
+def _waehrend_reset(geraet, was, monkeypatch):
+    """Der erste Aufruf ist das Zurücksetzen; währenddessen ändert sich etwas."""
+    def antwort():
+        if was == "notaus":
+            geraet.notaus = True
+        elif was == "besitz":
+            monkeypatch.setitem(af._farm, "_returning", True)
+        else:
+            monkeypatch.setattr(af, "_hand_moves", af._hand_moves + 1)
+        return 200
+
+    arm_accel.prepare(SCRIPT)
+    geraet.antworten = [antwort]
+
+
+def _macro():
+    klipper_url = "http://127.0.0.1:1"
+    request = SimpleNamespace(macro_name=sorted(control.VALID_MACROS - control.BAMBU_PRINTER_MACROS
+                                                - control.OLD_RACK_MACROS)[0])
+    return klipper_url, request
+
+
+@pytest.mark.parametrize("was", ["notaus", "besitz", "hand"])
+@pytest.mark.parametrize("weg", ["farm", "hand", "macro"])
+def test_nach_dem_zuruecksetzen_wird_neu_geprueft(geraet, monkeypatch, weg, was):
+    monkeypatch.setattr(af, "motion_owner",
+                        lambda **kw: "belegt" if af._farm.get("_returning") else None)
+    monkeypatch.setattr(control, "_klipper",
+                        lambda *a, **k: SimpleNamespace(ip_address="127.0.0.1", port=1))
+    monkeypatch.setattr(control, "_assert_free_way", lambda *a, **k: None)
+    monkeypatch.setattr(control, "_load_geometry", lambda: m.merge_defaults({}))
+    monkeypatch.setattr(af, "hand_plate", lambda *a, **k: None)
+    monkeypatch.setitem(af._farm, "_returning", False)
+    _waehrend_reset(geraet, was, monkeypatch)
+    with pytest.raises((RuntimeError, control.HTTPException)):
+        if weg == "farm":
+            fahre("G1 X5 F600")
+        elif weg == "hand":
+            _hand("G1 X5 F600")
+        else:
+            asyncio.run(control.execute_macro(_macro()[1], db=None))
+    assert geraet.scripts == [RESET]                    # zurückgesetzt, aber keine Fahrt
+
+
+def test_handfahrt_waehrend_eine_position_verrechnet_wird_wird_abgelehnt(lage, monkeypatch, tmp_path):
+    """Zwischen Lesen und Senden bewegt jemand den Arm: Das Script gilt nicht mehr."""
+    gesendet = []
+
+    async def senden(*a, **k):
+        gesendet.append(a)
+
+    monkeypatch.setattr(control, "_assert_free_way",
+                        lambda *a, **k: monkeypatch.setattr(af, "_hand_moves", af._hand_moves + 1))
+    monkeypatch.setattr(control, "_send_script", senden)
+    monkeypatch.setattr(control, "_geometry_from_request", lambda r: m.merge_defaults(magnet(**ALL_ON)))
+    monkeypatch.setattr(control, "_rack_config", lambda: None)
+    monkeypatch.setattr(control.start_checks, "grab_problem", lambda *a: None)
+    monkeypatch.setattr(control, "_klipper", lambda *a, **k: SimpleNamespace(is_active=True))
+    with pytest.raises(control.HTTPException) as e:
+        asyncio.run(control.run_ottoeject_op({"op": "grab", "rack": 1, "slot": 2}, db=None))
+    assert e.value.detail == control.ARM_MOVED and not gesendet
+

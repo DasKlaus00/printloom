@@ -1925,6 +1925,23 @@ class _NotHomed(RuntimeError):
     Gesendet wurde nichts."""
 
 
+ARM_TAKEN = "Der OTTOeject wurde inzwischen anderweitig belegt — es wurde nichts gesendet"
+
+
+def _recheck_before_send(name: str, owner: Optional[str], moves: int) -> None:
+    """Nach dem Warten aufs Zurücksetzen der Beschleunigung: Gilt noch, was vorher geprüft
+    war? Frische Datenbank-Sitzung, kein await bis zum Senden."""
+    db = SessionLocal()
+    try:
+        _stop_on_emergency(name, db)
+    finally:
+        db.close()
+    # Ohne die Farm selbst und ohne die Arm-Sperre: Beide hält der Aufrufer.
+    if motion_owner(ignore_farm=True) not in (None, owner) or hand_moves() != moves:
+        raise RuntimeError(ARM_TAKEN)
+    _check_restart()
+
+
 def _stop_on_emergency(name: str, db) -> None:
     from app.routers import control as _control
     if _control.notaus_aktiv(db):
@@ -2020,13 +2037,18 @@ async def _do_macro(name: str, _recover: bool = True, _home: bool = True,
         async with arm_access(_farm.get("printer_module") or "farm", name[:40]):
             # Schnellere Armfahrten: eine liegengebliebene Beschleunigung zuerst zurück
             # (sonst keine Fahrt), nach jedem Ausgang dieser Fahrt wieder (arm_accel).
-            await arm_accel.restore(url)
-            send = arm_accel.prepare(send)
+            waited = arm_accel.pending()
+            if waited:
+                owner, moves = motion_owner(ignore_farm=True), hand_moves()
+                await arm_accel.restore(url)
             try:
                 async with httpx.AsyncClient(timeout=limit) as client:
+                    if waited:
+                        _recheck_before_send(name, owner, moves)
+                    send, note = arm_accel.prepare(send)
                     r = await client.post(url, json={"script": send})
                 if r.status_code == 200:
-                    arm_accel.done(send)
+                    arm_accel.done(note)
             finally:
                 if arm_accel.pending() and not _notaus_silent():
                     await arm_accel.restore_quietly(url)
@@ -4707,16 +4729,21 @@ async def _door_gate(op: Optional[str], geom: dict) -> None:
         await _gripper_gate("Tür öffnen" if op == "open_door" else "Tür schließen")
 
 
-async def _empty_arm(op: Optional[str], geom: dict) -> Optional[dict]:
-    """Lage des sicher leeren Arms vor dem Holen einer Platte (schnellere Armfahrten), sonst
-    None: Dann fährt er den gemessenen Weg."""
-    if not _motion.wants_arm(geom, op) or _farm.get("needs_home") or not gripper_empty_known():
-        return None
+async def _standing_toolhead() -> Optional[dict]:
+    """Klippers `toolhead` des OTTOeject, aber nur wenn der Arm SICHER steht (kein Script
+    mehr unterwegs, siehe control._arm_still) und währenddessen keine Handfahrt dazukam.
+    Sonst None = unbekannt."""
     from app.routers import control
     db = SessionLocal()
     try:
         klipper = db.query(Device).filter(Device.device_type == PrinterType.KLIPPER).first()
-        return _motion.arm_from_toolhead(await control._toolhead(klipper)) if klipper else None
+        if not klipper or not klipper.is_active:      # Notaus: nichts an das Gerät senden
+            return None
+        moves = hand_moves()
+        if not await control._arm_still(klipper):
+            return None
+        th = await control._toolhead(klipper)
+        return th if hand_moves() == moves else None
     except HTTPException as e:
         logger.info(f"Arm position not readable, measured path: {e.detail}")
         return None
@@ -4724,27 +4751,43 @@ async def _empty_arm(op: Optional[str], geom: dict) -> Optional[dict]:
         db.close()
 
 
+async def _empty_arm(op: Optional[str], geom: dict) -> Optional[dict]:
+    """Lage des sicher leeren, referenzierten, stehenden Arms vor dem Holen einer Platte
+    (schnellere Armfahrten), sonst None: Dann fährt er den gemessenen Weg. EINE Funktion für
+    Farm und Handfahrt."""
+    def clear() -> bool:
+        return not _farm.get("needs_home") and gripper_empty_known()
+
+    if not _motion.wants_arm(geom, op) or not clear():
+        return None
+    # Bei offenem Merker liest sich die erhöhte Beschleunigung wie der alte Wert. Vorher UND
+    # nachher fragen: Er kann während des Lesens entstehen oder verschwinden.
+    raised = arm_accel.pending()
+    arm = _motion.arm_from_toolhead(await _standing_toolhead() or {})
+    if arm is None or not clear():
+        return None
+    if raised or arm_accel.pending():
+        arm["accel"] = None
+    return arm
+
+
 async def _empty_arm_y(op: Optional[str], geom: dict) -> Optional[float]:
     """Y des sicher leeren Arms vor „Vor Drucker fahren“, sonst None (dann ganz zurück). Eine
-    nicht lesbare oder nicht referenzierte Lage ist unbekannt."""
-    if (op not in ("move_to_printer", "move") or _farm.get("needs_home") or _farm.get("bed") == "printing"
-            or _motion.gripper_motion(geom) != "magnet" or not gripper_empty_known()):
+    nicht lesbare, nicht referenzierte oder nicht sicher stehende Lage ist unbekannt."""
+    def clear() -> bool:
+        return not (_farm.get("needs_home") or _farm.get("bed") == "printing"
+                    or not gripper_empty_known())
+
+    if op not in ("move_to_printer", "move") or _motion.gripper_motion(geom) != "magnet" or not clear():
         return None
-    from app.routers import control
-    db = SessionLocal()
+    th = await _standing_toolhead()
+    if not th or not clear() or "y" not in str(th.get("homed_axes") or "").lower():
+        return None
     try:
-        klipper = db.query(Device).filter(Device.device_type == PrinterType.KLIPPER).first()
-        if not klipper:
-            return None
-        th = await control._toolhead(klipper)
-        if "y" not in str(th.get("homed_axes") or "").lower():
-            return None
         return float(th["position"][1])
-    except (HTTPException, KeyError, IndexError, TypeError, ValueError) as e:
+    except (KeyError, IndexError, TypeError, ValueError) as e:
         logger.info(f"Arm position not readable, full pullback: {e}")
         return None
-    finally:
-        db.close()
 
 
 def _has_door() -> bool:

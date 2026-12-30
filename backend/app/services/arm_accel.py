@@ -8,6 +8,7 @@ zurückgesetzt. SET_VELOCITY_LIMIT bewegt nichts.
 import logging
 import os
 import re
+import uuid
 
 import httpx
 
@@ -32,8 +33,12 @@ def pending() -> bool:
     return os.path.exists(PATH)
 
 
-def _clear() -> None:
+def _clear(nr: str) -> None:
+    """Nur den Merker entfernen, den `nr` bezeichnet: Zwischen Senden und Antwort kann eine
+    andere Fahrt einen neuen geschrieben haben."""
     try:
+        if storage.read_json(PATH, {}).get("nr") != nr:
+            return
         os.remove(PATH)
     except FileNotFoundError:
         return
@@ -41,24 +46,34 @@ def _clear() -> None:
         logger.warning(f"Acceleration note not removed, restoring again next move: {e}")
 
 
-def prepare(script: str) -> str:
-    """Vor dem Senden. Erhöht das Script die Beschleunigung, den alten Wert merken. Lässt
-    er sich nicht speichern, fährt das Script ohne die Erhöhung."""
+def _without_boost(script: str) -> str:
+    return "\n".join(line for line in script.split("\n") if TAG not in line)
+
+
+def prepare(script: str) -> tuple[str, str | None]:
+    """Unmittelbar vor dem Senden → (Script, Merker-Nummer für done). Erhöht das Script die
+    Beschleunigung, den alten Wert merken. Ein offener Merker wird nie überschrieben (sein
+    Wert ist der echte, der neue womöglich schon der erhöhte): dann und wenn er sich nicht
+    speichern lässt, fährt das Script ohne die Erhöhung."""
     m = _RAISE_RE.search(script)
     if not m:
-        return script
+        return script, None
+    if pending():
+        logger.warning("Acceleration note still open, moving without the increase")
+        return _without_boost(script), None
+    nr = uuid.uuid4().hex
     try:
-        storage.write_json(PATH, {"old": float(m.group(1))})
+        storage.write_json(PATH, {"old": float(m.group(1)), "nr": nr})
     except (OSError, ValueError) as e:
         logger.warning(f"Old acceleration not saved, moving without the increase: {e}")
-        return "\n".join(line for line in script.split("\n") if TAG not in line)
-    return script
+        return _without_boost(script), None
+    return script, nr
 
 
-def done(script: str) -> None:
+def done(nr: str | None) -> None:
     """Das Script ist ganz durchgelaufen, seine Rücksetz-Zeile also auch."""
-    if _RAISE_RE.search(script):
-        _clear()
+    if nr:
+        _clear(nr)
 
 
 async def restore(url: str) -> None:
@@ -67,7 +82,8 @@ async def restore(url: str) -> None:
     if not pending():
         return
     try:
-        old = float(storage.read_json_checked(PATH, {}, expect=dict)["old"])
+        note = storage.read_json_checked(PATH, {}, expect=dict)
+        old = float(note["old"])
         if not old > 0:
             raise ValueError(f"old={old}")
         async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
@@ -77,7 +93,7 @@ async def restore(url: str) -> None:
     except (storage.BrokenFile, httpx.HTTPError, KeyError, TypeError, ValueError, OSError) as e:
         logger.warning(f"OTTOeject acceleration not restored: {e}")
         raise NotRestored() from e
-    _clear()
+    _clear(note.get("nr"))
 
 
 async def restore_quietly(url: str) -> None:

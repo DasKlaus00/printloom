@@ -3174,6 +3174,8 @@ const EN_STRINGS = {
   "Die Anfahrt zur Tür und das Wegfahren danach laufen mit höherem Vorschub; der Weg an der Tür selbst bleibt gleich.": "The approach to the door and the retreat afterwards use a higher feed rate; the path at the door itself stays the same.",
   "Beschleunigung: nur Werte von 50 bis 1000 mm/s²": "Acceleration: only values from 50 to 1000 mm/s²",
   "Die Beschleunigung des OTTOeject ist noch erhöht und ließ sich nicht zurücksetzen. Keine Fahrt, bis das gelingt: OTTOeject prüfen": "The OTTOeject acceleration is still raised and could not be reset. No move until that works: check the OTTOeject",
+  "Der Arm wurde inzwischen von Hand bewegt — es wurde nichts gesendet, bitte noch einmal": "The arm was moved by hand in the meantime — nothing was sent, please try again",
+  "Der OTTOeject wurde inzwischen anderweitig belegt — es wurde nichts gesendet": "The OTTOeject was taken by something else in the meantime — nothing was sent",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

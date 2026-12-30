@@ -230,23 +230,67 @@ def _force_absolute(script: str) -> str:
     return script if s.upper().startswith("G90") else "G90\n" + script
 
 
+_STILL_TIMEOUT_S = 5.0
+ARM_MOVED = "Der Arm wurde inzwischen von Hand bewegt — es wurde nichts gesendet, bitte noch einmal"
+
+
+async def _arm_still(klipper: Device) -> bool:
+    """Steht der Arm sicher? Eine Fahrt „läuft noch“, wenn die Antwort auf sie nicht
+    abgewartet wurde; dann ist die gemeldete Position mitten aus ihr. M400 geht in Klipper
+    erst durch, wenn jedes Script davor abgearbeitet ist und der Arm steht (es bewegt
+    nichts); zusätzlich muss motion_report Tempo 0 melden. Alles andere heißt nein."""
+    try:
+        async with httpx.AsyncClient(timeout=_STILL_TIMEOUT_S) as client:
+            r = await client.post(f"{_base(klipper)}/printer/gcode/script", json={"script": "M400"})
+        if r.status_code != 200:
+            return False
+        v = (await _arm_objects(klipper, "motion_report"))["motion_report"]["live_velocity"]
+        return abs(float(v)) < 0.001
+    except (HTTPException, httpx.HTTPError, AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
+def _before_restore() -> Optional[tuple]:
+    """Liegt eine Beschleunigung zum Zurücksetzen bereit: (Arm-Besitzer, Handfahrten) vor dem
+    Warten darauf, sonst None (dann wird nicht gewartet)."""
+    from app.routers import autofarm
+    return (autofarm.motion_owner(), autofarm.hand_moves()) if arm_accel.pending() else None
+
+
+def _recheck_before_send(before: Optional[tuple]) -> None:
+    """Nach dem Warten: Notaus (frische Sitzung), Arm-Besitz und Handfahrten noch wie bei der
+    Prüfung des Aufrufers? Kein await bis zum Senden."""
+    if before is None:
+        return
+    from app.routers import autofarm
+    if autofarm._notaus_silent():
+        raise HTTPException(409, NOTAUS_AKTIV)
+    owner = autofarm.motion_owner()
+    if owner and owner != before[0]:
+        raise HTTPException(409, owner)
+    if autofarm.hand_moves() != before[1]:
+        raise HTTPException(409, ARM_MOVED)
+
+
 async def _fire_moonraker_script(url: str, script: str) -> bool:
     """POST a G-code script to Moonraker and wait briefly. Returns True if the move is
     still running when the wait window elapsed, False if it already finished. Raises
     HTTPException on a real failure (Klipper rejected it, or the host is unreachable)."""
     script = _force_absolute(script)
+    before = _before_restore()
     try:
         await arm_accel.restore(url)           # liegengebliebene Beschleunigung zuerst zurück
     except arm_accel.NotRestored:
         raise HTTPException(502, arm_accel.NOT_RESTORED)
-    script = arm_accel.prepare(script)
     try:
         async with httpx.AsyncClient(timeout=_MOONRAKER_TRIGGER_TIMEOUT) as client:
+            _recheck_before_send(before)
+            script, note = arm_accel.prepare(script)
             r = await client.post(url, json={"script": script})
         if r.status_code != 200:
             await arm_accel.restore_quietly(url)
             raise HTTPException(502, f"Moonraker: {_moonraker_reason(r)}")
-        arm_accel.done(script)
+        arm_accel.done(note)
         return False
     except httpx.ReadTimeout:
         # Connected + command sent, but the move is still running → treat as started.
@@ -418,13 +462,17 @@ async def execute_macro(request: MacroExecutionRequest, db: Session = Depends(ge
             f"Device macro {request.macro_name}: {'done' if ok else 'failed'} — \"{msg}\"")
         return MacroExecutionResponse(success=ok, macro_name=request.macro_name,
                                       message=msg, timestamp=datetime.now(timezone.utc))
+    before = _before_restore()
     try:
         await arm_accel.restore(f"{_base(klipper)}/printer/gcode/script")
         async with httpx.AsyncClient(timeout=120.0) as client:
+            _recheck_before_send(before)
             response = await client.post(f"{_base(klipper)}/printer/gcode/script",
                                          json={"script": script})
     except arm_accel.NotRestored as e:
         return antwort(False, str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         return antwort(False, f"Moonraker nicht erreichbar: {e}")
     if response.status_code == 200:
@@ -1019,7 +1067,10 @@ async def _empty_y(db: Session, op: str, geom: dict, printer=None):
             or _motion.gripper_motion(geom) != "magnet":
         return None
     try:
-        th = await _toolhead(_klipper(db))
+        klipper = _klipper(db)
+        if not klipper.is_active or not await _arm_still(klipper):
+            return None
+        th = await _toolhead(klipper)
         homed = str(th.get("homed_axes") or "").lower()
         x, y = (float(v) for v in th["position"][:2])
         g = _motion.merge_defaults(geom)
@@ -1030,18 +1081,6 @@ async def _empty_y(db: Session, op: str, geom: dict, printer=None):
             return None
         return y
     except (HTTPException, KeyError, IndexError, TypeError, ValueError):
-        return None
-
-
-async def _empty_arm(db: Session, op: str, geom: dict) -> Optional[dict]:
-    """Lage des sicher leeren Arms fürs Holen (schnellere Armfahrten), wie in der Farm."""
-    from app.routers import autofarm
-    g = _motion.merge_defaults(geom)
-    if not _motion.wants_arm(g, _motion.canon_op(op)) or not autofarm.gripper_empty_known():
-        return None
-    try:
-        return _motion.arm_from_toolhead(await _toolhead(_klipper(db)))
-    except HTTPException:
         return None
 
 
@@ -1065,6 +1104,10 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
         text = start_checks.grab_problem(_motion.merge_defaults(geom), _rack_config(), _motion.canon_op(op), rack, slot)
         if text:
             raise HTTPException(409, text)
+    from app.routers import autofarm
+    moves = autofarm.hand_moves()
+    empty_y = await _empty_y(db, op, geom, request.get("printer"))
+    empty_arm = await autofarm._empty_arm(_motion.canon_op(op), _motion.merge_defaults(geom))
     try:
         script = _motion.build_op(
             geom, op,
@@ -1073,8 +1116,8 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
             nolift=request.get("nolift"),
             check=not request.get("force"),
             printer=request.get("printer"),
-            empty_y=await _empty_y(db, op, geom, request.get("printer")),
-            empty_arm=await _empty_arm(db, op, geom),
+            empty_y=empty_y,
+            empty_arm=empty_arm,
         )
     except (_geometry_check.GeometryError, ValueError) as e:
         # Bewegung würde die Achse verlassen → NICHT senden. Klipper würde sie mitten
@@ -1089,6 +1132,8 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
     # Falls ein gcode_override ein Geräte-Macro mit RACK=… aufruft: Nummer spiegeln.
     from app.routers import autofarm
     _assert_free_way([_motion.canon_op(op)])           # während der Abfragen kann sich das geändert haben
+    if (empty_y is not None or empty_arm is not None) and autofarm.hand_moves() != moves:
+        raise HTTPException(409, ARM_MOVED)            # das Script rechnet mit der alten Lage
     stand = autofarm.hand_moves() + 1                  # _send_script zählt diese Fahrt mit
     script, running = await _send_script(
         db, script, _motion.canon_op(op),
