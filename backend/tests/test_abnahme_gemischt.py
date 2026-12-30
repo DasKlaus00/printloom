@@ -172,13 +172,13 @@ def test_k1_zufall_vorhersage_wie_farmfunktionen(farm, block):
         rack_store.save(d)
         d = rack_store.load()
         vorher = copy.deepcopy(d)
-        plan = forecast.plan(d, liste)
+        plan = forecast.plan(af._planned(d), liste)      # wie GET /forecast: samt Hub und Höhen
         assert d == vorher, f"seed {seed}: plan() hat die Daten verändert"
         leer = plaetze_ohne_regal(d)
         af._farm.pop("_plate_ready", None)
         for job, row in zip(liste, plan["jobs"]):
             h, data = job["object_height_mm"], rack_store.load()
-            if not rack_logic.storable(h, data)["ok"]:
+            if not rack_logic.storable(h, af._planned(data))["ok"]:
                 soll = ("too_tall", None, None)
                 ist = (row["reason"], row["slot"], row["source"])
                 if ist != soll:

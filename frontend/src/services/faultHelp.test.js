@@ -38,3 +38,18 @@ describe('Fehlerkarte', () => {
       .toBe('Fach 2-4 ist belegt, der Arm braucht den Platz, um den Druck in Fach 2-6 zu legen')
   })
 })
+
+describe('Meldungen vor dem Einlagern (backend services/store_room.py)', () => {
+  // Wortgleich mit room_text: Passt ein Muster nicht, bliebe der Satz in jeder Sprache deutsch.
+  it.each([
+    'Fach 1-2 ist zu nah darüber, um den Druck in Fach 1-5 zu legen',
+    'Höhe des Drucks unbekannt und Fach 1-2 darüber ist belegt — nicht in Fach 1-5 gelegt',
+    'Über Fach 1 ist nicht genug frei, um den Druck in Fach 1-5 zu legen',
+    'Höhe des Drucks unbekannt — nicht in Fach 1-5 gelegt',
+    'So tief kann der Arm beim Lösen nicht absenken (Fach 1-5)',
+    'Fach 1-9 darunter reicht zu weit herauf, der Greifer käme beim Lösen in Fach 1-5 dagegen',
+    'Was in Fach 1-9 liegt, hat keine bekannte Höhe — nicht in Fach 1-5 gelegt',
+  ])('setzt die Fächer wieder ein: %s', text => {
+    expect(trFarmText(text)).toBe(text)
+  })
+})

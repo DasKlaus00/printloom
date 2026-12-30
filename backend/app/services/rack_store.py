@@ -265,6 +265,9 @@ LIMITS = {
     # Bis 40: Das Kompakt-Regal hat 23 Fächer, eigene Bauten auch mehr (bis v1.1.79 war bei 20 Schluss).
     "slots_per_rack":    (1, 40),
     "compact_clearance_mm": (0.0, 60.0),
+    # Zwei gemessene Maße für freie Fächer zwischen Drucken (rack_logic.compact_gap_values).
+    "compact_gripper_mm": (0.5, 200.0),
+    "compact_headroom_mm": (0.0, 1000.0),
     "slot_height_mm":    (1.0, 500.0),
     "slot_tolerance_mm": (0.0, 100.0),
     "slot_stacked_pct":  (0.0, 100.0),
@@ -299,6 +302,26 @@ def _number(body: dict, key: str, cast=float):
     if lo is not None:
         n = max(cast(lo), min(cast(hi), n))
     return n
+
+
+MEASURES = ("compact_gripper_mm", "compact_headroom_mm")
+
+
+def _set_measure(data: dict, body: dict, key: str) -> None:
+    """Ein gemessenes Maß speichern; leer löscht es (unbekannt). Ohne Klemmen: Aus 250 mm
+    Greiferdicke 200 zu machen, hieße weniger Abstand, als gemessen wurde."""
+    if body.get(key) in (None, ""):
+        data.pop(key, None)
+        return
+    value = body.get(key)
+    lo, hi = LIMITS[key]
+    try:
+        n = float(value.strip().replace(",", ".") if isinstance(value, str) else value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{key}: keine Zahl ({value!r})")
+    if isinstance(value, bool) or not lo <= n <= hi:       # auch NaN
+        raise ValueError(f"{key}: keine Zahl von {lo:g} bis {hi:g} ({value!r})")
+    data[key] = n
 
 
 def _flag(value, key: str) -> bool:
@@ -486,6 +509,9 @@ def apply_config(data: dict, body: dict) -> dict:
         data["compact_clearance_mm"] = _number(body, "compact_clearance_mm")
     if "compact_top_open" in body:
         data["compact_top_open"] = _flag(body.get("compact_top_open"), "compact_top_open")
+    for key in MEASURES:
+        if key in body:
+            _set_measure(data, body, key)
     if "compact_plates_start" in body:
         # Nur für das nächste Einlegen. Vorhandene Marken bleiben: Dort liegen die Platten.
         if body["compact_plates_start"] not in (rack_logic.PLATES_TOP, rack_logic.PLATES_BOTTOM):

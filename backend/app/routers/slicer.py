@@ -155,13 +155,20 @@ def _analyze(path: str, ftype: str, plate, ams_raw: dict, x_max: Optional[float]
     height = {"max_z_mm": h.get("max_z_mm"), "height_mm": height_mm or None, "ok": None,
               "print_height_mm": h.get("print_height_mm") or None, "by_hand": None}
     if height_mm > 0:
-        height.update(rack_logic.storable(height_mm, rack))
+        height.update(rack_logic.storable(height_mm, _planned(rack)))
         # Gedruckt wird er, aber der Arm holt ihn nicht: Jemand nimmt ihn von Hand heraus.
         height["by_hand"] = h["print_height_mm"] > _end_limit()
     usage = print_file.filament_usage(path, ftype, plate)
     exact = bool(farm_settings.read().get("exact_color_only", False))
     return {"plate": plate, "crash": crash, "height": height,
             "spool": spool_check.check(usage, ams_raw, exact)}
+
+
+def _planned(rack: dict) -> dict:
+    """Regal samt Hub und Fachhöhen, wie die Farm ein Fach wählt: Sonst sagt das Plugin „passt“,
+    und die Farm findet keines."""
+    from app.routers.autofarm import _planned as planned
+    return planned(rack)
 
 
 def _analyze_units(path: str, ftype: str, units: list) -> list:
@@ -205,7 +212,7 @@ def info():
                      "slot_tolerance_mm": rack_logic.tolerance_of(rack),
                      "slots_per_rack": shape.get("slots_per_rack"),
                      "num_racks": rack.get("num_racks"),
-                     "max_height_mm": rack_logic.storable(0, rack)["max_height_mm"]},
+                     "max_height_mm": rack_logic.storable(0, _planned(rack))["max_height_mm"]},
         },
     }
 

@@ -114,7 +114,7 @@ def structure_problems(geom: dict, ops: set, printer) -> list:
     return out
 
 
-PLATE_AND_AIR_MM = 4.0      # Plattenstärke samt Durchbiegung und Luft zur Platte darüber
+PLATE_AND_AIR_MM = rack_logic.PLATE_AND_AIR_MM
 
 
 def _gap_above(geom: dict, rack: int, slot=None) -> float:
@@ -146,9 +146,7 @@ def _lift_text(r: int) -> str:
 
 def fits_under_plate(geom: dict, rack: int, op: str, slot=None) -> bool:
     """Bleibt beim Holen oder Ablegen Luft, wenn im Fach darüber eine Platte liegt?"""
-    path = motion.compact_path(geom)
-    lift = motion._compact_lift(geom) if path is None else \
-        path["grab_out"] if op == "grab" else max(path["store_high"], path["store_in"])
+    lift = motion.compact_moves(geom)["grab" if op == "grab" else "hub"]
     return lift + PLATE_AND_AIR_MM <= round(_gap_above(geom, rack, slot), 3)
 
 

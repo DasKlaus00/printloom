@@ -303,27 +303,79 @@ def _original_target(data: dict, rack: int, height_mm: float, taken: set) -> str
     return None
 
 
-def store_slot(data: dict, height_mm: float, taken=None) -> str | None:
-    """Ablagefach für einen fertigen Druck: Regal 1 zuerst, je Regal nach den Regeln seiner
-    Bauart. `taken`: Fächer, die andere Jobs schon beanspruchen."""
-    taken = set(taken or ())
+def _store_candidates(data: dict, height_mm: float, taken: set):
+    """Gültige Ablagefächer in der Reihenfolge, in der die Farm sie nimmt: unter den untersten
+    Druck (alle Regale), dann freie Fächer dazwischen (nur Kompakt-Regal mit gemessenen Maßen),
+    zuletzt unter leeren Platten."""
     # Ohne Magazin liegen in normalen Fächern noch LEERE Platten als Nachschub. Sie sind
     # physisch belegt, obwohl ihr Status „free" ist. Das Kompakt-Regal erkennt sie an der
     # Marke selbst: Dort zählen sie als leere Platten, sonst rückte der Abstand falsch.
     full = taken | reserved_source_slots(data)
-    for under in (False, True):         # unter leere Platten erst, wenn sonst nirgends Platz ist
+    for phase in ("append", "gap", "under"):    # unter leere Platten erst, wenn sonst nirgends Platz ist
         for r in rack_numbers(data):
             if not takes_prints(data, r):
                 continue
             view = rack_cfg(data, r)
-            if is_compact(view):
-                s = _compact_target(view, r, height_mm, taken - {"1-0"}, under)
-                hit = f"{r}-{s}" if s else None
+            if not is_compact(view):
+                hit = _original_target(view, r, height_mm, full) if phase == "append" else None
+                if hit:
+                    yield hit
+            elif phase == "gap":
+                for s in _gap_slots(view, r, height_mm, taken - {"1-0"}):
+                    yield f"{r}-{s}"
             else:
-                hit = None if under else _original_target(view, r, height_mm, full)
-            if hit:
-                return hit
-    return None
+                s = _compact_target(view, r, height_mm, taken - {"1-0"}, phase == "under")
+                if s:
+                    yield f"{r}-{s}"
+
+
+# So viele andere Fächer probiert die gemeinsame Planung höchstens, und so viele Drucke denkt sie mit.
+PLAN_CANDIDATES, PLAN_PRINTS = 60, 6
+
+
+def _fits_in_row(data: dict, first: str, height_mm, taken: set, upcoming: list) -> int:
+    """Liegt der Druck in `first`: Wie viele der wartenden Drucke passen danach der Reihe nach?
+    Jeder holt vorher seine leere Platte, das macht deren Fach frei."""
+    slots = dict(data.get("slots") or {})
+    sim = {**data, "slots": slots}
+
+    def put(key, h):
+        slots[key] = {**(slots.get(key) or {}), "status": "done", "object_height_mm": h, "empty_plate": False}
+
+    put(first, height_mm)
+    for n, h in enumerate(upcoming):
+        source = compact_plate_source(sim) if any_compact(sim) else None
+        if source:
+            key = f"{source[0]}-{source[1]}"
+            slots[key] = {**slots[key], "empty_plate": False}
+        target = next(_store_candidates(sim, h, taken), None)
+        if not target:
+            return n
+        put(target, h)
+    return len(upcoming)
+
+
+def store_slot(data: dict, height_mm: float, taken=None, upcoming=()) -> str | None:
+    """Ablagefach für einen fertigen Druck: Regal 1 zuerst, je Regal nach den Regeln seiner
+    Bauart. `taken`: Fächer, die andere Jobs schon beanspruchen.
+
+    `upcoming`: Höhen der wartenden Drucke in ihrer Reihenfolge. Mit den gemessenen Maßen
+    (compact_gap_values) nimmt die Farm unter den gültigen Fächern das, bei dem danach die
+    meisten von ihnen Platz haben; bei Gleichstand das erste."""
+    taken = set(taken or ())
+    found = _store_candidates(data, height_mm, taken)
+    best = next(found, None)
+    upcoming = [h for h in upcoming if h and h > 0][:PLAN_PRINTS]
+    if not best or not upcoming or not any(compact_gap_values(rack_cfg(data, r)) for r in rack_numbers(data)):
+        return best
+    most = _fits_in_row(data, best, height_mm, taken, upcoming)
+    for tried, other in enumerate(found):
+        if most == len(upcoming) or tried >= PLAN_CANDIDATES:
+            break
+        n = _fits_in_row(data, other, height_mm, taken, upcoming)
+        if n > most:
+            best, most = other, n
+    return best
 
 
 # ── Woher kommt die nächste LEERE Platte? ────────────────────────────────────
@@ -544,6 +596,7 @@ DEFAULT_COMPACT_PITCH_MM = 16.0
 # ist sie der Rückfall für Daten ohne Fachzahl. Gegenstück: hardware.js COMPACT_DEFAULT_SLOTS.
 DEFAULT_COMPACT_SLOTS = 23
 DEFAULT_COMPACT_CLEARANCE_MM = 8.0
+PLATE_AND_AIR_MM = 4.0      # Plattenstärke samt Durchbiegung und Luft zur Platte darüber
 
 
 def is_compact(data) -> bool:
@@ -577,8 +630,21 @@ def compact_top_open(data) -> bool:
     return bool(_one_kind(data).get("compact_top_open", False))
 
 
-def compact_span(height_mm, data) -> int:
-    """Wie viele Fächer ein Druck nach oben belegt, sein eigenes mitgezählt."""
+def compact_new_clearance(data) -> float:
+    """Zugabe für die Fachwahl eines NEUEN Drucks: die eingestellte, mindestens aber der Hub beim
+    Einlegen samt Platte und Luft (`_room`, services/store_room.py). Ohne ihn (Geräte-Makro,
+    eigener G-code) kennt ihn niemand, dann gilt die eingestellte.
+
+    Was schon LIEGT, fährt nicht mehr: Dafür bleibt es bei compact_clearance. Sonst gälten
+    vorhandene Leerplatten nach einem größeren Hub plötzlich als gesperrt."""
+    set_mm = compact_clearance(data)
+    hub = ((data or {}).get("_room") or {}).get("hub")
+    return set_mm if hub is None else max(set_mm, hub + PLATE_AND_AIR_MM)
+
+
+def compact_span(height_mm, data, new: bool = False) -> int:
+    """Wie viele Fächer ein Druck nach oben belegt, sein eigenes mitgezählt. `new`: der Druck
+    wird erst eingelegt (compact_new_clearance)."""
     try:
         h = float(height_mm or 0)
     except (TypeError, ValueError):
@@ -586,7 +652,8 @@ def compact_span(height_mm, data) -> int:
     if h <= 0:
         return 1
     # Runden vor dem Aufrunden: (24 + 8) / 16 darf nicht als 2,0000001 → 3 enden.
-    return max(1, math.ceil(round((h + compact_clearance(data)) / compact_pitch(data), 6)))
+    clearance = compact_new_clearance(data) if new else compact_clearance(data)
+    return max(1, math.ceil(round((h + clearance) / compact_pitch(data), 6)))
 
 
 def compact_covered(data: dict, gap: int = 0) -> dict:
@@ -640,38 +707,154 @@ def _height(fach: int, spr: int) -> int:
 _fach = _height
 
 
+# ── Höhen in Millimetern und freie Fächer zwischen Drucken ──────────────────
+# `_room` (services/store_room.py) nennt, was die eingebaute Bewegung wirklich fährt:
+# Hub beim Einlegen (hub), Hub beim Holen (grab), wie tief sie unter die Platte greift
+# (grab_below), wie weit sie beim Lösen absenkt (release) und je Kompakt-Regal die Höhe jedes
+# Fachs samt Feinkorrektur (rest). Ohne `_room` rechnet alles nur in Fächern.
+#
+# Freie Fächer oberhalb eines Drucks (W01) nutzt die Farm erst, wenn ZWEI gemessene Maße
+# eingetragen sind: wie dick der Greifer unter der Magnetfläche ist und wie viel über Fach 1
+# frei ist. Beide gelten für die ganze Anlage.
+PLATE_MM = 1.0              # Platte unter dem Druck
+GRIPPER_AIR_MM = 2.0        # Luft zwischen Greifer und dem, was darunter liegt
+
+
+def compact_gap_values(data) -> tuple | None:
+    """(Greiferdicke, freie Höhe über Fach 1) in mm, oder None: nicht beide eingetragen oder die
+    Bewegung unbekannt. Dann bleibt es beim Anhängen."""
+    if ((data or {}).get("_room") or {}).get("hub") is None:
+        return None
+    gripper, headroom = (stored_height(data.get(k)) for k in ("compact_gripper_mm", "compact_headroom_mm"))
+    if not gripper or headroom is None or data.get("compact_headroom_mm") in (None, ""):
+        return None
+    return gripper, headroom
+
+
+def _rest(data, rack: int) -> dict:
+    return (((data or {}).get("_room") or {}).get("rest") or {}).get(int(rack)) or {}
+
+
+def compact_room_problem(data: dict, rack: int, fach: int, height_mm, taken=None) -> tuple | None:
+    """Reicht der Platz, um einen Druck dieser Höhe in dieses Fach zu legen? `data` ist die Sicht
+    des Regals. → None oder (Grund, Fach-ID des Hindernisses):
+
+    "above" / "above_unknown"  das Nächste darüber (Druck, Platte, belegt, reserviert) ist zu nah
+    "top" / "top_unknown"      nichts darüber, aber die gemessene freie Höhe reicht nicht
+    "floor"                    so tief kann der Arm beim Lösen nicht absenken
+    "below" / "below_unknown"  etwas Tieferes reicht dorthin, wo der Greifer beim Lösen ist
+
+    Die letzten vier nur mit beiden gemessenen Maßen (compact_gap_values). Eine unbekannte Höhe
+    ist nie flach."""
+    room, z = (data or {}).get("_room") or {}, _rest(data, rack)
+    if room.get("hub") is None or fach not in z:
+        return None
+    h = stored_height(height_mm)
+    values = compact_gap_values(data)
+    above = [f for f in z if f < fach and _compact_state(data, rack, f, taken) in _TAKEN]
+    if above:
+        nearest = min(above, key=lambda f: (z[f], -f))
+        if not h:
+            return "above_unknown", f"{rack}-{nearest}"
+        if round(z[nearest] - z[fach] - (h + room["hub"] + PLATE_AND_AIR_MM), 3) < 0:
+            return "above", f"{rack}-{nearest}"
+    elif values:
+        if not h:
+            return "top_unknown", None
+        if round(z[1] + values[1] - z[fach] - (h + room["hub"] + PLATE_AND_AIR_MM), 3) < 0:
+            return "top", None
+    if not values:
+        return None
+    lowest = z[fach] - room["release"]
+    if round(lowest, 3) < 0:
+        return "floor", None
+    slots = (data or {}).get("slots") or {}
+    for f in sorted(z):
+        if f <= fach:
+            continue
+        key = f"{rack}-{f}"
+        state = _compact_state(data, rack, f, taken)
+        other = stored_height((slots.get(key) or {}).get("object_height_mm"))
+        if state not in _TAKEN and other == 0:
+            continue
+        if other is None or (state == "stored" and not other):
+            return "below_unknown", key
+        if round(z[f] + PLATE_MM + other - (lowest - values[0] - GRIPPER_AIR_MM), 3) > 0:
+            return "below", key
+    return None
+
+
+def _gap_slots(data: dict, rack: int, height_mm, taken):
+    """Fächer zwischen und über dem, was liegt, in die der Druck passt, von oben nach unten. Nur
+    mit beiden Maßen und bekannter Höhe. Leere Platten müssen sich danach weiter holen lassen."""
+    values, z = compact_gap_values(data), _rest(data, rack)
+    h = stored_height(height_mm)
+    if not values or not h:
+        return
+    room = data["_room"]
+    slots = data.get("slots") or {}
+    plates = [f for f in z if _compact_state(data, rack, f, taken) == "empty"]
+    for fach in sorted(z):
+        if _compact_state(data, rack, fach, taken) != "free":
+            continue
+        if fach + 1 in z and _compact_state(data, rack, fach + 1, taken) in _TAKEN:
+            continue
+        if compact_room_problem(data, rack, fach, h, taken):
+            continue
+        # Platte darüber: Der Greifer fährt unter ihr hinein, dort darf der Druck nicht stehen.
+        # Platte darunter: Sie wird beim Holen angehoben und muss unter dem Druck Platz haben.
+        if any(z[fach] + PLATE_MM + h > z[p] - room["grab_below"] - values[0] - GRIPPER_AIR_MM
+               if p < fach else z[fach] - z[p] < room["grab"] + PLATE_AND_AIR_MM for p in plates):
+            continue
+        if plates:
+            key = f"{rack}-{fach}"
+            after = {**data, "slots": {**slots, key: {**(slots.get(key) or {}), "status": "done",
+                                                      "object_height_mm": h}}}
+            if not set(compact_pickable(data)) <= set(compact_pickable(after)):
+                continue
+        yield fach
+
+
 def _compact_target(data: dict, rack: int, height_mm, taken, under: bool = False) -> int | None:
     """Ablagefach (Fachnummer, 1 = oben) in EINEM Regal oder None. Gerechnet wird
     mit der Höhe s (1 = unten), siehe Abschnittskopf. `under`: nur der Platz unter den leeren
     Platten; danach fragt der Aufrufer erst, wenn kein Regal sonst Platz hat."""
-    span = compact_span(height_mm, data)
+    span = compact_span(height_mm, data, new=True)
     spr = int((data or {}).get("slots_per_rack") or DEFAULT_COMPACT_SLOTS)
     states = {s: _compact_state(data, rack, _fach(s, spr), taken) for s in range(1, spr + 1)}
+
+    def place(s: int) -> int | None:
+        """Höhe s oder die nächste darunter, an der auch die Millimeter reichen → Fachnummer."""
+        while True:
+            s = _room_at(states, s, span, spr)
+            if not s:
+                return None
+            if not compact_room_problem(data, rack, _fach(s, spr), height_mm, taken):
+                return _fach(s, spr)
+            s -= 1
     stored = [s for s, st in states.items() if st == "stored"]
     # Liegt der unterste Druck selbst schon unter leeren Platten, ist auch das Anhängen „darunter“.
     below_empty = bool(stored) and any(st == "empty" and s > min(stored) for s, st in states.items())
     if below_empty and not (under and stored_height(height_mm)):
         return None
     if below_empty:
-        s = _room_at(states, min(stored) - span, span, spr)
-        if s:
-            return _fach(s, spr)
+        fach = place(min(stored) - span)
+        if fach:
+            return fach
     if under:
         # Mit einem freien Fach dazwischen: Gegriffen wird immer die unterste, und der Greifer
         # fährt darunter hinein. Nur mit bekannter Höhe.
         used = [t for t, st in states.items() if st in _TAKEN]
         if not stored_height(height_mm) or not used or states[min(used)] != "empty":
             return None
-        s = _room_at(states, min(used) - 1 - span, span, spr)
-        return _fach(s, spr) if s else None
+        return place(min(used) - 1 - span)
     if stored:
         s = min(stored) - span                # direkt unter den untersten Druck
     elif compact_top_open(data):
         s = spr                               # oben offen: oberstes Fach, beliebig hoch
     else:
         s = spr - span + 1                    # oben zu: muss in die Fächer passen
-    s = _room_at(states, s, span, spr)
-    return _fach(s, spr) if s else None
+    return place(s)
 
 
 _TAKEN = ("stored", "empty")        # hier liegt etwas; ein gesperrtes Fach ist leer
@@ -716,7 +899,7 @@ def compact_store_blocked(data: dict, rack: int, fach: int, height_mm) -> str | 
     leeren Platte braucht erst deren Griff, und den lässt compact_pickable dann aus; hier hielte
     die Farm sonst mit dem Druck am Greifer an. Darunter: Der Magnet senkt sich beim Lösen."""
     slots = (data or {}).get("slots") or {}
-    top = fach - compact_span(height_mm, data) + 1
+    top = fach - compact_span(height_mm, data, new=True) + 1
     for f in range(fach - 1, max(0, top - 1), -1):
         if slot_has_plate(rack, f, slots):
             return f"{rack}-{f}"
@@ -726,13 +909,32 @@ def compact_store_blocked(data: dict, rack: int, fach: int, height_mm) -> str | 
 def compact_storable(height_mm, data: dict) -> dict:
     """Passt ein Druck dieser Höhe in ein Kompakt-Regal? Oben offen: immer (er liegt
     dann im obersten Fach eines leeren Regals) — max_height_mm ist dann None."""
-    span = compact_span(height_mm, data)
+    span = compact_span(height_mm, data, new=True)
     spr = _usable_slots(data)
-    if compact_top_open(data):
+    measured = _measured_max(data)
+    if compact_top_open(data) and measured is None:
         return {"ok": True, "slots_needed": span, "max_height_mm": None}
-    max_h = spr * compact_pitch(data) - compact_clearance(data)
+    max_h = spr * compact_pitch(data) - compact_new_clearance(data)
+    if measured is not None:
+        max_h = measured if compact_top_open(data) else min(max_h, measured)
     return {"ok": float(height_mm or 0) <= max_h, "slots_needed": span,
             "max_height_mm": round(max_h, 1)}
+
+
+def _measured_max(data: dict) -> float | None:
+    """Höchste Druckhöhe nach der gemessenen freien Höhe über Fach 1, oder None (nicht gemessen):
+    der Druck liegt im tiefsten benutzbaren Fach eines sonst leeren Regals."""
+    values = compact_gap_values(data)
+    if not values:
+        return None
+    room, best = data["_room"], None
+    for r in ([data["_rack"]] if "_rack" in data else rack_numbers(data)):
+        z = _rest(data, r)
+        usable = [v for f, v in z.items() if round(v - room["release"], 3) >= 0 and not is_off(data.get("slots"), r, f)]
+        if 1 in z and usable:
+            top = z[1] + values[1] - min(usable) - room["hub"] - PLATE_AND_AIR_MM
+            best = top if best is None else max(best, top)
+    return None if best is None else max(0.0, best)
 
 
 def _compact_supply(data: dict, rack: int) -> bool:

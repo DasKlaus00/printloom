@@ -7,6 +7,7 @@ import { recoveryHint } from '../services/recovery'
 import { FAULT_ACTIONS, visibleActions, needsHold, trFarmText } from '../services/faultHelp'
 import HoldButton from './HoldButton'
 import HmsErrorText from './HmsErrorText'
+import FullHelp from './FullHelp'
 import Icon from './Icon'
 import Snapshot from './Snapshot'
 
@@ -49,6 +50,7 @@ export default function FaultCard({ status, onReload, setCurrentPage }) {
       {status.error && help.class !== 'confirmed' && (
         <p className="text-[12px] text-surface-400 break-words"><HmsErrorText text={trFarmText(status.error)} /></p>
       )}
+      {help.class === 'no_slot' && <FullHelp help={status.full_help} onDone={onReload} />}
       {h && (
         <p className="text-[12px] text-amber-300">
           <Icon name="hand" /> {[h.armFull && tr(h.arm.key, ...h.arm.args), h.bedFull && tr(h.bed.key, ...h.bed.args)].filter(Boolean).join(' · ')}
