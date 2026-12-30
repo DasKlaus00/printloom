@@ -741,6 +741,9 @@ def place_empty_plates(data: dict, count: int) -> list:
         if isinstance(slots.get(f"{r}-{s}"), dict):
             slots[f"{r}-{s}"]["empty_plate"] = False
     covered = rack_logic.compact_covered(data, gap=1)
+    # Erst hier: store_room liest selbst wieder Regal-nahe Module, das Regal bleibt sonst unabhängig.
+    from app.services import store_room
+    planned = store_room.planned(data)
     marked = []
     for r, s in order:
         if len(marked) >= count:
@@ -748,7 +751,8 @@ def place_empty_plates(data: dict, count: int) -> list:
         slot = slots.get(f"{r}-{s}")
         if not isinstance(slot, dict) or slot.get("status", "free") not in ("free", "ready") \
                 or slot.get("object_height_mm") or f"{r}-{s}" in covered \
-                or rack_logic.compact_below_taken(data, r, s):
+                or rack_logic.compact_below_taken(data, r, s) \
+                or rack_logic.compact_grip_problem(rack_logic.rack_cfg(planned, r), r, s):
             continue
         slot["empty_plate"] = True
         marked.append(f"{r}-{s}")

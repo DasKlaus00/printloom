@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.db.database import get_db
 from app.models.models import UploadedFile
-from app.services import forecast, plate_target, print_file, rack_logic, rack_setup, rack_store, storage
+from app.services import forecast, plate_target, print_file, rack_logic, rack_setup, rack_store, storage, store_room
 from app.services.rack_logic import DEFAULT_SLOT_TOLERANCE_MM, DEFAULT_STACKED_PCT
 
 
@@ -114,7 +114,7 @@ def get_all():
         "stack_slot":         data.get("stack_slot", rack_store.DEFAULT_MAGAZINE_SLOT),
         "magazine_slot":      data["magazine_slot"],
         "magazine_counts":    mag_counts,
-        "magazine_count":     rack_logic.empty_plate_count(data) if mixed or rack_logic.is_compact(shared)
+        "magazine_count":     rack_logic.empty_plate_count(store_room.planned(data)) if mixed or rack_logic.is_compact(shared)
                               else len(empty_plates) if no_mag else max(0, sum(mag_counts)),
         # Fest konfigurierte Sollwerte + deren Summe (Badge-Nenner „X / magazine_total").
         "magazine_defaults":  mag_defs,
@@ -123,7 +123,7 @@ def get_all():
         # Ohne Magazin: welche Fächer halten eine leere Platte (Markierung des Nutzers).
         "empty_plates":       empty_plates,
         # Aus welchem Fach der Arm die nächste holt (None: keine einzeln liegende da)
-        "next_plate":         _next_plate(real),
+        "next_plate":         _next_plate(store_room.planned(real)),
         # Nach „Entnommen“: wie viele leere Platten noch fehlen und wohin die nächste gehört.
         **plate_target.view(real),
         "max_plates":         data.get("max_plates", 4),

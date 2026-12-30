@@ -126,6 +126,10 @@ CLASSES = {
     "slot_blocked": (
         "Kein Platz am Ablagefach",
         "Das genannte Fach räumen und im Regal auf leer stellen, dann fortsetzen.",
+        ("confirm_bed_empty", "open_rack") + _RESUME_STOP),
+    "grip_blocked": (
+        "Kein Platz für den Greifer",
+        "Das genannte Fach räumen und im Regal auf leer stellen, dann fortsetzen.",
         ("open_rack",) + _RESUME_STOP),
     "grab_lift": (
         "Der Arm hebt beim Holen zu hoch an",
@@ -163,7 +167,7 @@ NOTE_MANUAL = ("Zurücklegen ist hier nicht möglich: Die leere Platte von Hand 
 # Nimmt jemand den Druck von Hand heraus, entfällt der Teil des Zyklus, der die Tür öffnet.
 NOTE_DOOR_OPEN = "Nimmst du den Druck heraus, die Tür des Druckers offen lassen: Der Arm legt dort die nächste Platte ein."
 NOTE_DOOR_CLOSE = "Nimmst du den Druck heraus, die Tür des Druckers wieder schließen: Der Arm öffnet sie selbst."
-BY_HAND = frozenset({"too_tall_end", "bed_lost", "print_failed"})
+BY_HAND = frozenset({"too_tall_end", "bed_lost", "print_failed", "slot_blocked"})
 
 _MOVES = ("confirm_gripper_empty", "confirm_bed_empty", "confirm_both_empty", "return_plate")
 
@@ -172,7 +176,8 @@ def after_confirm(cls: Optional[str], holding: str, bed: str) -> Optional[str]:
     """Ist der Handgriff bestätigt, darf die Karte ihn nicht weiter verlangen."""
     if cls in ("gripper_unknown", "gripper_full") and holding == "none":
         return "confirmed"
-    if cls in ("bed_unknown", "too_tall", "too_tall_end", "bed_lost", "print_failed") and bed == "empty":
+    if cls in ("bed_unknown", "too_tall", "too_tall_end", "bed_lost", "print_failed", "slot_blocked") \
+            and bed == "empty":
         return "confirmed"
     return cls
 
@@ -211,6 +216,10 @@ def help_for(cls: Optional[str], context: Optional[dict] = None) -> Optional[dic
         if a == "confirm_gripper_empty" and not gripper:
             continue
         if a == "confirm_bed_empty" and not plate_on_bed:
+            continue
+        # Kein Platz am Fach: „Druck ist heraus“ nur, solange er wirklich im Drucker liegt.
+        if a == "confirm_bed_empty" and cls == "slot_blocked" \
+                and (bed not in ("printing", "printed") or holding not in (None, "", "none")):
             continue
         if a == "confirm_both_empty" and not (gripper and plate_on_bed):
             continue

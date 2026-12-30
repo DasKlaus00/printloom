@@ -2896,4 +2896,10 @@ export default {
   "Ein anderes Printloom hat den Arm bewegt — Greifer prüfen und Platte abnehmen": "Een andere Printloom heeft de arm bewogen — controleer de grijper en haal de plaat eraf",
   "Ein anderes Printloom steuert den Arm": "Een andere Printloom bestuurt de arm",
   "Dort die Farm stoppen oder den Arm hier übernehmen, dann fortsetzen. Bis dahin fährt von hier nichts.": "Stop de farm daar of neem de arm hier over en ga dan verder. Tot dan beweegt hier niets.",
+  "Für diesen Druck ist kein Fach reserviert — nicht ausgeworfen": "Voor deze print is geen vak gereserveerd — niet uitgeworpen",
+  "Fach {0} ist nicht mehr für diesen Druck reserviert — nicht ausgeworfen": "Vak {0} is niet meer gereserveerd voor deze print — niet uitgeworpen",
+  "Fach {0}: Was in Fach {1} liegt, reicht zu weit herauf, der Greifer passt nicht unter die leere Platte": "Vak {0}: wat in vak {1} ligt, komt te ver omhoog, de grijper past niet onder de lege plaat",
+  "Über Fach 1 ist nicht genug frei, um die Platte aus Fach {0} anzuheben": "Boven vak 1 is niet genoeg ruimte om de plaat uit vak {0} op te tillen",
+  "Kein Platz für den Greifer": "Geen ruimte voor de grijper",
+  "Regal {0}: Der Arm hebt beim Ablegen zu hoch an, die Platte stieße an die darüber (Kalibrierung, Ablegen)": "Rek {0}: de arm tilt bij het wegzetten te hoog op, de plaat zou de plaat erboven raken (Kalibratie, wegzetten)",
 }

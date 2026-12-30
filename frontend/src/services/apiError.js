@@ -21,9 +21,30 @@ function _pydanticItem(x) {
   return where ? `${where}: ${tr(x.msg || '')}` : tr(x.msg || '')
 }
 
+// Griff und Ablegen im Kompakt-Regal: dieselben Sätze als Ablehnung und als Halt der Farm.
+const COMPACT_GRIP = [
+  [/^Fach (\S+): Was in Fach (\S+) liegt, reicht zu weit herauf, der Greifer passt nicht unter die leere Platte$/,
+    'Fach {0}: Was in Fach {1} liegt, reicht zu weit herauf, der Greifer passt nicht unter die leere Platte'],
+  [/^Über Fach 1 ist nicht genug frei, um die Platte aus Fach (\S+) anzuheben$/,
+    'Über Fach 1 ist nicht genug frei, um die Platte aus Fach {0} anzuheben'],
+  [/^Regal (\d+): Der Arm hebt beim Ablegen zu hoch an, die Platte stieße an die darüber \(Kalibrierung, Ablegen\)$/,
+    'Regal {0}: Der Arm hebt beim Ablegen zu hoch an, die Platte stieße an die darüber (Kalibrierung, Ablegen)'],
+]
+
+/* → übersetzter Satz oder null. */
+export function trCompactGrip(text) {
+  for (const [pattern, key] of COMPACT_GRIP) {
+    const m = text.match(pattern)
+    if (m) return tr(key, ...m.slice(1))
+  }
+  return null
+}
+
 // Feste Ablehnungen mit eingesetzten Zahlen: erst zerlegen, dann die Vorlage übersetzen.
 function _trDetail(d) {
   let m
+  const grip = trCompactGrip(d)
+  if (grip) return grip
   if ((m = d.match(/^Fach (\S+): Bis dicht darunter reicht der Druck aus Fach (\S+), der Greifer passt nicht dazwischen — ein höheres Fach nehmen$/)))
     return tr('Fach {0}: Bis dicht darunter reicht der Druck aus Fach {1}, der Greifer passt nicht dazwischen — ein höheres Fach nehmen', m[1], m[2])
   if ((m = d.match(/^Fach (\S+): Das Fach darunter ist belegt, der Greifer passt nicht dazwischen — ein höheres Fach nehmen$/)))

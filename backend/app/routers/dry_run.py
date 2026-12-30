@@ -262,7 +262,7 @@ async def _check(run: Optional[dry.Run], device_id: Optional[int]) -> tuple:
         if belegt:
             reasons.append(reason("printer_not_free", belegt))
 
-    data = rack_store.load()
+    data = autofarm._planned(rack_store.load())      # wie die Farm, samt Hub und Millimetern
     if step == 1:
         source, target = dry.plan_slots(data)
     else:
@@ -275,6 +275,10 @@ async def _check(run: Optional[dry.Run], device_id: Optional[int]) -> tuple:
         reasons.append(reason("no_plate", "Keine leere Platte im Regal markiert"))
     elif target is None:
         reasons.append(reason("no_target", "Kein freies Fach für die Platte"))
+    if target:
+        rack, fach = target.split("-")
+        if start_checks.store_problem(geom, data, "store", rack, fach):
+            reasons.append(reason("rack_not_ready", start_checks.STORE_LIFT, [int(rack)]))
     if run and (source, target) != (run.source, run.target):
         reasons.append(reason("plan_changed", "Der Regal-Bestand oder die Positionen haben sich "
                                               "geändert — Trockenlauf beenden und neu starten"))

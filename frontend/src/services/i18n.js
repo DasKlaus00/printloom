@@ -3259,6 +3259,12 @@ const EN_STRINGS = {
   "Ein anderes Printloom hat den Arm bewegt — Greifer prüfen und Platte abnehmen": "Another Printloom has moved the arm — check the gripper and remove the plate",
   "Ein anderes Printloom steuert den Arm": "Another Printloom controls the arm",
   "Dort die Farm stoppen oder den Arm hier übernehmen, dann fortsetzen. Bis dahin fährt von hier nichts.": "Stop the farm there or take over the arm here, then resume. Until then nothing moves from here.",
+  "Für diesen Druck ist kein Fach reserviert — nicht ausgeworfen": "No slot is reserved for this print — not ejected",
+  "Fach {0} ist nicht mehr für diesen Druck reserviert — nicht ausgeworfen": "Slot {0} is no longer reserved for this print — not ejected",
+  "Fach {0}: Was in Fach {1} liegt, reicht zu weit herauf, der Greifer passt nicht unter die leere Platte": "Slot {0}: what is in slot {1} reaches too far up, the gripper does not fit under the empty plate",
+  "Über Fach 1 ist nicht genug frei, um die Platte aus Fach {0} anzuheben": "Not enough clearance above slot 1 to lift the plate out of slot {0}",
+  "Kein Platz für den Greifer": "No room for the gripper",
+  "Regal {0}: Der Arm hebt beim Ablegen zu hoch an, die Platte stieße an die darüber (Kalibrierung, Ablegen)": "Rack {0}: the arm lifts too high when storing, the plate would hit the one above (Calibration, storing)",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

@@ -7,7 +7,7 @@ ist ein Fehler.
 """
 import math
 
-from app.services import end_height, geometry_check, rack_logic, stress_test
+from app.services import end_height, geometry_check, rack_logic, stress_test, store_room
 from app.services import ottoeject_motion as motion
 
 # Fach-Fahrten, die Werte des Regals brauchen
@@ -128,18 +128,36 @@ def _gap_above(geom: dict, rack: int, slot=None) -> float:
 
 
 def grab_problem(geom: dict, data: dict, op: str, rack, slot):
-    """Vor einem einzelnen Griff im Kompakt-Regal: Stößt die Platte beim Anheben an die darüber?
-    → Text oder None."""
+    """Vor einem einzelnen Griff im Kompakt-Regal: Stößt die Platte beim Anheben an die darüber,
+    oder passt der Greifer nicht darunter? → Text oder None."""
     rack, slot = int(rack), int(slot)
     if op not in ("grab", "grab_magazine") or not rack_logic.is_compact(rack_logic.rack_cfg(data, rack)) or motion.op_override(geom, op):
         return None
-    if not rack_logic.slot_has_plate(rack, slot - 1, (data or {}).get("slots") or {}) \
-            or fits_under_plate(geom, rack, "grab", slot):
+    if rack_logic.slot_has_plate(rack, slot - 1, (data or {}).get("slots") or {}) \
+            and not fits_under_plate(geom, rack, "grab", slot):
+        return lift_text(rack)
+    view = rack_logic.rack_cfg(store_room.planning(data, geom), rack)
+    other = rack_logic.compact_grip_problem(view, rack, slot)
+    return store_room.grip_text(f"{rack}-{slot}", other) if other else None
+
+
+def store_problem(geom: dict, data: dict, op: str, rack, slot):
+    """Vor einem einzelnen Ablegen im Kompakt-Regal: Passt die Platte mit dem Hub unter die
+    darüber? → Text oder None."""
+    rack, slot = int(rack), int(slot)
+    if op != "store" or not rack_logic.is_compact(rack_logic.rack_cfg(data, rack)) or motion.op_override(geom, op):
         return None
-    return _lift_text(rack)
+    if not rack_logic.slot_has_plate(rack, slot - 1, (data or {}).get("slots") or {}) \
+            or fits_under_plate(geom, rack, "store", slot):
+        return None
+    return STORE_LIFT.format(rack)
 
 
-def _lift_text(r: int) -> str:
+STORE_LIFT = ("Regal {0}: Der Arm hebt beim Ablegen zu hoch an, die Platte stieße an die darüber "
+              "(Kalibrierung, Ablegen)")
+
+
+def lift_text(r: int) -> str:
     return (f"Regal {r}: Der Arm hebt beim Holen zu hoch an, die Platte stieße an die "
             "darüber (Kalibrierung, „Platte aufnehmen“)")
 
@@ -161,7 +179,7 @@ def lift_problems(geom: dict, data: dict, ops: set = None) -> list:
         if not rack_logic.is_compact(view) or motion.content_of(geom, r) == rack_logic.CONTENT_PRINTS:
             continue
         if not fits_under_plate(geom, r, "grab"):
-            out.append(_lift_text(r))
+            out.append(lift_text(r))
     return out
 
 

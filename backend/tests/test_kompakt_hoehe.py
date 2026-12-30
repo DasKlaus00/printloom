@@ -100,6 +100,8 @@ def farm(monkeypatch):
     monkeypatch.setattr(af, "_load_farm_geometry", lambda: geom[0])
     monkeypatch.setitem(af._farm, "jobs", [])
     monkeypatch.setitem(af._farm, "running", False)
+    # Hier geht es ums Anhalten. Das Umbuchen (schreibt ins Regal) prüft test_kompakt_wahl_tor.
+    monkeypatch.setattr(af, "_move_reservation", lambda *a: False)
     return af, data, geom
 
 

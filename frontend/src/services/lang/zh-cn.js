@@ -2896,4 +2896,10 @@ export default {
   "Ein anderes Printloom hat den Arm bewegt — Greifer prüfen und Platte abnehmen": "另一个 Printloom 移动过机械臂——请检查夹爪并取下打印板",
   "Ein anderes Printloom steuert den Arm": "另一个 Printloom 正在控制机械臂",
   "Dort die Farm stoppen oder den Arm hier übernehmen, dann fortsetzen. Bis dahin fährt von hier nichts.": "请在那边停止农场，或在此接管机械臂，然后继续。在此之前本机不会移动任何部件。",
+  "Für diesen Druck ist kein Fach reserviert — nicht ausgeworfen": "此打印件没有预留格位 — 未弹出",
+  "Fach {0} ist nicht mehr für diesen Druck reserviert — nicht ausgeworfen": "格位 {0} 已不再为此打印件预留 — 未弹出",
+  "Fach {0}: Was in Fach {1} liegt, reicht zu weit herauf, der Greifer passt nicht unter die leere Platte": "格位 {0}：格位 {1} 中的物体伸得太高，夹爪无法伸到空打印板下方",
+  "Über Fach 1 ist nicht genug frei, um die Platte aus Fach {0} anzuheben": "1 号格位上方空间不足，无法抬起格位 {0} 中的打印板",
+  "Kein Platz für den Greifer": "夹爪没有足够空间",
+  "Regal {0}: Der Arm hebt beim Ablegen zu hoch an, die Platte stieße an die darüber (Kalibrierung, Ablegen)": "料架 {0}：机械臂放置时抬得过高，打印板会撞到上方的打印板（校准，放置）",
 }

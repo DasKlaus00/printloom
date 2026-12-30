@@ -5,13 +5,14 @@ Arm nach einer Platte, die niemand eingelegt hat. Stattdessen zählen die offene
 (`plates_open` in den Regal-Daten), und hier steht das Fach, in das die nächste gehört.
 
 Die Prüfregeln für eine Leerplatte stehen nur hier (`plate_problem`), auch PUT /slots fragt sie.
-Rechnet nur, liest und schreibt nichts.
+Rechnet nur und schreibt nichts. Für die Millimeter liest es die Geometrie (store_room.planned).
 """
-from app.services import forecast, rack_logic
+from app.services import forecast, rack_logic, store_room
 
 
 def plate_problem(data: dict, slot_id: str) -> str | None:
     """Warum in diesem Fach keine leere Platte liegen kann, oder None."""
+    data = store_room.planned(data)
     rack, fach = (int(x) for x in slot_id.split("-"))
     view = rack_logic.rack_cfg(data, rack)
     if rack_logic.magazine_slot_of(view) > 0:
@@ -32,7 +33,8 @@ def plate_problem(data: dict, slot_id: str) -> str | None:
     if rack_logic.compact_below_taken(data, rack, fach):
         return (f"Fach {slot_id}: Das Fach darunter ist belegt, der Greifer passt nicht dazwischen — "
                 "ein höheres Fach nehmen")
-    return None
+    other = rack_logic.compact_grip_problem(view, rack, fach, set(rack_logic.compact_pickable(data)))
+    return store_room.grip_text(slot_id, other) if other else None
 
 
 def places(data: dict) -> list:
@@ -63,6 +65,7 @@ def open_count(data: dict) -> int:
 
 def _in_the_way(data: dict, rack: int, fach: int) -> bool:
     """Nähme eine Platte hier einem reservierten Druck den Platz zum Einlagern?"""
+    data = store_room.planned(data)
     view = rack_logic.rack_cfg(data, rack)
     for key, slot in data["slots"].items():
         r, s = (int(x) for x in key.split("-"))
@@ -70,11 +73,11 @@ def _in_the_way(data: dict, rack: int, fach: int) -> bool:
             continue
         height = rack_logic.stored_height(slot.get("object_height_mm"))
         if rack_logic.is_compact(view):
-            # Dieselbe Frage, die die Farm vor dem Einlagern stellt, mit der Platte am Platz.
+            # Dieselbe Prüfung, die die Farm vor dem Einlagern stellt, mit der Platte am Platz.
             probe = {**data, "slots": {**data["slots"],
                                        f"{rack}-{fach}": {**data["slots"][f"{rack}-{fach}"], "empty_plate": True}}}
-            if rack_logic.compact_store_blocked(rack_logic.rack_cfg(probe, rack), rack, s, height) \
-                    != rack_logic.compact_store_blocked(view, rack, s, height):
+            after = rack_logic.store_blocker(rack_logic.rack_cfg(probe, rack), rack, s, height)
+            if after and after != rack_logic.store_blocker(view, rack, s, height):
                 return True
         elif height:
             # Eine Platte direkt über dem Druck lässt ihm nur den Stapel-Anteil.
