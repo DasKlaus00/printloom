@@ -4,6 +4,27 @@
 
 export const CHANGELOG = [
   {
+    version: '1.1.104',
+    de: [
+      'Kompakt-Regal: Leere Platten holt der Arm jetzt immer von unten, also zuerst die mit der höchsten Fachnummer. Drucke kommen weiter von oben, ab Regal 1, Fach 1.',
+      'Kompakt-Regal: Ist sonst kein Platz mehr, legt die Farm Drucke unter die leeren Platten. Ein Fach bleibt dazwischen frei, und die Höhe des Drucks muss bekannt sein.',
+      'Kompakt-Regal: Reicht der Weg nach unten in einem Fach nicht, lehnt Printloom die Fahrt vorher ab. Bisher senkte der Arm nur bis Z 0 ab, und die Platte löste sich nicht sauber. Startet die Farm nach dem Update deshalb nicht, nennt die Meldung das Fach: Regal höher setzen und neu einmessen.',
+      'Magnet-Greifer: Der leere Arm fährt von Fach zu Fach, ohne sich jedes Mal ganz zurückzuziehen. Von Hand am Drucker mit Tür zieht er sich weiter ganz zurück, denn sie kann halb offen stehen.',
+      'Neue Sperre: Hängt eine Platte am Magnet-Greifer oder ist das unklar, fährt der Arm von Hand nur zum Ablegen, zum Einlegen oder zurück. Ist er leer, bestätigst du das in der Kalibrierung mit „Greifer ist leer“. Auch die Farm fragt nach einer von Hand geholten Platte.',
+      'Kalibrierung: Feinjustierungen werden gesammelt und erst mit „Speichern“ übernommen, dazu „Verwerfen“ und „Neu laden“. Oben steht, was noch nicht gespeichert ist und wann die Werte geladen wurden. Hat sich ein Wert inzwischen an anderer Stelle geändert, zeigt Printloom beide.',
+      'Alles ist in der Simulation geprüft, noch nicht an einer echten Anlage. Miss nach einem Umbau jedes Regal in einem Fach neu ein und bleib beim ersten Lauf daneben.',
+    ],
+    en: [
+      'Compact rack: the arm now always takes empty plates from the bottom, so the highest slot number first. Prints still go in from the top, starting with rack 1, slot 1.',
+      'Compact rack: if there is no other space left, the farm stores prints below the empty plates. One slot stays free in between, and the height of the print must be known.',
+      'Compact rack: if a slot is too low for the full movement, Printloom refuses before moving. Before, the arm only went down to Z 0 and the plate did not release properly. If the farm does not start after the update for this reason, the message names the slot: raise the rack and calibrate it again.',
+      'Magnetic gripper: the empty arm moves from slot to slot without pulling back all the way each time. When you move it by hand at a printer with a door, it still pulls back fully, because the door may be half open.',
+      'New lock: if a plate is on the magnetic gripper, or this is unclear, moving by hand only works for storing, loading or going back. If the gripper is empty, confirm it on the calibration page with “Gripper is empty”. The farm also asks about a plate you picked up by hand.',
+      'Calibration: fine adjustments are collected and only applied with “Save”, with “Discard” and “Reload” next to it. At the top you see what is not saved yet and when the values were loaded. If a value was changed elsewhere in the meantime, Printloom shows both.',
+      'Everything was checked in a simulation, not yet on a real machine. After changing the setup, calibrate one slot of every rack again and stay next to it for the first run.',
+    ],
+  },
+  {
     version: '1.1.103',
     de: [
       'Farm läuft weiter: Ein Netzfehler beim Senden kostet keinen Job mehr, die Datei wird wiederholt und die Platte weiterbenutzt. Fehlt das Filament oder ist das Magazin leer, wird ein passender anderer Job vorgezogen oder die Farm wartet und sagt, was zu tun ist.',
