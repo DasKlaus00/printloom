@@ -2799,7 +2799,6 @@ export default {
   "Die Fächer haben sich seit deiner Bestätigung geändert. Bitte neu entscheiden.": "De vakken zijn veranderd sinds je bevestiging. Beslis opnieuw.",
   "Nicht umgelegt, Platten bleiben eingetragen": "Niet verplaatst, platen blijven ingevoerd",
   "Bett senken, während die Tür aufgeht": "Bed laten zakken terwijl de deur opengaat",
-  "Nach dem Druck laufen „Tür öffnen“ und eine direkt davor oder danach stehende Bettfahrt auf mindestens Z200 gleichzeitig; steht ein anderer Schritt dazwischen (wie im Standard-Zyklus), ändert sich nichts. Noch nicht an deiner Anlage getestet.": "Na de print lopen „Deur openen“ en een direct ervoor of erna staande bedbeweging naar minstens Z200 tegelijk; staat er een andere stap tussen (zoals in de standaardcyclus), dan verandert er niets. Nog niet op jouw installatie getest.",
   "Schrittdauer": "Duur per stap",
   "Wird geladen…": "Laden…",
   "Nicht geladen: {0}": "Niet geladen: {0}",
@@ -2813,4 +2812,5 @@ export default {
   "zuletzt {0}": "laatst {0}",
   "Schnitt —": "gemiddeld —",
   "Schnitt {0} (aus {1})": "gemiddeld {0} (van {1})",
+  "Nach dem Druckende laufen „Tür öffnen“ und die Bettfahrt auf mindestens Z200 gleichzeitig, wenn zwischen beiden kein Schritt mehr ansteht (mit ⏱ vorgezogene zählen nicht); im Standard-Zyklus liegen Abkühlen und Homen dazwischen. Noch nicht an deiner Anlage getestet.": "Na het einde van de print lopen „Deur openen“ en de bedbeweging naar minstens Z200 tegelijk als er geen stap meer tussen moet (met ⏱ vervroegde stappen tellen niet); in de standaardcyclus zitten koelen en homen ertussen. Nog niet op jouw installatie getest.",
 }

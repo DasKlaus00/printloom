@@ -13,6 +13,8 @@ pytest.importorskip("fastapi")
 from app.routers import autofarm as af  # noqa: E402
 from app.services import storage, step_times  # noqa: E402
 
+_ECHTER_SCHRITT = af._exec_step
+
 
 @pytest.fixture
 def uhr(monkeypatch, tmp_path):
@@ -23,7 +25,8 @@ def uhr(monkeypatch, tmp_path):
 
     async def exec_step(st, *a, **kw):
         label = st.get("label")
-        if st.get("type") == "warten":
+        if st.get("type") == "wait_print":
+            step_times.begin(af._waiting_for_people)     # wie der echte Schritt am Druckende
             return
         if label in zeit["pause"]:           # erst Pause, dann die eigentliche Arbeit
             af._farm["paused"] = True
@@ -165,3 +168,28 @@ def test_endpunkt_liest_nur(uhr):
     import os
     antwort = asyncio.run(af.get_step_times())
     assert antwort["last"] is None and not os.path.exists(step_times.PATH)
+
+
+def test_nachgeholter_vorstart_zaehlt_zum_wechsel(uhr, monkeypatch):
+    """Der Wechsel beginnt am Druckende, nicht erst nach dem nachgeholten Vorstart."""
+    echt = _ECHTER_SCHRITT
+
+    async def gewartet(*a, **kw):
+        return False
+
+    async def vorstart(*a, **kw):
+        uhr["t"] += 45
+    monkeypatch.setattr(af, "_wait_print", gewartet)
+    monkeypatch.setattr(af, "_run_prep", vorstart)
+    ersatz = af._exec_step
+
+    async def schritt(st, *a, **kw):
+        await (echt if st["type"] == "wait_print" else ersatz)(st, *a, **kw)
+    monkeypatch.setattr(af, "_exec_step", schritt)
+
+    async def los():
+        job = {"id": 1, "slot": "1-1", "fileName": "teil.gcode"}
+        await af._exec_sequence([DRUCK], job, None, False, 1, 0, [{"type": "delay"}])
+        await af._exec_sequence([SENDEN], job, None, False, 1, 0, [])
+    asyncio.run(los())
+    assert step_times.summary()["last"]["total_s"] == 65

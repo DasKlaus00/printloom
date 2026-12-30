@@ -3534,13 +3534,16 @@ async def _end_prep(task: Optional[asyncio.Task]) -> None:
 
 async def _run_prep(steps: list, slot: str, device: Device):
     _farm["_prep_stop"] = _farm["_prep_moves"] = False
+    _farm["_prep_incomplete"] = True      # bis alle Schritte ohne Fehler durch sind
     try:
-        await _prep_steps(steps, slot, device)
+        _farm["_prep_incomplete"] = not await _prep_steps(steps, slot, device)
     finally:
         _farm["_prep_moves"] = False
 
 
-async def _prep_steps(steps: list, slot: str, device: Device):
+async def _prep_steps(steps: list, slot: str, device: Device) -> bool:
+    """→ True, wenn jeder Schritt ohne Fehler lief."""
+    complete = True
     rack_num, slot_num = _slot_vars(slot)
     # Vorstart greift nie (prep_allowed): Quelle nur, falls ein Schritt sie nennt.
     stack_rack, stack_slot = _stack_vars_lazy(" ".join(str(st.get("value") or "") for st in steps))
@@ -3550,7 +3553,7 @@ async def _prep_steps(steps: list, slot: str, device: Device):
         _farm["_prep_moves"] = False
         await _sleep_while_paused()
         if _farm["stopping"] or _farm.get("_prep_stop"):
-            return
+            return False
         val = _subst(step.get("value"), rack_num, slot_num, stack_rack, stack_slot)
         try:
             t = step.get("type", "")
@@ -3575,6 +3578,7 @@ async def _prep_steps(steps: list, slot: str, device: Device):
                     await _do_macro(_motion.build_op(geom, op, rack=rk, slot=sl,
                                                      printer=_farm_printer(geom)))
                 else:
+                    complete = False
                     _log(f"Warnung Vorstart: unbekannte Printloom-Op {op!r}", en=f"Warning pre-start: unknown Printloom op {op!r}")
             elif t == "gcode":
                 await _do_bambu_gcode(val, device)
@@ -3587,8 +3591,10 @@ async def _prep_steps(steps: list, slot: str, device: Device):
             _log("⏱ Vorstart-Bewegung hängt — keine weiteren Vorstart-Fahrten", en="⏱ Pre-start move hangs — no further pre-start moves")
             raise
         except Exception as e:
+            complete = False
             _log(f"Warnung Vorstart: {e}", en=f'Warning pre-start: "{e}"')
     _log("⚡ Vorstart fertig.", en="⚡ Pre-start done.")
+    return complete
 
 
 async def _stop_print_for_skip() -> None:
@@ -5279,7 +5285,10 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
 
     elif t == "wait_print":
         _log("[⏳] Warte auf Druckende…", en="[⏳] Waiting for the print to finish…")
+        _farm["_prep_incomplete"] = False
         prep_started = await _wait_print(job, device, poll_sec, min_min, prep_steps, fail_steps)
+        if _farm.get("running"):
+            step_times.begin(_waiting_for_people)    # vor dem nachgeholten Vorstart
         if not prep_started and prep_steps:
             _log("Vorstart-Fallback…", en="Pre-start fallback…")
             await _run_prep(prep_steps, job["slot"], device)
@@ -5615,9 +5624,7 @@ async def _run_step_checked(st: dict, job: dict, device: Device, use_ams: bool, 
             _log(f"⚠ '{label}' fehlgeschlagen (optional) — als fertig gewertet", en=f"⚠ '{label}' failed (optional) — counted as done")
         except (ValueError, TypeError, KeyError) as e:
             raise RuntimeError(f"Schritt '{label}': ungültiger Wert ({e})") from e
-    if done and st.get("type") == "wait_print" and _farm.get("running"):
-        step_times.begin(_waiting_for_people)
-    elif done and st.get("type") == "send_file":
+    if done and st.get("type") == "send_file":
         step_times.print_started()
 
 
@@ -5747,8 +5754,10 @@ async def _exec_sequence(steps: list, job: dict, device: Device, use_ams: bool,
 
         # Erst hier, mit frischen Einstellungen: Gruppiert wird nur zur Laufzeit, die
         # gespeicherte Sequenz bleibt wie sie ist.
-        if after_print and _farm.get("door_bed_parallel") and gi + 1 < len(groups) \
-                and _door_bed_pair(groups[gi], groups[gi + 1]):
+        # Die Gruppen enthalten nur noch, was wirklich ansteht (Vorgezogenes hat _split_prep
+        # herausgenommen). Lief der Vorstart nicht fehlerfrei, bleibt es nacheinander.
+        if after_print and _farm.get("door_bed_parallel") and not _farm.get("_prep_incomplete") \
+                and gi + 1 < len(groups) and _door_bed_pair(groups[gi], groups[gi + 1]):
             groups[gi:gi + 2] = [groups[gi] + groups[gi + 1]]
             _log("⇉ Tür öffnen und Bett senken laufen gleichzeitig",
                  en="⇉ Opening the door and lowering the bed at the same time")

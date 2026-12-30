@@ -139,7 +139,7 @@ function FarmSettings() {
 
       <label className="flex items-center gap-3 min-h-[44px] cursor-pointer">
         <span className="text-xs text-surface-400 select-none flex-1">{tr('Bett senken, während die Tür aufgeht')}
-          <span className="block text-[11px] text-surface-700">{tr('Nach dem Druck laufen „Tür öffnen“ und eine direkt davor oder danach stehende Bettfahrt auf mindestens Z200 gleichzeitig; steht ein anderer Schritt dazwischen (wie im Standard-Zyklus), ändert sich nichts. Noch nicht an deiner Anlage getestet.')}</span></span>
+          <span className="block text-[11px] text-surface-700">{tr('Nach dem Druckende laufen „Tür öffnen“ und die Bettfahrt auf mindestens Z200 gleichzeitig, wenn zwischen beiden kein Schritt mehr ansteht (mit ⏱ vorgezogene zählen nicht); im Standard-Zyklus liegen Abkühlen und Homen dazwischen. Noch nicht an deiner Anlage getestet.')}</span></span>
         <Switch on={doorBed} onChange={setDoorBed} label={tr('Bett senken, während die Tür aufgeht')} />
       </label>
 

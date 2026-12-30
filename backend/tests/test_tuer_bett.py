@@ -129,7 +129,7 @@ def anlage(monkeypatch, tmp_path):
                      "bed": "printed", "_bed_load": None, "arm": dict(af._ARM_EMPTY), "log": [],
                      "log_en": [], "needs_home": False, "geometry": {}, "jobs": [_job()],
                      "error": None, "error_class": None, "door_bed_parallel": True,
-                     "_door_shut": True, "_settings_mtime": None}.items():
+                     "_door_shut": True, "_settings_mtime": None, "_prep_incomplete": False}.items():
         monkeypatch.setitem(af._farm, key, val)
     return lage
 

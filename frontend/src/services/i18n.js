@@ -3162,7 +3162,6 @@ const EN_STRINGS = {
   "Die Fächer haben sich seit deiner Bestätigung geändert. Bitte neu entscheiden.": "The slots have changed since you confirmed. Please decide again.",
   "Nicht umgelegt, Platten bleiben eingetragen": "Not moved, keep the plates as entered",
   "Bett senken, während die Tür aufgeht": "Lower the bed while the door opens",
-  "Nach dem Druck laufen „Tür öffnen“ und eine direkt davor oder danach stehende Bettfahrt auf mindestens Z200 gleichzeitig; steht ein anderer Schritt dazwischen (wie im Standard-Zyklus), ändert sich nichts. Noch nicht an deiner Anlage getestet.": "After the print, \"Open door\" and a bed move to at least Z200 placed directly before or after it run at the same time; if another step sits in between (as in the default cycle), nothing changes. Not yet tested on your machine.",
   "Schrittdauer": "Step duration",
   "Wird geladen…": "Loading…",
   "Nicht geladen: {0}": "Not loaded: {0}",
@@ -3176,6 +3175,7 @@ const EN_STRINGS = {
   "zuletzt {0}": "last {0}",
   "Schnitt —": "average —",
   "Schnitt {0} (aus {1})": "average {0} (of {1})",
+  "Nach dem Druckende laufen „Tür öffnen“ und die Bettfahrt auf mindestens Z200 gleichzeitig, wenn zwischen beiden kein Schritt mehr ansteht (mit ⏱ vorgezogene zählen nicht); im Standard-Zyklus liegen Abkühlen und Homen dazwischen. Noch nicht an deiner Anlage getestet.": "After the print ends, \"Open door\" and the bed move to at least Z200 run at the same time if no step is left to run between them (steps moved ahead with ⏱ do not count); in the default cycle, cooling and homing sit in between. Not yet tested on your machine.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */
