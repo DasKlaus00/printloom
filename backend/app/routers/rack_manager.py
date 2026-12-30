@@ -124,6 +124,9 @@ def get_all():
         "compact_clearance_mm": rack_logic.compact_clearance(shared),
         "compact_top_open":   rack_logic.compact_top_open(shared),
         "compact_plates_start": rack_logic.compact_plates_start(data),
+        # Gemessen für freie Fächer zwischen Drucken; None = nicht eingetragen.
+        "compact_gripper_mm": data.get("compact_gripper_mm"),
+        "compact_headroom_mm": data.get("compact_headroom_mm"),
         # Schon im Schritt „Regal" gespeichert? Vorher sind die Werte oben nur Rückfälle,
         # und der Assistent zeigt seine eigenen Vorgaben.
         "compact_configured": rack_logic.is_compact(shared) and "compact_top_open" in data,
@@ -214,7 +217,8 @@ def update_config(body: dict):
     # Aufbau (Regale, Fächer, Höhe, Magazin-Fach) nicht während Farm oder Stresstest:
     # Die Fachwahl des laufenden Jobs rechnet mit dem alten Raster.
     struktur = {"num_racks", "slots_per_rack", "slot_height_mm", "magazine_slot",
-                "rack_type", "compact_clearance_mm", "compact_top_open", "compact_plates_start"}
+                "rack_type", "compact_clearance_mm", "compact_top_open", "compact_plates_start",
+                *rack_store.MEASURES}
     if struktur & set(body or {}):
         from app.routers import autofarm
         autofarm.ensure_idle("Auto Farm oder Stresstest läuft — Regal-Aufbau erst nach dem Stopp ändern")

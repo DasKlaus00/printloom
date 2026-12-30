@@ -34,6 +34,41 @@ import BusyButton from './BusyButton'
 
 const num = (v, d = 0) => (Number.isFinite(+v) ? +v : d)
 
+/* Zwei gemessene Maße der Anlage: Erst mit beiden nutzt die Farm freie Fächer zwischen und über
+   Drucken (rack_logic.compact_gap_values). Ein leeres Feld bleibt leer, nie 0. */
+export const measuresFrom = (rack) => ({
+  gripper: rack?.compact_gripper_mm ?? '', headroom: rack?.compact_headroom_mm ?? '' })
+export const measuresBody = ({ gripper, headroom }) => ({
+  compact_gripper_mm: String(gripper).trim() === '' ? null : gripper,
+  compact_headroom_mm: String(headroom).trim() === '' ? null : headroom,
+})
+
+export function GapMeasures({ value, onChange }) {
+  const { tr } = useLanguage()
+  const field = (key, label, how) => (
+    <label className="space-y-1">
+      <span className="block text-[11px] text-surface-500">{label}</span>
+      <input type="number" min="0" step="0.5" inputMode="decimal" className="w-full text-sm" value={value[key]}
+        onChange={e => onChange({ ...value, [key]: e.target.value })} />
+      <span className="block text-[11px] text-surface-500">{how}</span>
+    </label>
+  )
+  return (
+    <fieldset className="rounded-lg border border-surface-700 p-3 space-y-2">
+      <legend className="px-1 text-xs text-surface-300">{tr('Freie Fächer über Drucken nutzen (freiwillig)')}</legend>
+      <p className="text-[11px] text-surface-500">
+        {tr('Mit beiden Maßen legt die Farm Drucke auch in freie Fächer zwischen und über vorhandenen. Fehlt eines, wird nur unten angehängt.')}
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {field('gripper', tr('Greiferdicke unter der Magnetfläche (mm)'),
+          tr('Am Greifer von der Magnetfläche bis zum tiefsten Teil darunter messen.'))}
+        {field('headroom', tr('Freie Höhe über Fach 1 (mm)'),
+          tr('Von der Auflage in Fach 1 senkrecht bis zum ersten Hindernis darüber messen.'))}
+      </div>
+    </fieldset>
+  )
+}
+
 /* Kleines Bild: je Regal eine Spalte, oben Fach 1; `marks` = Fächer mit leerer Platte. */
 function CompactPicture({ nr, spr, marks, tr }) {
   const n = Math.max(1, Math.min(10, num(nr, 3)))
@@ -70,6 +105,7 @@ export function CompactRackPlan({ onSaved, onBack }) {
   const [clearance, setClearance] = useState(COMPACT_PLAN_DEFAULTS.clearance)
   const [plates, setPlates]   = useState(COMPACT_PLAN_DEFAULTS.plates)
   const [start, setStart]     = useState(COMPACT_PLAN_DEFAULTS.start)
+  const [measures, setMeasures] = useState(() => measuresFrom(null))
   const [saving, setSaving]   = useState(false)
   // Erst speichern, wenn das gespeicherte Regal gelesen ist: Sonst überschrieben die
   // Vorgaben oben Fachzahl, Abstand und leere Platten einer eingerichteten Anlage.
@@ -87,6 +123,7 @@ export function CompactRackPlan({ onSaved, onBack }) {
       const p = compactPlanFrom(d)
       setNr(p.nr); setSpr(p.spr); setPitch(p.pitch)
       setTopOpen(p.topOpen); setClearance(p.clearance); setPlates(p.plates); setStart(p.start)
+      setMeasures(measuresFrom(d))
       setBaseNr(d.num_racks); setRack(d)
     }).catch(e => setErr(apiError(e, tr('Regal nicht lesbar'))))
   }, [tr])
@@ -115,7 +152,7 @@ export function CompactRackPlan({ onSaved, onBack }) {
       await rackManagerService.updateConfig({
         num_racks: num(nr, 3), slots_per_rack: num(spr, COMPACT_DEFAULT_SLOTS), slot_height_mm: p,
         rack_type: 'compact', compact_clearance_mm: num(clearance, 8), compact_top_open: !!topOpen,
-        compact_plates_start: start,
+        compact_plates_start: start, ...measuresBody(measures),
       })
       // Die Bewegung rechnet mit slot_gap + 30 (ottoeject_motion.slot_position):
       // derselbe Fachabstand, aus derselben Eingabe.
@@ -180,6 +217,9 @@ export function CompactRackPlan({ onSaved, onBack }) {
             <input type="checkbox" checked={topOpen} onChange={e => setTopOpen(e.target.checked)} />
             <span className="text-xs text-surface-300">{tr('Über dem obersten Fach ist es offen — ein Druck darf oben herausragen')}</span>
           </label>
+          <div className="col-span-2">
+            <GapMeasures value={measures} onChange={setMeasures} />
+          </div>
           <label className="col-span-2 space-y-1">
             <span className="text-[11px] text-surface-500">{tr('Wie viele leere Platten hast du eingelegt?')}</span>
             <input type="number" min="0" className={field} value={plates} onChange={e => setPlates(e.target.value)} />

@@ -41,6 +41,23 @@ export const replacesRecovery = (help) =>
 
 /* Meldungen mit eingesetzten Werten: Muster → tr()-Vorlage. Ohne Treffer der Text
    selbst (feste Sätze übersetzt tr direkt). */
+const STORE_ROOM = [
+  [/^Fach (\S+) ist zu nah darüber, um den Druck in Fach (\S+) zu legen$/,
+    'Fach {0} ist zu nah darüber, um den Druck in Fach {1} zu legen'],
+  [/^Höhe des Drucks unbekannt und Fach (\S+) darüber ist belegt — nicht in Fach (\S+) gelegt$/,
+    'Höhe des Drucks unbekannt und Fach {0} darüber ist belegt — nicht in Fach {1} gelegt'],
+  [/^Über Fach 1 ist nicht genug frei, um den Druck in Fach (\S+) zu legen$/,
+    'Über Fach 1 ist nicht genug frei, um den Druck in Fach {0} zu legen'],
+  [/^Höhe des Drucks unbekannt — nicht in Fach (\S+) gelegt$/,
+    'Höhe des Drucks unbekannt — nicht in Fach {0} gelegt'],
+  [/^So tief kann der Arm beim Lösen nicht absenken \(Fach (\S+)\)$/,
+    'So tief kann der Arm beim Lösen nicht absenken (Fach {0})'],
+  [/^Fach (\S+) darunter reicht zu weit herauf, der Greifer käme beim Lösen in Fach (\S+) dagegen$/,
+    'Fach {0} darunter reicht zu weit herauf, der Greifer käme beim Lösen in Fach {1} dagegen'],
+  [/^Was in Fach (\S+) liegt, hat keine bekannte Höhe — nicht in Fach (\S+) gelegt$/,
+    'Was in Fach {0} liegt, hat keine bekannte Höhe — nicht in Fach {1} gelegt'],
+]
+
 export function trFarmText(text) {
   const s = String(text ?? '')
   let m
@@ -53,6 +70,10 @@ export function trFarmText(text) {
   if ((m = s.match(/^kein freies Fach für (\d+) mm$/))) return tr('kein freies Fach für {0} mm', m[1])
   if ((m = s.match(/^Fach (\S+) ist belegt, der Arm braucht den Platz, um den Druck in Fach (\S+) zu legen$/)))
     return tr('Fach {0} ist belegt, der Arm braucht den Platz, um den Druck in Fach {1} zu legen', m[1], m[2])
+  // Kompakt-Regal: Meldungen vor dem Auswerfen und Einlagern (backend services/store_room.py)
+  for (const [pattern, key] of STORE_ROOM) {
+    if ((m = s.match(pattern))) return tr(key, ...m.slice(1))
+  }
   if ((m = s.match(/^Der Drucker ist im Leerlauf, der Druck war erst bei (\d+) %$/)))
     return tr('Der Drucker ist im Leerlauf, der Druck war erst bei {0} %', m[1])
   if ((m = s.match(/^1 Job wartet: (.*)$/s))) return tr('1 Job wartet: {0}', trReasons(m[1]))

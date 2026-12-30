@@ -1020,6 +1020,18 @@ def _compact_lift(g: dict) -> float:
     return max(0.5, _num(g.get("compact_lift_mm"), COMPACT_LIFT_MM))
 
 
+def compact_moves(g: dict) -> dict:
+    """Was die eingebaute Bewegung im Kompakt-Regal wirklich fährt (mm): Hub beim Einlegen
+    (hub) und Holen (grab), wie tief sie beim Holen unter die Platte greift (grab_below) und
+    beim Lösen absenkt (release). EINE Quelle für Fachwahl und Prüfungen vor der Fahrt."""
+    path = compact_path(g)
+    if path is None:
+        lift = _compact_lift(g)
+        return {"hub": lift, "grab": lift, "grab_below": 0.0, "release": _magnet_z(g)[2]}
+    return {"hub": max(path["store_high"], path["store_in"]), "grab": path["grab_out"],
+            "grab_below": path["grab_below"], "release": path["store_release"]}
+
+
 def _assert_compact_gripper(g: dict) -> None:
     if gripper_motion(g) != "magnet":
         raise ValueError(COMPACT_NEEDS_MAGNET)

@@ -36,9 +36,10 @@ import FaultCard from '../components/FaultCard'
 import { whenFull } from '../services/startPreview'
 import { choiceFirst, needsHold, replacesRecovery } from '../services/faultHelp'
 import DeferredBadge from '../components/DeferredBadge'
+import FullHelp from '../components/FullHelp'
 
 /* Wohin der Druck voraussichtlich kommt und woher seine Platte. */
-function JobTarget({ plan, full, tr }) {
+function JobTarget({ plan, full, tr, children }) {
   const place = (key) => tr('Regal {0}, Fach {1}', ...key.split('-'))
   const why = {
     rack_full: `${tr('Kein Fach frei.')} ${tr(full)}`,
@@ -47,10 +48,13 @@ function JobTarget({ plan, full, tr }) {
     height_unknown: tr('Höhe unbekannt, das Fach steht erst beim Drucken fest.'),
   }[plan.reason]
   return (
-    <p className={`text-xs ${['rack_full', 'too_tall'].includes(plan.reason) || !plan.plate ? 'text-amber-300' : 'text-surface-400'}`}>
-      {plan.slot ? `→ ${place(plan.slot)}` : why}
-      {!plan.plate && plan.reason !== 'after_full' ? ` · ${tr('es fehlt eine leere Platte')}` : ''}
-    </p>
+    <>
+      <p className={`text-xs ${['rack_full', 'too_tall'].includes(plan.reason) || !plan.plate ? 'text-amber-300' : 'text-surface-400'}`}>
+        {plan.slot ? `→ ${place(plan.slot)}` : why}
+        {!plan.plate && plan.reason !== 'after_full' ? ` · ${tr('es fehlt eine leere Platte')}` : ''}
+      </p>
+      {children}
+    </>
   )
 }
 
@@ -402,7 +406,8 @@ function AutoFarm({ setCurrentPage } = {}) {
   // Vorhersage je Job (Fach, Platte). Neu, sobald sich Warteschlange oder Regal ändern.
   const [forecast, setForecast] = useState(null)
   const forecastKey = JSON.stringify([jobs.map(j => [j.id, j.status, j.slot, j.computedHeight]), rackData?.slots,
-    rackData?.magazine_counts, rackData?.racks, rackData?.slot_height_mm])
+    rackData?.magazine_counts, rackData?.racks, rackData?.slot_height_mm,
+    rackData?.compact_gripper_mm, rackData?.compact_headroom_mm])
   useEffect(() => {
     if (!pageActive) return undefined
     let gone = false
@@ -740,6 +745,16 @@ function AutoFarm({ setCurrentPage } = {}) {
     autofarmService.setOrder(pendingOrder(updatedJobs))
       .then(applyServer)
       .catch(e => { showFeedback(apiError(e), false); loadQueue() })
+  }
+
+  // „Reihenfolge tauschen“: den Druck, der jetzt passt, vor den wartenden ziehen. Nur auf Tipp.
+  const swapFirst = (id, beforeId) => {
+    const moved = jobs.find(j => j.id === id)
+    if (!moved) return
+    const rest = jobs.filter(j => j.id !== id)
+    rest.splice(rest.findIndex(j => j.id === beforeId), 0, moved)
+    setJobs(rest)
+    syncReorder(rest)
   }
 
   const moveJobUp = (id) => setJobs(prev => {
@@ -1527,7 +1542,15 @@ function AutoFarm({ setCurrentPage } = {}) {
                       </p>
                     )}
 
-                    {pending && !byHand && plan && <JobTarget plan={plan} full={whenFull(forecast)} tr={tr} />}
+                    {pending && !byHand && plan && (
+                      <JobTarget plan={plan} full={whenFull(forecast)} tr={tr}>
+                        {forecast.full_help?.job === job.id && (
+                          <FullHelp help={forecast.full_help} onDone={loadRack}
+                            name={jobs.find(j => j.id === forecast.full_help.swap)?.fileName}
+                            onSwap={swap => swapFirst(swap, job.id)} />
+                        )}
+                      </JobTarget>
+                    )}
 
                     {/* ── Snapshot (best-effort; blendet sich aus, wenn kein Bild da ist) ── */}
                     <Snapshot name={job.snapshot} />

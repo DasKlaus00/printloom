@@ -221,8 +221,11 @@ def test_farm_waehlt_ueber_die_kompakt_regeln(monkeypatch):
     ablegen(data, "1-1", 30)
     monkeypatch.setattr(af, "_rack_data", lambda: data)
     monkeypatch.setitem(af._farm, "jobs", [{"id": 7, "slot": "1-4", "status": "running"}])
-    # Fach 1-4 hält ein laufender Job → nächster 8-mm-Druck direkt darunter: 5.
-    assert af._find_slot_for_height(8, exclude_job_id=1) == "1-5"
+    # Fach 1-4 hält ein laufender Job → nächster Druck darunter. Die Farm rechnet mit dem, was der
+    # Arm fährt: Hub 5 mm samt Platte und Luft sind 9 mm Zugabe (eingestellt: 8). Ein 8-mm-Druck
+    # passt damit nicht mehr in ein Fach, ein 7-mm-Druck schon.
+    assert af._find_slot_for_height(7, exclude_job_id=1) == "1-5"
+    assert af._find_slot_for_height(8, exclude_job_id=1) == "1-6"
 
 
 # ── Bewegung ────────────────────────────────────────────────────────────────

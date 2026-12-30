@@ -18,8 +18,9 @@ BY_HAND = "by_hand"           # der Arm holt ihn nicht
 NO_HEIGHT = "height_unknown"
 
 
-def covers(data: dict, slot: str, height_mm) -> list:
-    """Fächer über `slot`, in die ein Druck dieser Höhe hineinragt."""
+def covers(data: dict, slot: str, height_mm, new: bool = False) -> list:
+    """Fächer über `slot`, in die ein Druck dieser Höhe hineinragt. `new`: Er wird erst
+    eingelegt (rack_logic.compact_new_clearance)."""
     rack, s = (int(x) for x in str(slot).split("-"))
     view = rack_logic.rack_cfg(data, rack)
     if height_mm is None:       # unlesbar: Wie weit er reicht, weiß niemand
@@ -28,7 +29,7 @@ def covers(data: dict, slot: str, height_mm) -> list:
     if height_mm <= 0:
         return []
     if rack_logic.is_compact(view):
-        keys = [f"{rack}-{s - i}" for i in range(1, rack_logic.compact_span(height_mm, view))]
+        keys = [f"{rack}-{s - i}" for i in range(1, rack_logic.compact_span(height_mm, view, new))]
     else:
         n = rack_logic.slots_needed(height_mm, float(view.get("slot_height_mm") or 50),
                                     rack_logic.tolerance_of(data))
@@ -48,6 +49,18 @@ def covered(data: dict) -> dict:
             for k in covers(data, key, rack_logic.stored_height(s.get("object_height_mm"))):
                 out.setdefault(k, key)
     return out
+
+
+def heights_after(jobs: list, limit_mm: float = None, height_of=None) -> list:
+    """Höhen der wartenden Drucke, die ins Regal kommen, in ihrer Reihenfolge, für die gemeinsame
+    Fachwahl. Ohne bekannte Höhe, zurückgestellt oder nur von Hand zu entnehmen: nicht dabei."""
+    out = []
+    for job in jobs:
+        h = float(job.get("object_height_mm") or 0)
+        by_hand = limit_mm is not None and height_of is not None and height_of(job) > limit_mm
+        if job.get("status") == "pending" and not job.get("deferred") and h > 0 and not by_hand:
+            out.append(h)
+    return out[:rack_logic.PLAN_PRINTS]
 
 
 def _take_plate(data: dict) -> dict:
@@ -74,7 +87,7 @@ def plan(data: dict, jobs: list, *, plate_ready: bool = False, limit_mm: float =
     `height_of`: Höhe des Drucks auf dem Bett, gemessen an `limit_mm` (was der Arm holt)."""
     data = copy.deepcopy(data)
     out, waiting = [], False
-    for job in jobs:
+    for index, job in enumerate(jobs):
         status = job.get("status")
         slot = str(job.get("slot") or "")
         if status not in (*ACTIVE, "pending"):
@@ -82,7 +95,7 @@ def plan(data: dict, jobs: list, *, plate_ready: bool = False, limit_mm: float =
         # „done“: schon eingelagert, der Job wird erst nach den restlichen Schritten fertig gemeldet.
         if status in ACTIVE and (data["slots"].get(slot) or {}).get("status") in ("printing", "done"):
             plate_ready = False
-            out.append({"id": job.get("id"), "slot": slot, "covers": covers(data, slot, rack_logic.stored_height(job.get("object_height_mm"))),
+            out.append({"id": job.get("id"), "slot": slot, "covers": covers(data, slot, rack_logic.stored_height(job.get("object_height_mm")), new=True),
                         "plate": True, "source": None, "magazine": False, "reason": None})
             continue
         height = float(job.get("object_height_mm") or 0)
@@ -107,7 +120,7 @@ def plan(data: dict, jobs: list, *, plate_ready: bool = False, limit_mm: float =
         if by_hand:
             row["reason"] = BY_HAND
             continue
-        target = rack_logic.store_slot(data, height)
+        target = rack_logic.store_slot(data, height, upcoming=heights_after(jobs[index + 1:], limit_mm, height_of))
         if target is None:
             row["reason"] = FULL
             if full == "defer":
@@ -115,7 +128,7 @@ def plan(data: dict, jobs: list, *, plate_ready: bool = False, limit_mm: float =
                 row.update(plate=True, source=None, magazine=False)
             waiting = full not in ("defer", "skip")
             continue
-        row.update(slot=target, covers=covers(data, target, height))
+        row.update(slot=target, covers=covers(data, target, height, new=True))
         data["slots"][target].update(status="done", object_height_mm=height)
     return {"jobs": out, "missing_plates": sum(not r["plate"] for r in out),
             "no_slot": sum(r["reason"] in (FULL, LATER) for r in out), "full": full}

@@ -173,7 +173,9 @@ def rack_body(incoming: dict, current: dict, *, from_backup: bool = False) -> di
     Ein PROFIL bringt keine Positionen mit. Deshalb wechselt es die Bauart nie, und beim
     Kompakt-Regal bleibt der eigene Fachabstand: Die Farm plante sonst mit einem anderen
     Abstand, als der Arm fährt. Ein BACKUP bringt die Geometrie mit und darf beides."""
-    body = {k: incoming[k] for k in _RACK_CONFIG_KEYS if incoming.get(k) is not None}
+    # Die gemessenen Maße sind Werte DIESER Anlage: aus dem eigenen Backup ja, aus einem Profil nie.
+    keys = _RACK_CONFIG_KEYS + (rack_store.MEASURES if from_backup else ())
+    body = {k: incoming[k] for k in keys if incoming.get(k) is not None}
     if not body:
         return {}
     own = current.get("rack_overrides") or {}

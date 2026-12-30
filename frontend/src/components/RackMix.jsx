@@ -7,7 +7,7 @@ import { rackSaveError } from '../services/rackForm'
 import { compactReach } from '../services/rackUtils'
 import { mixBody, mixProblems, mixRows, platePlan, resizeRows, withKind } from '../services/rackMix'
 import { useLanguage } from '../services/i18n'
-import { ReachText } from './CompactRack'
+import { ReachText, GapMeasures, measuresFrom, measuresBody } from './CompactRack'
 import PlateStart, { PlateWhere, usePlatePlan } from './PlateStart'
 import BusyButton from './BusyButton'
 import GlideTabs from './GlideTabs'
@@ -94,6 +94,8 @@ export default function RackMix({ rackData, onSaved, onBack, onSame }) {
   const badPlates = needsPlates && !/^\d+$/.test(String(plates).trim())
   const saved = rackData.compact_plates_start ?? 'top'
   const [start, setStart] = useState(saved)
+  const [measures, setMeasures] = useState(() => measuresFrom(rackData))
+  const compact = rows.some(r => r.kind === 'compact')
   const counted = needsPlates && !badPlates && (fresh || +plates !== known)
   const plan = usePlatePlan({
     old: marks, counted, turned: start !== saved,
@@ -114,6 +116,9 @@ export default function RackMix({ rackData, onSaved, onBack, onSame }) {
     await rackManagerService.updateRacks(body)
     // Danach: Scheitert der Umbau, bleiben die Marken, wo die Platten liegen.
     if (needsPlates && start !== saved) await rackManagerService.updateConfig({ compact_plates_start: start })
+    if (compact && JSON.stringify(measures) !== JSON.stringify(measuresFrom(rackData))) {
+      await rackManagerService.updateConfig(measuresBody(measures))
+    }
     if (plan.remark) await rackManagerService.compactEmptyPlates(+plates)
   }, onSaved)
 
@@ -131,6 +136,7 @@ export default function RackMix({ rackData, onSaved, onBack, onSame }) {
         <Row key={row.nr} row={row} geo={geo} tr={tr} error={errors[row.nr]}
           onChange={next => setRows(list => list.map((x, n) => (n === i ? next : x)))} />
       ))}
+      {compact && <GapMeasures value={measures} onChange={setMeasures} />}
       {needsPlates && <>
         <PlateStart value={start} onChange={setStart} hint={plan.hint} />
         <label className="block space-y-1">

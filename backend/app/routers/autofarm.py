@@ -37,7 +37,7 @@ from app.services import (bed_check, crash_check, end_height, farm_help, forecas
 from app.services import geometry_check as _geometry_check
 from app.services import ottoeject_motion as _motion
 from app.services import rack_logic as _rack_logic
-from app.services import sequence_steps, start_checks
+from app.services import sequence_steps, start_checks, store_room
 from app.services import stress_test as _stress_service
 from app.services.bambu_ftp import BambuFTP
 from app.services.rack_logic import (
@@ -1132,11 +1132,24 @@ def _grab_op(op: str, rack, slot, data: dict = None) -> str:
     return op
 
 
+def _planned(data: dict) -> dict:
+    """Regal-Daten für Fachwahl und Prüfungen vor der Fahrt, samt dem, was der Arm im
+    Kompakt-Regal wirklich fährt (services/store_room.py). Nie speichern."""
+    if not data or not _rack_logic.any_compact(data):
+        return data
+    try:
+        geom = (_farm.get("geometry") if _farm.get("running") else None) or _load_farm_geometry()
+    except (storage.BrokenFile, OSError, ValueError, TypeError, KeyError) as e:
+        logger.warning(f"Rack planning without geometry: {e}")
+        return data
+    return store_room.planning(data, geom)
+
+
 def _levels(data: dict, slot, height_mm: float) -> int:
     """Wie viele Fächer dieses Regals belegt ein Druck dieser Höhe?"""
-    view = _rack_logic.rack_cfg(data, int(str(slot).split("-")[0]))
+    view = _rack_logic.rack_cfg(_planned(data), int(str(slot).split("-")[0]))
     if _rack_logic.is_compact(view):
-        return _rack_logic.compact_span(height_mm, view)
+        return _rack_logic.compact_span(height_mm, view, new=True)
     return _slots_needed(height_mm, float(view.get("slot_height_mm") or 50))
 
 
@@ -1193,18 +1206,28 @@ class _SlotLookupError(RuntimeError):
     """Die Fachsuche selbst ist gescheitert (kaputte Daten) — nicht „kein Platz"."""
 
 
+def _taken_slots(exclude_job_id: int = None) -> set:
+    """Fächer, die andere Jobs beanspruchen; das eigene zählt nicht gegen sich selbst."""
+    return {j["slot"] for j in _farm.get("jobs", [])
+            if j.get("status") not in ("done", "error")
+            and j.get("slot")
+            and j.get("id") != exclude_job_id}
+
+
+def _upcoming_heights(job_id: int) -> list:
+    """Höhen der wartenden Drucke in der Reihenfolge der Warteschlange, ab diesem Job."""
+    jobs = [j for j in _farm.get("jobs", []) if j.get("id") != job_id]
+    return forecast.heights_after(jobs, end_limit_mm(_farm.get("_cycle")), _print_height)
+
+
 def _find_slot_for_height(height_mm: float, exclude_job_id: int = None,
                           data: Optional[dict] = None) -> Optional[str]:
     try:
-        data = _rack_data() if data is None else data
+        data = _planned(_rack_data() if data is None else data)
         if not data:
             return None
-        # Exclude the current job so its placeholder slot isn't locked against itself
-        taken = {j["slot"] for j in _farm.get("jobs", [])
-                 if j.get("status") not in ("done", "error")
-                 and j.get("slot")
-                 and j.get("id") != exclude_job_id}
-        return _rack_logic.store_slot(data, height_mm, taken)
+        upcoming = _upcoming_heights(exclude_job_id) if exclude_job_id is not None else ()
+        return _rack_logic.store_slot(data, height_mm, _taken_slots(exclude_job_id), upcoming)
     except (TypeError, ValueError, KeyError, AttributeError) as e:
         # Kaputte Fachdaten sind kein „Regal voll": Der echte Grund geht an den Nutzer.
         raise _SlotLookupError(f"Fachsuche fehlgeschlagen ({e})") from e
@@ -1439,7 +1462,7 @@ async def _wait_while_paused() -> None:
 
 def _too_tall(height_mm: float) -> bool:
     """Passt der Druck in kein Fach dieses Regals, auch nicht in ein leeres?"""
-    data = _rack_data() if height_mm and height_mm > 0 else {}
+    data = _planned(_rack_data()) if height_mm and height_mm > 0 else {}
     return bool(data) and not _rack_logic.storable(height_mm, data)["ok"]
 
 
@@ -1627,7 +1650,7 @@ async def _assign_slot_for_height(job: dict, height_mm: float, wait: bool = True
         # Was maximal in EIN Regal passt (rack_logic.storable). Ohne diese Grenze
         # würde ein zu hohes Objekt endlos auf ein Fach warten, das es nie geben
         # kann („Regal voll", obwohl das Regal leer ist).
-        fit = _rack_logic.storable(height_mm, data)
+        fit = _rack_logic.storable(height_mm, _planned(data))
         rack_max = fit["max_height_mm"]
         if not fit["ok"]:
             _log(f"⚠ Objekt {height_mm:.0f}mm zu hoch (max {rack_max:.0f}mm/Rack) — Farm pausiert", en=f"⚠ Object {height_mm:.0f}mm too tall (max {rack_max:.0f}mm/rack) — farm paused")
@@ -1659,6 +1682,8 @@ async def _assign_slot_for_height(job: dict, height_mm: float, wait: bool = True
             # zusammenhängende Fächer übereinander frei sind. Sobald Platz da ist,
             # geht es automatisch weiter — KEIN manuelles Fortsetzen nötig.
             boeden = fit["slots_needed"]
+            # Für die Fehlerkarte: Sie sagt je Regal, was fehlt, und was hilft (_full_help).
+            _farm["_no_slot_wait"] = {"job": job.get("id"), "height": height_mm}
             if not _farm.get("_no_slot_logged"):
                 _log(f"📦 Regal voll — {height_mm:.0f}mm braucht {boeden} freie Fächer übereinander. "
                      f"Druck wartet im Drucker, bis Platz frei ist…", en=f"📦 Rack full — {height_mm:.0f}mm needs {boeden} free slots stacked. "
@@ -4639,7 +4664,7 @@ def _blocked_above(job: dict) -> Optional[str]:
         return None
     if not height:
         return None
-    data = _rack_logic.rack_cfg(data, rack)
+    data = _rack_logic.rack_cfg(_planned(data), rack)
     if _rack_logic.is_compact(data):              # Fach 1 ist oben
         return _rack_logic.compact_store_blocked(data, rack, fach, height)
     slot_h, tol = float(data.get("slot_height_mm", 50)), _slot_tolerance(data)
@@ -4653,16 +4678,57 @@ def _blocked_above(job: dict) -> Optional[str]:
     return None
 
 
+def _room_problem(job: dict) -> Optional[tuple]:
+    """Kompakt-Regal mit der eingebauten Bewegung: Reicht der Platz im reservierten Fach, in
+    Millimetern? Auch ohne bekannte Höhe geprüft: Dann darf darüber nichts liegen."""
+    data = _planned(_rack_data() or {})
+    try:
+        rack, fach = (int(x) for x in str(job.get("slot")).split("-"))
+    except ValueError:
+        return None
+    if f"{rack}-{fach}" not in (data.get("slots") or {}):
+        return None
+    view = _rack_logic.rack_cfg(data, rack)
+    if not _rack_logic.is_compact(view):
+        return None
+    height = job.get("reserved_height_mm") or job.get("object_height_mm")
+    return _rack_logic.compact_room_problem(view, rack, fach, height, _taken_slots(job.get("id")))
+
+
+def _store_problem(job: dict) -> Optional[tuple]:
+    """Warum der Arm den Druck jetzt nicht in sein Fach legen darf → (Meldung, Push) oder None."""
+    blocked = _blocked_above(job)
+    if blocked:
+        return (f"Fach {blocked} ist belegt, der Arm braucht den Platz, um den Druck in Fach {job.get('slot')} zu legen",
+                f"⏸ Printloom — Kein Platz am Ablagefach\nFach {blocked}")
+    problem = _room_problem(job)
+    if not problem:
+        return None
+    text = store_room.room_text(problem, job.get("slot"))
+    return text, f"⏸ Printloom — Kein Platz am Ablagefach\n{text}"
+
+
 async def _store_gate(job: dict) -> None:
-    """Vor dem Einlagern: eigenes Fach reserviert und die Fächer darüber frei?"""
+    """Vor dem Einlagern: eigenes Fach reserviert und genug Platz darum?"""
     while True:
         _assert_store_slot(job)
-        blocked = _blocked_above(job)
-        if not blocked:
+        problem = _store_problem(job)
+        if not problem:
             return
-        await _hold_until_resumed(
-            f"Fach {blocked} ist belegt, der Arm braucht den Platz, um den Druck in Fach {job.get('slot')} zu legen",
-            f"⏸ Printloom — Kein Platz am Ablagefach\nFach {blocked}", cls="slot_blocked")
+        await _hold_until_resumed(problem[0], problem[1], cls="slot_blocked")
+
+
+async def _eject_room_gate(job: dict, device) -> None:
+    """Vor dem Auswerfen auch schon die Prüfungen fürs Einlagern: Solange die Platte im Drucker
+    liegt, steht der Arm nicht mit ihr da."""
+    while True:
+        await _eject_gates(device)
+        problem = _store_problem(job)
+        if not problem:
+            return
+        await _hold_until_resumed(problem[0], problem[1], cls="slot_blocked")
+        if (_farm.get("bed") or "empty") == "empty":
+            raise _TakenByHand("Druck von Hand entnommen — nicht eingelagert")
 
 
 def _mark_in_motion(op: Optional[str]) -> None:
@@ -5057,7 +5123,7 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
             await _printer_gate(device, "Platte einlegen", need_bed_empty=True)
             await _bed_to_handover(job, device)
         elif kind == "eject":
-            await _eject_gates(device)
+            await _eject_room_gate(job, device)
         elif kind == "store":
             await _store_gate(job)
         # Opt-in: bekannte Drucker-/Regal-Macros können als Printloom-G-code laufen
@@ -5121,7 +5187,7 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
             await _printer_gate(device, "Platte einlegen", need_bed_empty=True)
             await _bed_to_handover(job, device)
         elif op == "eject":
-            await _eject_gates(device)
+            await _eject_room_gate(job, device)
         elif is_store:
             await _store_gate(job)
         if is_grab:
@@ -5776,7 +5842,7 @@ async def _defer_reason(job: dict, device: Device, use_ams: bool,
             height = job.get("object_height_mm") or (await _job_height(job))[0]
             data = _rack_data() if height else {}
             if data:
-                if not _rack_logic.storable(height, data)["ok"]:
+                if not _rack_logic.storable(height, _planned(data))["ok"]:
                     return "no_slot", f"{height:.0f} mm ist zu hoch für das Regal"
                 if _find_slot_for_height(height, exclude_job_id=job.get("id"),
                                          data=_rack_after_grab(data)) is None:
@@ -6806,6 +6872,7 @@ async def _start_farm(req: StartRequest, adopt=None):
                 'that the eject macro or your own G-code opens the door itself')
 
     _farm.pop("_no_slot_logged", None)   # „Regal voll"-Log-Dedup nicht über Läufe schleppen
+    _farm.pop("_no_slot_wait", None)
     _farm.pop("_settings_mtime", None)   # nächster Durchlauf liest die Einstellungen frisch
     if adopt is not None and was_paused:
         _farm.update(paused=True, paused_by="user")      # auch der Drucker steht dann noch
@@ -7503,6 +7570,7 @@ def _public_status() -> dict:
     data["deferred_count"] = sum(1 for j in _farm["jobs"]
                                  if j.get("status") == "pending" and j.get("deferred"))
     data["error_help"] = _error_help()
+    data["full_help"] = _full_help()
     try:
         data["bed_released"] = bed_released()
     except storage.BrokenFile as e:        # eine kaputte Rechte-Datei hält die Anzeige nicht auf
@@ -7575,8 +7643,43 @@ def _forecast(jobs: list) -> dict:
     waits = "printed" in (held, bed) and any(j.get("status") in farm_queue.ACTIVE for j in jobs)
     ready = bool(_farm.get("_plate_ready") or held == "empty"
                  or _farm.get("running") and (bed in ("plate", "printing") or waits))
-    return forecast.plan(data, jobs, plate_ready=ready, limit_mm=end_limit_mm(_farm.get("_cycle")),
-                         full=full, height_of=_print_height)
+    data = _planned(data)
+    limit = end_limit_mm(_farm.get("_cycle"))
+    out = forecast.plan(data, jobs, plate_ready=ready, limit_mm=limit, full=full, height_of=_print_height)
+    out["full_help"] = _forecast_full_help(data, jobs, out["jobs"], limit)
+    return out
+
+
+def _forecast_full_help(data: dict, jobs: list, rows: list, limit_mm: float) -> Optional[dict]:
+    """Warum der nächste Druck kein Fach bekommt. Nur für den ERSTEN der Warteschlange: Bei
+    späteren liegt bis dahin anderes im Regal."""
+    waiting = [j for j in jobs if j.get("status") in (*farm_queue.ACTIVE, "pending")]
+    if not waiting or not rows or rows[0].get("reason") != forecast.FULL:
+        return None
+    job = waiting[0]
+    # Tauschen geht nur, solange dieser Druck noch nicht im Drucker ist.
+    others = [(j["id"], float(j.get("object_height_mm") or 0)) for j in waiting[1:]
+              if job.get("status") == "pending" and j.get("status") == "pending" and not j.get("deferred")
+              and _print_height(j) <= limit_mm]
+    help_ = store_room.full_help(data, float(job.get("object_height_mm") or 0), set(), others)
+    return {**help_, "job": job.get("id")}
+
+
+def _full_help() -> Optional[dict]:
+    """Zur Fehlerkarte „Regal voll“: je Regal, was fehlt, und welche Entnahme hilft. Liest nur."""
+    wait = _farm.get("_no_slot_wait")
+    if _farm.get("error_class") != "no_slot" or not wait:
+        return None
+    try:
+        data = storage.read_json_checked(rack_store.SLOTS_PATH, None, expect=dict)
+        if not isinstance(data, dict):
+            return None
+        rack_store._normalize(data)
+        help_ = store_room.full_help(_planned(data), wait["height"], _taken_slots(wait["job"]))
+    except (storage.BrokenFile, OSError, ValueError, TypeError, KeyError, AttributeError) as e:
+        logger.warning(f"Reason for the full rack not readable: {e}")
+        return None
+    return {**help_, "job": wait["job"]}
 
 
 # ── P6: WebSocket-Live-Kanal ─────────────────────────────────
