@@ -1348,6 +1348,9 @@ def _rack_test_problem(db: Session, op: str, rack: int, slot: int) -> Optional[s
         return NOTAUS_AKTIV
     if autofarm._farm.get("running"):
         return RACK_TEST_FARM
+    # Sonst bietet die Oberfläche die Fahrt an, und erst das Senden lehnt ab.
+    if autofarm._farm.get("arm_check"):
+        return arm_owner.UNCHECKED
     reason = autofarm.motion_owner()
     if reason:
         return reason

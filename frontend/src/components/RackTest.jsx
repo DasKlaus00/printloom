@@ -3,9 +3,10 @@
    hier steht nur sein Grund. Zurückgelegt wird mit der vorhandenen Bewegung „Ablegen“.
    Dauert die Fahrt länger als die Antwort, gilt ein ✓ erst, wenn der Server nach dem Stillstand
    das Ende bestätigt hat; sonst muss jemand nachsehen. */
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { calibrationService, controlService } from '../services/api'
 import { apiError, trReason } from '../services/apiError'
+import { armOwner, subscribeArmOwner } from '../services/armOwner'
 import { untilStill } from '../services/armStill'
 import { useAutoRefresh } from '../services/useAutoRefresh'
 import { useLanguage } from '../services/i18n'
@@ -22,6 +23,18 @@ export async function confirmWhenStill(book, read, alive, options) {
     if (!data.moving) return data
   }
   return null
+}
+
+// Warum „Greifen testen“ zu ist, '' = frei. Den fremden Besitzer kennt der Hinweisbalken; der
+// Server prüft ihn beim Senden, seine Abfrage je Fach fragt nicht beim Arm nach.
+export function testBlocked(state, owner, tr) {
+  if (owner?.foreign) {
+    return owner.state === 'unreadable'
+      ? tr('Wer den Arm steuert, ist nicht lesbar. Es fährt nichts — erst den Arm übernehmen.')
+      : tr('Ein anderes Printloom steuert den Arm. Hier ist nur Zusehen möglich — erst den Arm übernehmen.')
+  }
+  if (!state) return tr('Wird geprüft …')
+  return state.grab ? trReason(state.grab) : ''
 }
 
 export default function RackTest({ rack, slot }) {
@@ -81,7 +94,8 @@ export default function RackTest({ rack, slot }) {
     if (alive.current) setMsg({ text: tr('✓ Gespeichert') })
   })
 
-  const reason = !state ? tr('Wird geprüft …') : state.grab ? trReason(state.grab) : ''
+  const owner = useSyncExternalStore(subscribeArmOwner, armOwner, armOwner)
+  const reason = testBlocked(state, owner, tr)
   const hint = tr('Der OTTOeject-Arm fährt sofort los. Arbeitsbereich vorher prüfen.')
   return (
     <div className="border-t border-surface-700 pt-2 space-y-2">
@@ -89,7 +103,7 @@ export default function RackTest({ rack, slot }) {
         <HoldButton short disabled={busy || !!reason} targetKey={`grab:${rack}-${slot}`} onConfirm={() => run('grab')}
           className="btn btn-hold btn-sm min-h-[var(--hit)]" hint={hint}>{tr('▶ Greifen testen')}</HoldButton>
         {state?.held && (
-          <HoldButton short disabled={busy || !!state.store} targetKey={`store:${rack}-${slot}`} onConfirm={() => run('store')}
+          <HoldButton short disabled={busy || !!state.store || !!owner?.foreign} targetKey={`store:${rack}-${slot}`} onConfirm={() => run('store')}
             className="btn btn-hold btn-sm min-h-[var(--hit)]" hint={hint}>{tr('Platte zurücklegen')}</HoldButton>
         )}
       </div>

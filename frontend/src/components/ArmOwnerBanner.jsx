@@ -1,6 +1,7 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
 import { useLanguage } from '../services/i18n'
 import { controlService } from '../services/api'
+import { armOwner, setArmOwner, subscribeArmOwner } from '../services/armOwner'
 import { useAutoRefresh } from '../services/useAutoRefresh'
 import { pushToast } from '../services/toast'
 import HoldButton from './HoldButton'
@@ -9,10 +10,10 @@ import HoldButton from './HoldButton'
    sonst lehnt jede Taste ab, ohne dass man weiß, warum. Fragt nur bei sichtbarem Tab. */
 export default function ArmOwnerBanner({ onOpenRack }) {
   const { tr } = useLanguage()
-  const [owner, setOwner] = useState(null)
+  const owner = useSyncExternalStore(subscribeArmOwner, armOwner, armOwner)
   const load = useCallback(() => {
     controlService.armOwner()
-      .then(r => setOwner(r.data))
+      .then(r => setArmOwner(r.data))
       // Den letzten Stand behalten: Den Ausfall des Servers meldet die Kopfzeile selbst.
       .catch(e => console.warn('Arm-Besitzer nicht gelesen:', e?.message || e))
   }, [])

@@ -13,7 +13,7 @@ pytest.importorskip("fastapi")
 from fastapi import HTTPException  # noqa: E402
 
 from app.routers import autofarm, control  # noqa: E402
-from app.services import ottoeject_motion as motion, rack_store, storage  # noqa: E402
+from app.services import arm_owner, ottoeject_motion as motion, rack_store, storage  # noqa: E402
 
 RACK = {"num_racks": 2, "slots_per_rack": 23, "rack_type": "compact", "slot_height_mm": 16}
 
@@ -145,6 +145,14 @@ async def test_fach_das_es_nicht_gibt(anlage, rack, slot):
 async def test_greifer_nicht_sicher_leer(anlage):
     autofarm._farm["arm"] = {"holding": "unknown"}
     await abgelehnt(anlage, autofarm.GRIPPER_UNCLEAR)
+
+
+@run
+async def test_bestaetigung_nach_uebernahme_steht_aus(anlage, monkeypatch):
+    monkeypatch.setitem(autofarm._farm, "arm_check", True)
+    assert stand(anlage)["grab"] == arm_owner.UNCHECKED
+    assert stand(anlage)["store"] == arm_owner.UNCHECKED
+    await abgelehnt(anlage, arm_owner.UNCHECKED)
 
 
 @run
