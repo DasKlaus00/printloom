@@ -1374,7 +1374,7 @@ def _rack_test_problem(db: Session, op: str, rack: int, slot: int) -> Optional[s
     if entry.get("status", "free") not in ("free", "ready") or key in _forecast.covered(data):
         return RACK_TEST_BUSY_SLOT
     if op == "grab":
-        return start_checks.grab_problem(geom, data, "grab", rack, slot)
+        return start_checks.grab_problem(geom, data, "grab", rack, slot, removable=set())
     if (rack_logic.is_compact(view) and not _motion.op_override(geom, "store")
             and rack_logic.slot_has_plate(rack, slot - 1, data.get("slots") or {})
             and not start_checks.fits_under_plate(geom, rack, "store", slot)):
