@@ -35,15 +35,18 @@ def driven_ops(steps: list, geom: dict, printer, kind_of) -> set:
 
 
 def calls_for(ops: set, geom: dict) -> list:
-    """(op, Regal, Fach) für JEDES Fach, das die Farm vergeben oder anfahren kann.
+    """(op, Regal, Fach) für JEDES Fach, das die Farm vergeben oder anfahren kann. Gesperrte
+    fährt sie nicht an; wird eines im Lauf freigegeben, prüft rack_manager es dort.
 
     Bewusst alle statt nur der gerade freien: Ein unerreichbares Fach fiele sonst
     erst mit der fertigen Platte im Greifer auf."""
     source, target, calls = [], [], []
+    off = set(geom.get("off_slots") or [])
     for r in motion.real_racks(geom):
         view, content = motion.for_rack(geom, r), motion.content_of(geom, r)
         mag = motion.magazine_slot(view)
-        stock = [s for s in range(1, int(view.get("storage_slots") or 0) + 1) if s != mag]
+        stock = [s for s in range(1, int(view.get("storage_slots") or 0) + 1)
+                 if s != mag and f"{r}-{s}" not in off]
         if content != rack_logic.CONTENT_PRINTS:
             # ohne Magazin liegen die leeren Platten in den Lagerfächern
             source += [(None, r, mag)] if mag > 0 else [("grab", r, s) for s in stock]

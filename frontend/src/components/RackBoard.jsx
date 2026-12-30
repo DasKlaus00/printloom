@@ -13,7 +13,8 @@ const LOOK = {
   active: 'border-blue-700 bg-blue-950 text-blue-300',
   done:   'border-amber-800 bg-amber-950 text-amber-300',
   stuck:  'border-red-800 bg-red-950 text-red-300',
-  locked: 'border-surface-600 bg-surface-800 text-surface-300',
+  locked: 'border-surface-600 bg-surface-800 text-surface-200',
+  off:    'border-surface-700 bg-surface-900 text-surface-400',
   ghost:  'border-dashed border-edge bg-transparent text-surface-300',
   plate:  'border-emerald-800 bg-emerald-950 text-emerald-300',
   free:   'border-surface-700 bg-transparent text-surface-500',
@@ -23,17 +24,21 @@ function kindText(b, tr) {
   if (b.kind === 'active') return b.name || tr('Druckt')
   if (b.kind === 'done') return b.name || tr('Fertig')
   if (b.kind === 'stuck') return b.name || tr('belegt')
-  if (b.kind === 'locked') return tr('Belegt')
+  if (b.kind === 'locked') return b.mm > 0 ? `${tr('Belegt')} · ${b.mm} mm` : tr('Belegt')
+  if (b.kind === 'off') return tr('Gesperrt')
   if (b.kind === 'ghost') return b.no ? `#${b.no} ${b.name}` : b.name
   if (b.kind === 'plate') return b.slots.length > 1 ? tr('{0} leere Platten', b.slots.length) : tr('Leerplatte')
   return tr('Leer')
 }
 
 const STATE = { active: 'Druckt', done: 'Fertig', stuck: 'belegt', locked: 'Belegt',
-                ghost: 'Kommt voraussichtlich hierhin', plate: 'Leerplatte', free: 'Leer' }
+                off: 'Gesperrt', ghost: 'Kommt voraussichtlich hierhin', plate: 'Leerplatte', free: 'Leer' }
 const CONTENT = { empty: 'Leere Platten', prints: 'Drucke' }
 
 const rangeText = (b) => { const [a, z] = slotRange(b); return a === z ? `${a}` : `${a}–${z}` }
+
+const PLAIN = 'btn btn-secondary btn-sm min-h-[var(--hit)]'
+const HOLD = 'btn btn-hold btn-sm min-h-[var(--hit)]'
 
 function Magazine({ rack, onSave, tr }) {
   // key: ein neuer Bestand vom Server ersetzt den Feldinhalt, auch nach einer Ablehnung
@@ -61,11 +66,12 @@ function Magazine({ rack, onSave, tr }) {
 }
 
 /* Was man mit dem gewählten Block tun kann. Mehrere Fächer: erst das Fach wählen. */
-function Details({ block, rack, onClose, onClear, onLock, onPlate, tr }) {
+function Details({ block, rack, slots, onClose, onClear, onLock, onPlate, tr }) {
   const [picked, setPicked] = useState(null)
   const single = block.base || (block.slots.length === 1 ? block.slots[0] : null)
   const key = single ?? (block.slots.includes(picked) ? picked : null)
-  const can = slotActions(block.kind, rack)
+  const hasPlate = !!slots?.[key]?.empty_plate
+  const can = slotActions(block.kind, rack, hasPlate)
   const [, nr] = (key ?? '').split('-')
   const heraus = tr('Nur bestätigen, wenn die Platte wirklich heraus ist. Das Fach gilt danach als frei.')
   return (
@@ -91,19 +97,45 @@ function Details({ block, rack, onClose, onClear, onLock, onPlate, tr }) {
       {!key && <p className="text-xs text-surface-400">{tr('Fach wählen')}</p>}
       {key && (
         <div className="flex flex-wrap gap-2">
-          {can.clear && <HoldButton targetKey={key} onConfirm={() => onClear(key)} hint={heraus}>{tr('Fach leeren')}</HoldButton>}
-          {can.unlock && <HoldButton targetKey={key} onConfirm={() => onLock(key)} hint={heraus}>{tr('Fach wieder freigeben')}</HoldButton>}
+          {can.clear && <HoldButton className={HOLD} targetKey={key} onConfirm={() => onClear(key)} hint={heraus}>{tr('Fach leeren')}</HoldButton>}
+          {can.unlock && (
+            <HoldButton className={HOLD} targetKey={key} onConfirm={() => onLock(key, 'free')}
+              hint={block.kind === 'off' ? tr('Die Farm darf hier danach wieder ablegen.') : heraus}>
+              {block.kind === 'off' ? tr('Fach freigeben') : tr('Fach wieder freigeben')}
+            </HoldButton>
+          )}
           {can.plate && (
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => onPlate(key)}
+            <button type="button" className={PLAIN} onClick={() => onPlate(key)}
               title={block.kind === 'plate' ? undefined : tr('Hier liegt eine leere Platte — die Farm holt sie von hier und legt nichts darauf ab')}>
               {block.kind === 'plate' ? tr('Keine leere Platte mehr') : tr('Leere Platte liegt hier')}
             </button>
           )}
-          {can.lock && (
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => onLock(key)}
-              title={tr('Fach als belegt markieren — der Roboter legt hier nichts ab')}>{tr('Fach sperren')}</button>
+          {/* Von „Belegt" aus bestätigt der Mensch damit, dass das Fach leer ist: halten. */}
+          {can.lock && (block.kind === 'locked'
+            ? <HoldButton className={HOLD} targetKey={key} disabled={can.lockBlocked} onConfirm={() => onLock(key, 'off')}
+                hint={tr('Nur bestätigen, wenn das Fach wirklich leer ist.')}>{tr('Nur sperren, Fach ist leer')}</HoldButton>
+            : <button type="button" className={PLAIN} disabled={can.lockBlocked} onClick={() => onLock(key, 'off')}>{tr('Fach sperren')}</button>)}
+          {can.occupy && (
+            <button type="button" className={PLAIN} onClick={() => onLock(key, 'locked')}>{tr('Als belegt markieren')}</button>
           )}
+          {block.offs.map(k => (
+            <HoldButton key={k} className={HOLD} targetKey={k} onConfirm={() => onLock(k, 'free')}
+              hint={tr('Die Farm darf hier danach wieder ablegen.')}>{tr('Fach {0} freigeben', k.split('-')[1])}</HoldButton>
+          ))}
+          {block.plateSlots.map(k => (
+            <button key={k} type="button" className={PLAIN} onClick={() => onPlate(k)}>
+              {tr('Fach {0}: Keine leere Platte mehr', k.split('-')[1])}
+            </button>
+          ))}
           {block.kind === 'active' && <p className="text-xs text-surface-400">{tr('Hierhin kommt der laufende Druck.')}</p>}
+        </div>
+      )}
+      {key && (can.lock || can.occupy) && (
+        <div className="space-y-1 text-xs text-surface-400">
+          {can.lock && (can.lockBlocked
+            ? <p>{tr('Sperren geht erst, wenn die leere Platte herausgenommen ist.')}</p>
+            : <p>{tr('Sperren: Das Fach muss leer sein, die anderen Fächer laufen weiter.')}</p>)}
+          {can.occupy && <p>{tr('Als belegt markieren: Hier liegt etwas.')}</p>}
         </div>
       )}
     </div>
@@ -144,7 +176,9 @@ export default function RackBoard({ rackData, jobs, forecast, running, numbers, 
                     className={`flex items-center gap-2 rounded border px-2 text-left text-xs ${readOnly ? 'min-h-[1.75rem]' : 'min-h-[var(--hit-sm)]'} ${LOOK[b.kind]} ${on ? 'ring-2 ring-blue-500' : ''}`}>
                     <span className="font-mono text-[11px] shrink-0">{rangeText(b)}</span>
                     <span className="flex-1 min-w-0 truncate">{b.kind === 'free' ? '' : text}</span>
-                    {b.kind === 'locked' && <Icon name="lock" size={12} />}
+                    {b.kind === 'locked' && <Icon name="ban" size={12} />}
+                    {(b.kind === 'off' || b.offs.length > 0) && <Icon name="lock" size={12} />}
+                    {b.plateSlots.length > 0 && <Icon name="box" size={12} />}
                     {b.kind === 'ghost' && b.plate && <Icon name="box" size={12} />}
                   </Tag>
                 )
@@ -153,7 +187,7 @@ export default function RackBoard({ rackData, jobs, forecast, running, numbers, 
           ))}
         </div>
       </div>
-      {block && <Details key={sel} block={block} rack={rack} onClose={() => setSel(null)}
+      {block && <Details key={sel} block={block} rack={rack} slots={rackData.slots} onClose={() => setSel(null)}
         onClear={onClear} onLock={onLock} onPlate={onPlate} tr={tr} />}
       {forecast?.no_slot > 0 && (
         <p className="mt-2 px-2 py-1.5 rounded bg-amber-950 border border-amber-800 text-xs text-amber-300">

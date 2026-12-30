@@ -4,6 +4,27 @@
 
 export const CHANGELOG = [
   {
+    version: '1.1.105',
+    de: [
+      'Einzelne Fächer sperren: „Fach sperren“ nimmt jetzt nur dieses eine Fach aus, in Auto Farm und auf der Regal-Seite. Bisher blieb beim Kompakt-Regal oft das ganze Regal zu. Das Fach muss leer sein, alle anderen laufen weiter.',
+      'Regal-Seite: Neuer Block „Erstes und letztes Fach“. Damit sperrst du je Regal das oberste oder unterste Fach dauerhaft, zum Beispiel weil der Arm dort nicht gut hinkommt. Ab Werk ist nichts gesperrt.',
+      'Liegt in einem Fach etwas, nimm „Als belegt markieren“. Der Arm hält dann Abstand. Fächer, die du oder die Farm bisher gesperrt haben, gelten weiter als belegt. Ist so ein Fach leer, gib es frei oder sperre es neu.',
+      'Fehler behoben: Nach dem Entsperren blieb die alte Druckhöhe im Fach stehen, und die Farm hielt leere Platten darüber für blockiert. Reste in freien Fächern entfernt Printloom nach dem Update selbst und nennt die Fächer im Farm-Log. Sieh dort nach, ob sie wirklich leer sind.',
+      'Gibst du ein gesperrtes Fach frei, während die Farm läuft, prüft Printloom vorher, ob der Arm dort hinkommt.',
+      'Selbst getippter G-code: Hängt eine Platte am Magnet-Greifer, erkennt die Sperre jetzt auch Bögen, Zeilennummern und einen verschobenen Nullpunkt.',
+      'Alles ist in der Simulation geprüft, noch nicht an einer echten Anlage. Bleib beim ersten Lauf daneben.',
+    ],
+    en: [
+      'Lock single slots: “Lock slot” now takes out only that one slot, in Auto Farm and on the rack page. Before, a compact rack often stayed closed as a whole. The slot must be empty, all others keep working.',
+      'Rack page: new block “First and last slot”. Use it to lock the top or bottom slot of a rack permanently, for example because the arm does not reach it well. Nothing is locked by default.',
+      'If something is in a slot, use “Mark as occupied”. The arm then keeps its distance. Slots that you or the farm locked before still count as occupied. If such a slot is empty, release it or lock it again.',
+      'Bug fixed: after unlocking, the old print height stayed in the slot, and the farm treated empty plates above it as blocked. After the update Printloom removes leftovers in free slots itself and names the slots in the farm log. Please check that they are really empty.',
+      'If you release a locked slot while the farm is running, Printloom first checks that the arm can reach it.',
+      'G-code you type yourself: with a plate on the magnetic gripper, the lock now also recognizes arcs, line numbers and a shifted zero point.',
+      'Everything was checked in a simulation, not yet on a real machine. Stay next to it for the first run.',
+    ],
+  },
+  {
     version: '1.1.104',
     de: [
       'Kompakt-Regal: Leere Platten holt der Arm jetzt immer von unten, also zuerst die mit der höchsten Fachnummer. Drucke kommen weiter von oben, ab Regal 1, Fach 1.',

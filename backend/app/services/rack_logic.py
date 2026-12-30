@@ -26,6 +26,22 @@ import math
 DEFAULT_SLOT_TOLERANCE_MM = 20.0
 DEFAULT_STACKED_PCT = 50.0
 
+# Fachstatus „Gesperrt": Das Fach ist leer und wird nur nicht benutzt. Nichts kommt hinein, aber
+# ein Druck darf hineinragen, und die Fächer daneben laufen weiter. „locked" heißt dagegen
+# „hier kann etwas liegen" (so sperrt auch die Farm) und gilt als belegt, ebenso jeder Status,
+# den eine Stelle nicht kennt.
+OFF = "off"
+
+
+def is_off(slots: dict, rack: int, slot: int) -> bool:
+    s = (slots or {}).get(f"{rack}-{slot}")
+    return isinstance(s, dict) and s.get("status") == OFF
+
+
+def off_slots(data: dict) -> list:
+    return sorted(k for k, s in ((data or {}).get("slots") or {}).items()
+                  if isinstance(s, dict) and s.get("status") == OFF)
+
 
 # ── Verschieden gebaute Regale in einer Anlage ───────────────────────────────
 # `rack_overrides` nennt je Regal nur, was von den Werten der Anlage abweicht:
@@ -182,7 +198,21 @@ def slot_has_plate(rack: int, slot: int, slots: dict, magazine_slot: int = 0,
         return False             # kein solches Fach → offene Luft über dem Regal
     if s.get("empty_plate"):
         return True              # markierte Leerplatte (Aufbau ohne Magazin)
-    return s.get("status", "free") not in ("free", "ready")
+    return s.get("status", "free") not in ("free", "ready", OFF)
+
+
+def _usable_slots(data: dict) -> int:
+    """So viele Fächer reichen im besten Regal vom tiefsten benutzbaren Fach bis nach oben.
+    Gesperrte darüber zählen mit (dort ist Luft). Sind alle gesperrt,
+    zählt das ganze Regal: Der Druck ist nicht zu hoch, es ist nur gerade kein Fach frei."""
+    racks = [data["_rack"]] if "_rack" in (data or {}) else rack_numbers(data)
+    slots, best = (data or {}).get("slots") or {}, 0
+    for r in racks:
+        n = slots_of(data, r)
+        usable = [f for f in range(1, n + 1) if not is_off(slots, r, f)]
+        if usable:
+            best = max(best, max(usable) if is_compact(data) else n - min(usable) + 1)
+    return best or max((slots_of(data, r) for r in racks), default=0)
 
 
 def storable(height_mm: float, data: dict) -> dict:
@@ -205,11 +235,11 @@ def storable(height_mm: float, data: dict) -> dict:
     if is_compact(data):
         return compact_storable(height_mm, data)
     slot_h = float((data or {}).get("slot_height_mm", 50) or 50)
-    spr = int((data or {}).get("slots_per_rack", 6) or 6)
+    spr = _usable_slots(data)
     tol = tolerance_of(data)
     max_h = height_limit(spr, slot_h, tol,
                          plate_above=magazine_slot_of(data) > 0,
-                         stacked_pct=stacked_pct_of(data))
+                         stacked_pct=stacked_pct_of(data)) if spr else 0.0
     needed = slots_needed(height_mm, slot_h, tol)
     return {"ok": needed <= spr and (height_mm or 0) <= max_h,
             "slots_needed": needed, "max_height_mm": round(max_h, 1)}
@@ -264,7 +294,8 @@ def _original_target(data: dict, rack: int, height_mm: float, taken: set) -> str
         # gespeichert haben (seit v1.1.50 verbietet apply_config das).
         if mag and any(s + i == mag for i in range(needed)):
             continue
-        if all(slots.get(f"{rack}-{s+i}", {}).get("status", "free") in ("free", "ready")
+        # Hinein kommt der Druck nur in ein benutztes Fach, hineinragen darf er in ein gesperrtes.
+        if all(slots.get(f"{rack}-{s+i}", {}).get("status", "free") in (("free", "ready", OFF) if i else ("free", "ready"))
                and f"{rack}-{s+i}" not in taken
                and not is_blocked_from_below(rack, s + i, slots, slot_h, tol, pct)
                for i in range(needed)):
@@ -585,7 +616,7 @@ def compact_covered(data: dict, gap: int = 0) -> dict:
 
 
 def _compact_state(data: dict, rack: int, slot: int, taken) -> str:
-    """'free' | 'empty' (leere Platte) | 'stored' (Druck, reserviert oder gesperrt)."""
+    """'free' | 'empty' (leere Platte) | 'stored' (Druck, reserviert oder belegt) | 'off' (gesperrt, leer)."""
     key = f"{rack}-{slot}"
     if taken and key in taken:
         return "stored"
@@ -594,8 +625,10 @@ def _compact_state(data: dict, rack: int, slot: int, taken) -> str:
         return "free"
     if s.get("empty_plate"):
         return "empty"
+    if s.get("status") == OFF:
+        return "off"
     if s.get("status", "free") not in ("free", "ready"):
-        return "stored"          # auch „Gesperrt": Höhe unbekannt, nie überbauen
+        return "stored"          # auch „Belegt": Höhe unbekannt, nie überbauen
     return "free"
 
 
@@ -626,7 +659,7 @@ def _compact_target(data: dict, rack: int, height_mm, taken, under: bool = False
     if under:
         # Mit einem freien Fach dazwischen: Gegriffen wird immer die unterste, und der Greifer
         # fährt darunter hinein. Nur mit bekannter Höhe.
-        used = [t for t, st in states.items() if st != "free"]
+        used = [t for t, st in states.items() if st in _TAKEN]
         if not stored_height(height_mm) or not used or states[min(used)] != "empty":
             return None
         s = _room_at(states, min(used) - 1 - span, span, spr)
@@ -641,18 +674,24 @@ def _compact_target(data: dict, rack: int, height_mm, taken, under: bool = False
     return _fach(s, spr) if s else None
 
 
+_TAKEN = ("stored", "empty")        # hier liegt etwas; ein gesperrtes Fach ist leer
+
+
 def _room_at(states: dict, s: int, span: int, spr: int) -> int | None:
-    """Passt ein Druck auf die Höhe s? → s oder None."""
+    """Passt ein Druck auf die Höhe s? → s oder None. Ist das Fach gesperrt, gilt das nächste
+    benutzte darunter: Der Druck braucht darüber dann nur mehr Luft als nötig."""
+    while s >= 1 and states.get(s) == "off":
+        s -= 1
     if s < 1:
         return None
     # Der eigene Druck braucht s … s+span−1 (soweit es diese Fächer gibt).
-    if any(states[t] != "free" for t in range(s, min(spr, s + span - 1) + 1)):
+    if any(states[t] in _TAKEN for t in range(s, min(spr, s + span - 1) + 1)):
         return None
     # Darunter liegen höchstens noch leere Platten (Drucke liegen bei reinem Anhängen
     # alle darüber). Zwischen Druck und leerer Platte bleibt ein Fach frei: Der Magnet
     # senkt sich beim Ablegen unter die Fachhöhe, und die leere Platte muss sich
     # später noch zum Greifen anheben lassen.
-    below = [t for t in range(1, s) if states[t] != "free"]
+    below = [t for t in range(1, s) if states[t] in _TAKEN]
     if below and s - max(below) < 2:
         return None
     return s
@@ -688,9 +727,9 @@ def compact_storable(height_mm, data: dict) -> dict:
     """Passt ein Druck dieser Höhe in ein Kompakt-Regal? Oben offen: immer (er liegt
     dann im obersten Fach eines leeren Regals) — max_height_mm ist dann None."""
     span = compact_span(height_mm, data)
+    spr = _usable_slots(data)
     if compact_top_open(data):
         return {"ok": True, "slots_needed": span, "max_height_mm": None}
-    spr = int((data or {}).get("slots_per_rack") or DEFAULT_COMPACT_SLOTS)
     max_h = spr * compact_pitch(data) - compact_clearance(data)
     return {"ok": float(height_mm or 0) <= max_h, "slots_needed": span,
             "max_height_mm": round(max_h, 1)}
@@ -701,8 +740,8 @@ def _compact_supply(data: dict, rack: int) -> bool:
 
 
 def compact_below_taken(data: dict, rack: int, slot: int) -> bool:
-    """Ist das Fach darunter belegt oder gesperrt? Dann passt der Greifer nicht unter eine leere
-    Platte in diesem Fach. Ein gesperrtes nennt keine Höhe und fehlt deshalb in compact_covered."""
+    """Ist das Fach darunter belegt? Dann passt der Greifer nicht unter eine leere Platte in diesem
+    Fach. Ohne Höhe fehlt ein von Hand belegtes in compact_covered. Ein gesperrtes ist leer."""
     return _compact_state(data, rack, slot + 1, None) == "stored"
 
 
@@ -711,7 +750,7 @@ def compact_pickable(data: dict) -> list:
 
     Reicht ein Druck bis ins Fach darunter, geht es nicht: Der Greifer taucht samt seiner eigenen
     Dicke unter die Platte und träfe den Druck. Ist der heraus, zählt sie wieder mit. Auch ein
-    gesperrtes Fach darunter zählt als belegt: Was dort liegt, weiß niemand. Kommt der Arm an die
+    von Hand belegtes Fach darunter zählt: Was dort liegt, weiß niemand. Kommt der Arm an die
     unterste eines Stapels nicht heran, bleiben auch die direkt darüber liegen: Gegriffen wird von
     unten, und zwischen zwei Platten führe er sonst dicht über die untere."""
     marks = marked_empty_plates(data)

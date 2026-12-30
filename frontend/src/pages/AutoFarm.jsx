@@ -10,6 +10,7 @@ import {
   FARM_BREAKPOINTS, FARM_COLS, FARM_LAYOUTS, FARM_GRID_VERSION, migrateFarmLayout, mergeChange, shouldPersist,
 } from '../services/dashboardLayout'
 import RackBoard from '../components/RackBoard'
+import { slotChange } from '../services/rackBoard'
 import { racksOf } from '../services/rackUtils'
 import { amsMissing } from '../services/amsUtils'
 import { slotsFromStatus } from '../services/amsSlots'
@@ -87,10 +88,6 @@ const TEMPLATES_KEY = 'ottomat3d_queue_templates'
 const loadTemplates = () => {
   try { return JSON.parse(localStorage.getItem(TEMPLATES_KEY) || '{}') } catch { return {} }
 }
-
-const RACK_DOT   = { free: 'dot-gray', ready: 'dot-green', printing: 'dot-blue', done: 'dot-amber', locked: 'dot-red' }
-const RACK_COL   = { free: 'text-surface-600', ready: 'text-emerald-400', printing: 'text-blue-400', done: 'text-amber-400', locked: 'text-red-400' }
-const RACK_LABEL = { free: 'Leer', ready: 'Bereit', printing: 'Druckt', done: 'Fertig', locked: 'Gesperrt' }
 
 /* ── Aktueller Schritt (Dashboard-Panel) ──────────────────────
    idle=true → zeigt auch im Leerlauf einen Platzhalter (sonst leeres Panel). */
@@ -841,25 +838,22 @@ function AutoFarm({ setCurrentPage } = {}) {
       const r = await rackManagerService.getAll()
       setRackData(r.data)
       removeDoneJobsForSlots([slotId])
-    } catch {
-      showFeedback(tr('Fach konnte nicht geleert werden'), false)
+    } catch (e) {
+      showFeedback(apiError(e, tr('Fach konnte nicht geleert werden')), false)
     }
   }
 
-  // Fach manuell als „belegt" markieren (Status 'locked') → der Farm-Slot-Finder
-  // überspringt es (nur free/ready werden belegt), der Roboter legt dort nichts ab.
-  // 'locked' zählt NICHT als Platte (kein Magazin-Nachzählen beim Freigeben).
-  const toggleSlotBlocked = async (slotId) => {
-    const block = rackData?.slots?.[slotId]?.status !== 'locked'
+  // 'off' = gesperrt (leer, nur ausgenommen), 'locked' = belegt (hier liegt etwas), 'free' =
+  // freigeben. Beide Sperren zählen NICHT als Platte (kein Magazin-Nachzählen beim Freigeben).
+  const setSlotStatus = async (slotId, status) => {
+    const { body, done } = slotChange(status, slotId)
     try {
-      await rackManagerService.updateSlot(slotId, block
-        ? { status: 'locked' }
-        : { status: 'free', file_name: null })
+      await rackManagerService.updateSlot(slotId, body)
       const r = await rackManagerService.getAll()
       setRackData(r.data)
-      showFeedback(block ? tr('Fach {0} als belegt markiert', slotId) : tr('Fach {0} freigegeben', slotId))
-    } catch {
-      showFeedback(tr('Fach konnte nicht geändert werden'), false)
+      showFeedback(done)
+    } catch (e) {
+      showFeedback(apiError(e, tr('Fach konnte nicht geändert werden')), false)
     }
   }
 
@@ -891,8 +885,8 @@ function AutoFarm({ setCurrentPage } = {}) {
       removeDoneJobsForSlots(done.map(([n]) => n))
       const n = res.data?.cleared ?? done.length
       showFeedback(tr('{0} Fach/Fächer geleert', n))
-    } catch {
-      showFeedback(tr('Regal konnte nicht geleert werden'), false)
+    } catch (e) {
+      showFeedback(apiError(e, tr('Regal konnte nicht geleert werden')), false)
     }
   }
 
@@ -1595,7 +1589,7 @@ function AutoFarm({ setCurrentPage } = {}) {
             </div>
 
             <RackBoard rackData={rackData} jobs={jobs} forecast={forecast} running={running} numbers={numbers}
-              onClear={clearRackSlot} onLock={toggleSlotBlocked} onPlate={toggleEmptyPlate} onMagazine={saveMagCount} />
+              onClear={clearRackSlot} onLock={setSlotStatus} onPlate={toggleEmptyPlate} onMagazine={saveMagCount} />
           </div>
             </div>
           ),

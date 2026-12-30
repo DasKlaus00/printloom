@@ -233,7 +233,7 @@ Tests: `backend/tests/test_mcp.py`, `backend/tests/test_bed_check.py`, `frontend
   Drucker nachweislich noch genau diesen Druck meldet (`_adoptable`). Der Snapmaker U1 meldet keine
   Startzeit; dort geht das nie.
 - Reservierte Fächer („printing“) werden erst frei, wenn Greifer und Drucker als leer bestätigt sind
-  (`_end_recovery`). Lief beim Neustart das Einlagern, ist das Fach gesperrt („locked“).
+  (`_end_recovery`). Lief beim Neustart das Einlagern, ist das Fach belegt („locked“). „off“ heißt dagegen: leer und von Hand gesperrt, nur dieses Fach fällt aus.
 - Greift jemand von Hand, merkt sich `set_hand_plate` die Platte am Greifer. Der Schnelltest der
   Kalibrierung fährt dann nicht. „Auswerfen“ von Hand bucht den Greifer als „unknown“.
 - „Ablegen“ von Hand sperrt das Zielfach (`hand_store`), wenn ein Druck am Greifer hängen kann oder

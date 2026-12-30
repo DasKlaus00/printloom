@@ -1070,10 +1070,21 @@ async def _saved_gate() -> None:
         await _hold_for_file(reason)
 
 
+def _tell_ghosts() -> None:
+    """Aufgeräumte Fächer im Farm-Log nennen: Eine Höhe verschwindet nicht still."""
+    if rack_store.GHOSTS:
+        faecher = ", ".join(rack_store.GHOSTS)
+        rack_store.GHOSTS.clear()
+        _log(f"🧹 Alte Druckhöhe in freien Fächern entfernt: {faecher}. Bitte nachsehen, ob sie wirklich leer sind.",
+             en=f"🧹 Removed a leftover print height from free slots: {faecher}. Please check that they are really empty.")
+
+
 def _rack_data() -> dict:
     """Regal-Zustand ({} ohne Regal-Datei) — für Platten-Quelle und Fachwahl."""
     try:
-        return rack_store.load() if rack_store.exists() else {}
+        data = rack_store.load() if rack_store.exists() else {}
+        _tell_ghosts()
+        return data
     except storage.BrokenFile as e:
         # Bis v1.1.47 still {}: Die Farm hielt das Regal für leer und wählte Fächer,
         # in denen Platten liegen. Jetzt: anhalten und melden.
@@ -1242,7 +1253,7 @@ def _refuse_ai(what: str, magazin: bool = True, bett_offen: bool = False) -> Non
     cls = help_["class"] if help_ else _farm.get("error_class")
     if magazin and cls == "magazine_empty" and _magazine_count() <= 0:
         raise HTTPException(409, f"{what} abgelehnt: " + (
-            "Die übrigen leeren Platten liegen dicht über einem Druck oder gesperrten Fach, der Arm kommt nicht heran"
+            "Die übrigen leeren Platten liegen dicht über einem Druck oder belegten Fach, der Arm kommt nicht heran"
             if _rack_logic.compact_tight(_rack_data()) else "Es sind noch keine leeren Platten eingetragen"))
     if cls == "bed_unknown" and bett_offen and not _farm.get("running"):
         # Die Karte zeigt „Druckbett“ auch dann, wenn die Farm aus einem anderen Grund steht.
@@ -2626,7 +2637,7 @@ def _note_plates_removed(holding_before, bed_before) -> None:
 async def _wait_for_plates(with_mag: bool) -> None:
     """Farm pausieren, bis jemand fortsetzt. Ob jetzt Platten da sind, prüft der Aufrufer."""
     _halt("magazine_empty",
-          "Die übrigen leeren Platten liegen dicht über einem Druck oder einem gesperrten Fach, der Greifer "
+          "Die übrigen leeren Platten liegen dicht über einem Druck oder einem belegten Fach, der Greifer "
           "passt nicht darunter — das Fach räumen oder leere Platten nachlegen, dann fortsetzen"
           if _rack_logic.compact_tight(_rack_data()) else
           "Magazin leer — Platten auffüllen, Zähler anpassen, dann fortsetzen"
@@ -2672,12 +2683,12 @@ async def _magazine_gate() -> tuple:
             waited = True
             continue
         was_empty = True
-        _log("📦 Die übrigen leeren Platten liegen dicht über einem Druck oder gesperrten Fach — OTTOeject parkt."
+        _log("📦 Die übrigen leeren Platten liegen dicht über einem Druck oder belegten Fach — OTTOeject parkt."
              if tight else
              "📦 Magazin leer — OTTOeject parkt. Platten auffüllen, Magazin-Zähler setzen, dann fortsetzen."
              if with_mag else
              "📦 Keine leeren Platten mehr in den Fächern — OTTOeject parkt. Platten einlegen, "
-             "die Fächer im Regal-Panel mit ▭ als bestückt markieren, dann fortsetzen.", en="📦 The remaining empty plates sit right above a print or a locked slot — OTTOeject parks."
+             "die Fächer im Regal-Panel mit ▭ als bestückt markieren, dann fortsetzen.", en="📦 The remaining empty plates sit right above a print or an occupied slot — OTTOeject parks."
              if tight else
              "📦 Magazine empty — OTTOeject parks. Refill plates, set the magazine counter, then resume."
              if with_mag else
@@ -4438,7 +4449,7 @@ def hand_plate(kinds, done: bool = False) -> None:
 
 
 STORE_NEEDS_SLOT = ("Am Greifer kann ein Druck hängen, und der Befehl nennt kein Fach — bitte RACK= und SLOT= "
-                    "angeben, damit das Fach gesperrt werden kann")
+                    "angeben, damit das Fach als belegt gilt")
 
 
 def hand_store(slots) -> None:
@@ -4466,7 +4477,7 @@ def hand_store(slots) -> None:
         if fach.get("status") != "locked" or hoch > bisher:
             _lock_hand_slot(slot, max(bisher, hoch))
     if _farm.get("_rack_todo"):         # Sperre nicht geschrieben: nicht ablegen
-        raise HTTPException(507, "Das Zielfach konnte nicht gesperrt werden (Regal nicht gespeichert) — "
+        raise HTTPException(507, "Das Zielfach konnte nicht als belegt gespeichert werden (Regal nicht gespeichert) — "
                                  "es hat sich nichts bewegt")
 
 
@@ -4483,9 +4494,9 @@ def _hand_print_height() -> float:
 
 def _lock_hand_slot(slot: str, height_mm=None) -> None:
     _rack_update(slot, "locked", object_height_mm=height_mm)
-    _log(f"🔒 Fach {slot} gesperrt — dort kann ein von Hand abgelegter Druck liegen. Fach prüfen und im "
+    _log(f"🔒 Fach {slot} gilt als belegt — dort kann ein von Hand abgelegter Druck liegen. Fach prüfen und im "
          "Rack Manager freigeben",
-         en=f"🔒 Slot {slot} locked — a print stored by hand may be in it. Check the slot and release it in "
+         en=f"🔒 Slot {slot} counts as occupied — a print stored by hand may be in it. Check the slot and release it in "
             "the Rack Manager")
 
 
@@ -4863,8 +4874,8 @@ def _lock_store_slot(slot: str, height_mm=None) -> None:
     """Einlagern abgebrochen: Die Platte kann schon (halb) im Fach liegen. Gesperrt wählt
     keine Fachsuche dieses Fach, und das Aufräumen beim Stopp gibt es nicht frei."""
     _rack_update(slot, "locked", object_height_mm=height_mm)
-    _log(f"🔒 Fach {slot} gesperrt — beim Einlagern abgebrochen. Fach prüfen und im Rack Manager freigeben",
-         en=f"🔒 Slot {slot} locked — storing was aborted. Check the slot and release it in the Rack Manager")
+    _log(f"🔒 Fach {slot} gilt als belegt — beim Einlagern abgebrochen. Fach prüfen und im Rack Manager freigeben",
+         en=f"🔒 Slot {slot} counts as occupied — storing was aborted. Check the slot and release it in the Rack Manager")
 
 
 async def _drive_step(op: Optional[str], script: str, job: dict) -> None:
@@ -4892,7 +4903,7 @@ async def _drive_step(op: Optional[str], script: str, job: dict) -> None:
         _lock_store_slot(slot, job.get("object_height_mm"))
         _clear_storing()
         _persist_state()
-        hinweis = f"{e} — Fach {slot} gesperrt, bitte prüfen"
+        hinweis = f"{e} — Fach {slot} gilt als belegt, bitte prüfen"
         if isinstance(e, _MoveTimeout):
             raise _MoveTimeout(hinweis) from e
         if isinstance(e, RuntimeError) and str(e) != "Gestoppt":
@@ -4933,7 +4944,7 @@ def _lock_interrupted_store() -> None:
             _lock_store_slot(slot)
             status = "locked"
         if status == "locked":
-            rec["slot_hint"] = (f"Fach {slot} ist gesperrt: Beim Neustart lief das Einlagern. "
+            rec["slot_hint"] = (f"Fach {slot} gilt als belegt: Beim Neustart lief das Einlagern. "
                                 "Fach prüfen und im Rack Manager freigeben.")
         if _farm.get("_rack_todo"):
             _farm["_storing"] = slot        # Sperre noch nicht gespeichert: Vermerk behalten
@@ -4948,6 +4959,18 @@ def _lock_interrupted_store() -> None:
 
 
 _lock_interrupted_store()
+
+
+def _name_ghosts() -> None:
+    try:
+        if rack_store.exists():
+            rack_store.load()
+    except Exception as e:
+        logger.warning(f"rack not readable at start: {e}")       # die Farm meldet es selbst
+    _tell_ghosts()
+
+
+_name_ghosts()
 
 
 async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
@@ -6477,7 +6500,7 @@ def _resume_after_move_timeout(job: dict, cur_slot, job_started_at,
     else:
         slot = str(job.get("slot") or "")
         if ((_rack_data() or {}).get("slots") or {}).get(slot, {}).get("status") == "locked":
-            fehler = f"{fehler} (Fach {slot} ist gesperrt)"
+            fehler = f"{fehler} (Fach {slot} gilt als belegt)"
         _log(f"🔴 {fehler}", en=f'🔴 "{fehler}"')
         _record_completed(job, "error", job_started_at, datetime.now(),
                           (datetime.now() - job_started_at).total_seconds() / 60.0, fehler)
@@ -7155,9 +7178,9 @@ def _return_target(quiet: bool = False) -> tuple:
         if _motion.compact_entry(geom) is None or slot in _rack_logic.compact_covered(data, gap=1):
             return nein
         # Der Magnet senkt sich beim Lösen unter die Fachhöhe: darunter muss frei sein.
-        if below in slots and _rack_logic._compact_state(here, rack, fach + 1, None) != "free":
+        if below in slots and _rack_logic._compact_state(here, rack, fach + 1, None) in _rack_logic._TAKEN:
             return nein
-        if (_rack_logic._compact_state(here, rack, fach - 1, None) != "free"
+        if (_rack_logic._compact_state(here, rack, fach - 1, None) in _rack_logic._TAKEN
                 and not start_checks.fits_under_plate(geom, rack, "store", fach)):
             return nein
     elif _is_blocked_base(rack, fach, slots, float(here.get("slot_height_mm", 50)),
@@ -7223,6 +7246,23 @@ def rebuild_owner() -> Optional[str]:
     """Wie motion_owner, dazu ein Start, der gerade geprüft wird: Er rechnet schon mit den
     Regalen, wie sie jetzt sind. Nicht in motion_owner, weil Starts sie selbst fragen."""
     return motion_owner(include_paused=True) or (START_PENDING if _start_pending else None)
+
+
+def assert_slot_drivable(slot: str) -> None:
+    """Ein gesperrtes Fach wird freigegeben, während die Farm läuft oder startet: Der Start hat
+    es nicht geprüft. Käme der Arm nicht hin, fiele das sonst erst mit der Platte am Greifer auf.
+    Geprüft wird wie beim Start: nur, was die Farm mit diesem Fach wirklich vorhat."""
+    if not (_farm.get("running") or _start_pending):
+        return
+    ziel = tuple(int(x) for x in slot.split("-"))
+    geom = {**_load_farm_geometry(), "off_slots": []}
+    printer = _farm_printer(geom)
+    seq = _read_checked(SEQ_PATH, {"seq_new": [], "seq_next": []})
+    steps = _filter_disabled(seq.get("seq_new") or []) + _filter_disabled(seq.get("seq_next") or [])
+    ops = start_checks.driven_ops(steps, geom, printer, _macro_kind) & {"grab", "grab_magazine", "store"}
+    if start_checks.motion_problems(geom, [c for c in start_checks.calls_for(ops, geom) if c[1:] == ziel], printer):
+        raise HTTPException(409, f"Fach {slot} ist für den Arm nicht erreichbar — erst die Farm stoppen und "
+                                 "das Regal neu einmessen")
 
 
 def ensure_idle(message: str) -> None:
@@ -7386,7 +7426,7 @@ async def _return_plate() -> list:
                     _set_arm("empty", slot, job_id)
                     raise HTTPException(409, "Notaus aktiv — es hat sich nichts bewegt")
                 _lock_store_slot(slot)
-                raise HTTPException(502, f"{e} — Fach {slot} gesperrt, bitte prüfen")
+                raise HTTPException(502, f"{e} — Fach {slot} gilt als belegt, bitte prüfen")
             except BaseException:
                 _lock_store_slot(slot)
                 raise
@@ -7800,6 +7840,19 @@ def _notaus_aktiv() -> bool:
         db.close()
 
 
+def _stress_slot(key: str) -> dict:
+    fach = (_rack_data().get("slots") or {}).get(key)
+    if not fach:            # unlesbar oder umgebaut: nicht als frei annehmen
+        raise RuntimeError(f"Regal nicht lesbar oder Fach {key} fehlt — angehalten")
+    return fach
+
+
+def _stress_target_free(key: str) -> bool:
+    """Der Plan stammt vom Start; inzwischen kann jemand das Fach gesperrt oder belegt haben."""
+    fach = _stress_slot(key)
+    return fach.get("status", "free") in ("free", "ready") and not fach.get("empty_plate")
+
+
 async def _run_stress_test(moves: list, include_printer: bool = False,
                            device: Optional[Device] = None):
     """Jede Platte einzeln: aus dem Magazin greifen, hinfahren, ablegen, buchen.
@@ -7836,6 +7889,7 @@ async def _run_stress_test(moves: list, include_printer: bool = False,
                 _stress["step"] = "Tür öffnen"
                 await _do_macro(_motion.build_op(geom, "open_door", printer=printer))
                 tuer_offen = True
+        ausgelassen = 0
         for i, m in enumerate(moves):
             if not _stress["running"]:
                 _log("🏋 Stresstest abgebrochen", en="🏋 Stress test aborted")
@@ -7843,6 +7897,13 @@ async def _run_stress_test(moves: list, include_printer: bool = False,
             _stress["step"] = f"{m['from']} → {m['to']}"
             _stress["done"] = i
             _log(f"🏋 {i + 1}/{len(moves)}: {m['from']} → {m['to']}", en=f"🏋 {i + 1}/{len(moves)}: {m['from']} → {m['to']}")
+
+            if not _stress_target_free(m["to"]) or not (
+                    m.get("from_magazine") or _stress_slot(m["from"]).get("empty_plate")):
+                _log(f"🏋 Ausgelassen: {m['from']} oder {m['to']} wurde inzwischen gesperrt oder geändert",
+                     en=f"🏋 Skipped: {m['from']} or {m['to']} was locked or changed in the meantime")
+                ausgelassen += 1
+                continue
 
             # Aus dem Stapel wird FLACH gegriffen (grab_magazine, ohne Anheben);
             # eine einzeln liegende Leerplatte dagegen normal.
@@ -7871,6 +7932,8 @@ async def _run_stress_test(moves: list, include_printer: bool = False,
                 _set_bed("plate" if op in ("place", "load") else "empty")
             _stress["step"] = f"{m['from']} → {m['to']}"
 
+            if not _stress_target_free(m["to"]):
+                raise RuntimeError(f"Fach {m['to']} wurde inzwischen gesperrt oder belegt — die Platte hängt noch am Greifer")
             _mark_in_motion("store")
             _farm["_storing"] = m["to"]
             _persist_state()
@@ -7892,7 +7955,11 @@ async def _run_stress_test(moves: list, include_printer: bool = False,
             _flush_rack()        # nicht gespeichert → Stresstest endet hier mit dem Grund
             _stress["done"] = i + 1
         else:
-            _log("🏋 Stresstest abgeschlossen — Magazine leer, Platten verteilt", en="🏋 Stress test finished — magazines empty, plates distributed")
+            if ausgelassen:
+                _log(f"🏋 Stresstest abgeschlossen — {ausgelassen} von {len(moves)} Platten ausgelassen, sie liegen noch am alten Platz",
+                     en=f"🏋 Stress test finished — {ausgelassen} of {len(moves)} plates skipped, they are still in their old place")
+            else:
+                _log("🏋 Stresstest abgeschlossen — Magazine leer, Platten verteilt", en="🏋 Stress test finished — magazines empty, plates distributed")
     except Exception as e:
         _stress["error"] = str(e)
         _log(f"🏋 ⚠ Stresstest abgebrochen: {e}", en=f'🏋 ⚠ Stress test aborted: "{e}"')

@@ -504,7 +504,7 @@ def stand(regale=None, **kw):
 
 
 BELEGT = [{"status": "done"}, {"status": "printing"}, {"status": "locked"}, {"empty_plate": True},
-          {"object_height_mm": 30.0}]
+          {"status": "locked", "object_height_mm": 30.0}]
 
 
 @pytest.mark.parametrize("inhalt", BELEGT, ids=lambda x: str(x))
@@ -528,6 +528,17 @@ def test_k4_belegtes_fach_wird_nicht_wegkonfiguriert(farm, inhalt, wie):
     r = ruf("PUT", "/racks", json={"racks": alle, **({"num_racks": num} if num else {})})
     assert r.status_code == 409 and r.json()["detail"]["slots"] == ["3-20"], r.text
     assert dateien() == vorher
+
+
+def test_k4_uebrige_hoehe_im_freien_fach_haelt_den_umbau_nicht_auf(farm):
+    """Bis v1.1.104 galt „frei, aber mit Höhe" als belegt. Die Höhe war nur vom Entsperren übrig."""
+    d = stand()
+    d["slots"]["3-20"].update(status="free", object_height_mm=30.0)
+    rack_store.save(d)
+    alle = {"1": {**MAG, "content": "both"}, "2": {**LOSE, "content": "both"},
+            "3": {**KOMPAKT, "content": "both", "slots_per_rack": 12}}
+    r = ruf("PUT", "/racks", json={"racks": alle})
+    assert r.status_code == 200 and "3-20" not in rack_store.load()["slots"], r.text
 
 
 def test_k4_magazin_einschalten_verliert_keine_leerplatten_marken(farm):

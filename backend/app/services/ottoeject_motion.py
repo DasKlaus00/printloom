@@ -350,9 +350,13 @@ def apply_rack_config(g: dict, rack_cfg: dict | None) -> dict:
     """Regalzahl / Fächer / Magazin-Fach aus der GLOBALEN Rack-Konfiguration übernehmen
     (Configuration → Rack Configuration) — eine Quelle. Physische mm (x_unclamp,
     rack_x_gap, first_z_flat, slot_gap …) bleiben in der Geometrie."""
-    g.pop("rack_cfg", None)       # immer frisch aus der Regal-Datei, nie aus einer Kopie
+    for key in ("rack_cfg", "off_slots"):
+        g.pop(key, None)          # immer frisch aus der Regal-Datei, nie aus einer Kopie
     if not rack_cfg:
         return g
+    off = rack_logic.off_slots(rack_cfg)
+    if off:
+        g["off_slots"] = off      # gesperrte Fächer fährt die Farm nicht an, die Prüfung lässt sie aus
     if rack_cfg.get("num_racks"):
         g["racks"] = int(rack_cfg["num_racks"])
     if rack_cfg.get("slots_per_rack"):

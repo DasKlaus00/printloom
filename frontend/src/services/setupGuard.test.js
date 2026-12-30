@@ -6,6 +6,7 @@ describe('Setup auf bestehender Anlage', () => {
     expect(isExistingInstall([{ id: 1 }], {})).toBe(true)
     expect(isExistingInstall([], { slots: { '1-1': { status: 'done' } } })).toBe(true)
     expect(isExistingInstall([], { slots: { '1-1': { status: 'free', empty_plate: true } } })).toBe(true)
+    expect(isExistingInstall([], { slots: { '1-1': { status: 'off' } } })).toBe(true)
     expect(isExistingInstall([], { slots: { '1-1': { status: 'free' } } })).toBe(false)
     expect(isExistingInstall(null, null)).toBe(false)
   })

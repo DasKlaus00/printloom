@@ -37,7 +37,8 @@ STATUSES = {
     "ready":    {"label": "Bereit",   "color": "green"},
     "printing": {"label": "Druckt",   "color": "blue"},
     "done":     {"label": "Fertig",   "color": "amber"},
-    "locked":   {"label": "Gesperrt", "color": "red"},
+    "locked":   {"label": "Belegt",   "color": "red"},
+    rack_logic.OFF: {"label": "Gesperrt", "color": "gray"},
 }
 
 # In diesen Zuständen liegt physisch eine Platte im Fach.
@@ -310,9 +311,21 @@ def _check_slot_body(body: dict) -> None:
             raise HTTPException(422, f"{field}: kein gültiger Text")
 
 
+def _assert_drivable(ids: list) -> None:
+    """Freigeben während die Farm läuft: Der Start hat gesperrte Fächer nicht geprüft. Gefragt wird
+    bei jedem Fach, das nicht schon frei ist, denn auch ein belegtes kann vorher gesperrt gewesen sein."""
+    from app.routers import autofarm
+    slots = rack_store.load()["slots"]
+    for k in ids:
+        if k in slots and slots[k].get("status") not in ("free", "ready"):
+            autofarm.assert_slot_drivable(k)
+
+
 @router.put("/slots/{slot_id}")
 def update_slot(slot_id: str, body: dict):
     _check_slot_body(body)
+    if body.get("status") in ("free", "ready"):
+        _assert_drivable([slot_id])
     with rack_store.edit() as data:
         if slot_id not in data["slots"]:
             raise HTTPException(404, f"Slot {slot_id} nicht gefunden")
@@ -321,6 +334,14 @@ def update_slot(slot_id: str, body: dict):
             raise HTTPException(400, f"An Platz {rack} steht kein Regal")
         slot = data["slots"][slot_id]
         old_status = slot.get("status")
+        if body.get("status") == rack_logic.OFF:
+            # Ein gesperrtes Fach gilt als leer: Drucke dürfen hineinragen. Von „Belegt" her hat
+            # jemand nachgesehen; einen Druck oder eine leere Platte erst herausnehmen.
+            if slot.get("empty_plate"):
+                raise HTTPException(400, f"Fach {slot_id}: Dort liegt eine leere Platte — erst herausnehmen, dann sperren")
+            if old_status in _PLATE_PRESENT:
+                raise HTTPException(400, f"Fach {slot_id} ist belegt oder für einen Druck reserviert — sperren geht nur "
+                                         "bei einem leeren Fach")
         for field in ("status", "file_id", "file_name", "object_height_mm", "note"):
             if field in body:
                 slot[field] = body[field]
@@ -354,7 +375,7 @@ def update_slot(slot_id: str, body: dict):
                     raise HTTPException(400, f"Fach {slot_id}: Darunter liegt in Fach {below[0]} "
                                              f"ein Druck, {grund} — dort liegt keine leere Platte")
                 if rack_logic.compact_below_taken(data, rack, int(slot_id.split("-")[1])):
-                    raise HTTPException(400, f"Fach {slot_id}: Das Fach darunter ist belegt oder gesperrt, der "
+                    raise HTTPException(400, f"Fach {slot_id}: Das Fach darunter ist belegt, der "
                                              "Greifer passt nicht dazwischen — ein höheres Fach nehmen")
             slot["empty_plate"] = want
         # Eine Platte aus dem Regal nehmen räumt das Fach ganz — sonst bleibt die alte
@@ -373,9 +394,12 @@ def update_slot(slot_id: str, body: dict):
                 # Bei verschieden gebauten Regalen kann die Platte aus einem anderen Regal
                 # stammen: Den Bestand trägt der Mensch ein, sonst griffe der Arm ins Leere.
                 _refill_one(data, slot_id)
-        # Entsperrt: Der Sperrgrund gilt nicht mehr.
-        if slot.get("status") == "free" and old_status == "locked" and "note" not in body:
-            slot["note"] = ""
+        # Leer heißt leer: Bis v1.1.104 blieb beim Entsperren die Druckhöhe stehen und sperrte die
+        # leeren Platten darüber.
+        if slot.get("status") in rack_store.EMPTY:
+            slot.update(file_id=None, file_name=None, object_height_mm=None)
+            if old_status in ("locked", rack_logic.OFF) and "note" not in body or slot["status"] == rack_logic.OFF:
+                slot["note"] = ""
         # Ein Fach, in dem etwas liegt/gedruckt wird, hält keine leere Platte mehr.
         if slot.get("status") in _PLATE_PRESENT or slot.get("status") == "locked":
             slot["empty_plate"] = False
@@ -390,14 +414,18 @@ def clear_slots(body: Optional[dict] = None):
     Zustand haben (Farm hat neu belegt), bleiben unberührt."""
     body = body or {}
     only = body.get("only_status")
+    ids = body.get("slot_ids")
+    if ids is None:
+        only = only or body.get("status", "done")
+        ids = [k for k, s in rack_store.load()["slots"].items() if s.get("status") == only]
+    if not isinstance(ids, list) or not all(isinstance(k, str) for k in ids):
+        raise HTTPException(422, "slot_ids: keine Liste von Fächern")
+    if only is not None and only not in (*STATUSES, "occupied"):
+        raise HTTPException(422, "only_status: unbekannter Zustand")
+    slots = rack_store.load()["slots"]
+    _assert_drivable([k for k in ids if only is None or (slots.get(k) or {}).get("status") == only])
     with rack_store.edit() as data:
         slots = data["slots"]
-        ids = body.get("slot_ids")
-        if ids is None:
-            status = body.get("status", "done")
-            ids = [k for k, s in slots.items() if s.get("status") == status]
-        if not isinstance(ids, list) or not all(isinstance(k, str) for k in ids):
-            raise HTTPException(422, "slot_ids: keine Liste von Fächern")
         cleared = 0
         touched_racks = set()
         mixed = rack_logic.is_mixed(data)
@@ -405,7 +433,7 @@ def clear_slots(body: Optional[dict] = None):
             if k not in slots:
                 continue
             prev = slots[k].get("status")
-            if only and prev != only:
+            if only is not None and prev != only:
                 continue
             slots[k].update({"status": "free", "file_id": None,
                              "file_name": None, "object_height_mm": None, "note": ""})

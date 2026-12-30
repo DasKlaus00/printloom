@@ -4,6 +4,7 @@ import { autofarmService, rackManagerService } from '../services/api'
 import { apiError } from '../services/apiError'
 import { parseNumber, parseRackForm, rackSaveError } from '../services/rackForm'
 import { isCompact } from '../services/rackUtils'
+import { endSlots, slotChange } from '../services/rackBoard'
 import { useAutoRefresh } from '../services/useAutoRefresh'
 import { useLanguage } from '../services/i18n'
 import HoldButton from '../components/HoldButton'
@@ -11,6 +12,49 @@ import PageHeader from '../components/PageHeader'
 import RackBoard from '../components/RackBoard'
 import RackPreview from '../components/RackPreview'
 import BusyButton from '../components/BusyButton'
+
+/* Erstes und letztes Fach je Regal sperren. Kein eigener Speicher: Der Schalter zeigt und
+   setzt den Fachstatus 'off', auch beim Kompakt-Regal. */
+function EndSlots({ rackData, jobs, running, onStatus, tr }) {
+  const racks = endSlots(rackData, { jobs, running })
+  if (!racks.length) return null
+  return (
+    <div className="card">
+      <p className="section-label">{tr('Erstes und letztes Fach')}</p>
+      <p className="text-xs text-surface-400 mb-3">
+        {tr('Ein gesperrtes Fach muss leer sein. Ein hoher Druck aus dem Nachbarfach darf hineinragen, und die Kalibrierung kann das Fach weiter anfahren.')}
+      </p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        {racks.map(r => (
+          <section key={r.nr} aria-label={tr('Regal {0}', r.nr)}>
+            <h3 className="text-sm font-semibold text-surface-200">{tr('Regal {0}', r.nr)}</h3>
+            {r.slots.map(s => (
+              <div key={s.key} className="flex items-center gap-3 min-h-[var(--hit)] py-1">
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm text-surface-200">{tr('Fach {0}', s.n)}{s.on && ` · ${tr('Gesperrt')}`}</p>
+                  {/* Beim Kompakt-Regal ist Fach 1 oben, beim Original unten. */}
+                  <p className="text-[11px] text-surface-400">
+                    {(s.n === 1) === r.compact ? tr('Oberstes Fach') : tr('Unterstes Fach')}
+                    {s.blocked === 'plate' && ` · ${tr('Hier liegt eine leere Platte')}`}
+                    {s.blocked === 'busy' && ` · ${tr('Belegt oder für einen Druck reserviert')}`}
+                  </p>
+                </div>
+                {/* Freigeben halten wie in der Regal-Ansicht: Der Arm legt dort danach wieder ab. */}
+                {s.on
+                  ? <HoldButton targetKey={s.key} onConfirm={() => onStatus(s.key, 'free')}
+                      aria-label={`${tr('Regal {0}, Fach {1}', r.nr, s.n)}: ${tr('Fach freigeben')}`}
+                      hint={tr('Die Farm darf hier danach wieder ablegen.')}>{tr('Fach freigeben')}</HoldButton>
+                  : <button type="button" className="btn btn-ghost btn-sm" disabled={!!s.blocked}
+                      aria-label={`${tr('Regal {0}, Fach {1}', r.nr, s.n)}: ${tr('Fach sperren')}`}
+                      onClick={() => onStatus(s.key, 'off')}>{tr('Fach sperren')}</button>}
+              </div>
+            ))}
+          </section>
+        ))}
+      </div>
+    </div>
+  )
+}
 
 /* ── Main Component ───────────────────────────────────────────────── */
 function RackManager() {
@@ -64,24 +108,20 @@ function RackManager() {
       await rackManagerService.updateSlot(slotId, { status: 'free', file_name: null })
       await load()
       showFeedback(tr('Fach {0} zurückgesetzt', slotId))
-    } catch {
-      showFeedback(tr('Zurücksetzen fehlgeschlagen'), false)
+    } catch (e) {
+      showFeedback(apiError(e, tr('Zurücksetzen fehlgeschlagen')), false)
     }
   }
 
-  const handleLockSlot = async (slotId) => {
-    const slot = (data?.slots ?? {})[slotId]
-    if (!slot) return
+  // 'off' = gesperrt (leer), 'locked' = belegt, 'free' = freigeben.
+  const handleSlotStatus = async (slotId, status) => {
+    const { body, done } = slotChange(status, slotId)
     try {
-      const newStatus = slot.status === 'locked' ? 'free' : 'locked'
-      await rackManagerService.updateSlot(slotId, {
-        status: newStatus,
-        file_name: newStatus === 'free' ? null : (slot.file_name ?? null),
-      })
-      await load()
-      showFeedback(newStatus === 'locked' ? tr('Fach {0} gesperrt', slotId) : tr('Fach {0} entsperrt', slotId))
-    } catch {
-      showFeedback(tr('Aktion fehlgeschlagen'), false)
+      await rackManagerService.updateSlot(slotId, body)
+      await refreshData()             // nicht load(): getippte Konfiguration bleibt stehen
+      showFeedback(done)
+    } catch (e) {
+      showFeedback(apiError(e, tr('Fach konnte nicht geändert werden')), false)
     }
   }
 
@@ -93,8 +133,8 @@ function RackManager() {
       await load()
       const n = res.data?.cleared ?? doneIds.length
       showFeedback(tr('{0} Fach/Fächer zurückgesetzt', n))
-    } catch {
-      showFeedback(tr('Zurücksetzen fehlgeschlagen'), false)
+    } catch (e) {
+      showFeedback(apiError(e, tr('Zurücksetzen fehlgeschlagen')), false)
     }
   }
 
@@ -258,6 +298,8 @@ function RackManager() {
         ))}
       </div>
 
+      <EndSlots rackData={data} jobs={farm.jobs} running={farm.running} onStatus={handleSlotStatus} tr={tr} />
+
       {/* ── Rack Visual ──────────────────────────────────── */}
       <div className="card">
         <div className="flex items-center justify-between mb-4">
@@ -274,7 +316,7 @@ function RackManager() {
         </div>
 
         <RackBoard rackData={data} jobs={farm.jobs} running={farm.running}
-          onClear={handleResetSlot} onLock={handleLockSlot} onPlate={togglePlate} onMagazine={saveMagazine} />
+          onClear={handleResetSlot} onLock={handleSlotStatus} onPlate={togglePlate} onMagazine={saveMagazine} />
         <p className="mt-4 pt-3 border-t border-surface-700 text-xs text-surface-500">{tr('Status wird von Auto Farm verwaltet')}</p>
       </div>
 

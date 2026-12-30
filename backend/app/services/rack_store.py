@@ -41,6 +41,9 @@ DEFAULT_MAGAZINE_DEFAULT = 4
 _lock = threading.RLock()
 
 
+EMPTY = ("free", "ready", rack_logic.OFF)        # hier liegt nichts
+
+
 def default_slot() -> dict:
     # `empty_plate`: In diesem Fach liegt eine LEERE Druckplatte als Nachschub.
     # Nur im Aufbau OHNE Magazin („alle Fächer = Lagerfächer") relevant — dort
@@ -106,7 +109,7 @@ def _migrate_empty_plates(data: dict) -> bool:
     return True
 
 
-def _normalize(data: dict) -> bool:
+def _normalize(data: dict, ghosts: list = None) -> bool:
     """Fehlende Fächer/Felder ergänzen, Überzähliges kappen. → True, wenn sich etwas
     geändert hat, das gespeichert werden muss (Migrationen)."""
     changed = False
@@ -136,6 +139,10 @@ def _normalize(data: dict) -> bool:
     for k in valid:
         slots.setdefault(k, default_slot())
     data["slots"] = {k: v for k, v in slots.items() if k in valid}
+    found = _drop_ghosts(data["slots"])
+    if ghosts is not None:
+        ghosts += found
+    changed = changed or bool(found)
     data.setdefault("max_plates", 4)
     data.pop("magazine_count", None)  # wird berechnet, nicht gespeichert
     # Soll-Platten je Magazin. Bestehende Installationen ohne dieses Feld erben
@@ -160,6 +167,24 @@ def _normalize(data: dict) -> bool:
     return changed
 
 
+GHOSTS: list = []       # seit dem Start aufgeräumte Fächer, autofarm nennt sie im Farm-Log
+
+
+def _drop_ghosts(slots: dict) -> list:
+    """Ein freies Fach hat keinen Druck und keine Höhe. Bis v1.1.104 blieb sie beim Entsperren
+    stehen und sperrte die leeren Platten darüber, obwohl das Fach leer angezeigt wurde.
+
+    Automatisch, weil sie nichts schützt: „Frei" heißt, jemand hat das Fach freigegeben, und die
+    Farm legt dort schon ab. Fehlt der Status, bleibt der Eintrag, wie er ist."""
+    found = []
+    for key, s in slots.items():
+        if isinstance(s, dict) and s.get("status") in EMPTY and s.get("object_height_mm") is not None:
+            if s["object_height_mm"]:       # 0 ist keine Höhe, nur aufräumen
+                found.append(key)
+            s.update(object_height_mm=None, file_id=None, file_name=None)
+    return found
+
+
 def _count(value, fallback: int) -> int:
     try:
         return max(0, int(value))
@@ -179,8 +204,9 @@ def load() -> dict:
         data = storage.read_json_checked(SLOTS_PATH, None, expect=dict)
         if not isinstance(data.get("slots", {}), (dict, type(None))):
             raise storage.BrokenFile(SLOTS_PATH, "Fächer unlesbar")       # nie still „alles frei"
+        ghosts = []
         try:
-            changed = _normalize(data)
+            changed = _normalize(data, ghosts)
         except (TypeError, ValueError, AttributeError, OverflowError) as e:
             raise storage.BrokenFile(SLOTS_PATH, f"Aufbau unlesbar ({e})")
         kaputt = [k for k, s in data["slots"].items() if s is not None and not isinstance(s, dict)]
@@ -188,6 +214,9 @@ def load() -> dict:
             raise storage.BrokenFile(SLOTS_PATH, f"Fach {kaputt[0]} unlesbar")
         if changed:
             save(data)
+        if ghosts:              # erst nach dem Speichern melden: Vorher stünden sie noch in der Datei
+            logger.warning(f"rack_slots.json: height left over in free slots, removed: {', '.join(ghosts)}")
+            GHOSTS.extend(k for k in ghosts if k not in GHOSTS)
         return data
 
 
@@ -371,7 +400,7 @@ def _set_overrides(data: dict, raw) -> None:
 def _slot_in_use(s) -> bool:
     if not isinstance(s, dict):
         return False
-    return (s.get("status", "free") not in ("free", "ready") or bool(s.get("empty_plate"))
+    return (s.get("status", "free") not in EMPTY or bool(s.get("empty_plate"))
             or bool(s.get("object_height_mm")))
 
 
@@ -514,6 +543,11 @@ def apply_config(data: dict, body: dict) -> dict:
     data["slots"] = {f"{r}-{s}": existing.get(f"{r}-{s}", default_slot())
                      for r in rack_logic.rack_numbers(data)
                      for s in range(1, rack_logic.slots_of(data, r) + 1)}
+    for k in rack_logic.off_slots(data):
+        r = int(k.split("-")[0])
+        # Umgebaut: Die Fächer zählen jetzt andersherum, „Fach 1 gesperrt" träfe das falsche.
+        if r in before and before[r] != rack_logic.is_compact(rack_logic.rack_cfg(data, r)):
+            data["slots"][k] = default_slot()
     if rack_logic.is_mixed(data):
         data["empty_plates_migrated"] = True
         for r in rack_logic.rack_numbers(data):
@@ -601,7 +635,7 @@ def update_slot(slot: str, status: str, file_name: str = None,
             s["file_name"] = file_name
         if object_height_mm is not None:
             s["object_height_mm"] = object_height_mm
-        if status == "free":
+        if status in EMPTY:
             s.update(object_height_mm=None, file_id=None, file_name=None)
         if empty_plate is not None:
             s["empty_plate"] = bool(empty_plate)

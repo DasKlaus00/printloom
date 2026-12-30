@@ -37,10 +37,14 @@ def covers(data: dict, slot: str, height_mm) -> list:
 
 
 def covered(data: dict) -> dict:
-    """{Fach: Fach des Drucks, der hineinragt} für alles, was im Regal liegt oder gedruckt wird."""
-    out = {}
+    """{Fach: Fach des Drucks, der hineinragt} für alles, was im Regal liegt, gedruckt wird oder
+    dort liegen kann. Beim Kompakt-Regal dieselbe Rechnung, nach der Platten und Drucke ihren
+    Platz bekommen: Bis v1.1.104 fehlten hier belegte Fächer, das Regal sah darüber leer aus."""
+    out = {k: v[0] for k, v in rack_logic.compact_covered(data).items()} if rack_logic.any_compact(data) else {}
     for key, s in (data.get("slots") or {}).items():
-        if isinstance(s, dict) and s.get("status") in ("printing", "done"):
+        if not isinstance(s, dict) or s.get("status", "free") in ("free", "ready", rack_logic.OFF):
+            continue
+        if not rack_logic.is_compact(rack_logic.rack_cfg(data, int(key.split("-")[0]))):
             for k in covers(data, key, rack_logic.stored_height(s.get("object_height_mm"))):
                 out.setdefault(k, key)
     return out

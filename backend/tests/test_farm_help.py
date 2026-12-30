@@ -221,7 +221,7 @@ def test_zuruecklegen_faehrt_und_bucht_erst_danach(lage):
 def test_misslungene_fahrt_sperrt_das_fach(lage):
     _leere_platte()
     lage["fehler"] = af._MoveTimeout("hängt")
-    assert "gesperrt" in _abgelehnt("return_plate", code=502)
+    assert "gilt als belegt" in _abgelehnt("return_plate", code=502)
     assert _fach("1-2")["status"] == "locked" and not _fach("1-2")["empty_plate"]
     assert af._farm["arm"]["holding"] == "unknown"
     assert "return_plate" not in af._error_help()["actions"]

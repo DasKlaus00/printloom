@@ -49,10 +49,10 @@ def _file_revision() -> str:
 
 def _revision(g: dict) -> str:
     """Stand, auf dem die Werte der Seite beruhen: Geometrie-Datei UND was die Regal-Datei
-    zum Rechnen beiträgt. Die Magazin-Zähler zählt die Farm laufend, sie verschieben
-    keinen eingemessenen Wert."""
+    zum Rechnen beiträgt. Magazin-Zähler (zählt die Farm laufend) und gesperrte
+    Fächer verschieben keinen eingemessenen Wert."""
     stand = [geometry_store.load_raw(control.GEOMETRY_PATH),
-             {k: v for k, v in g.items() if k != "magazine_counts"}]
+             {k: v for k, v in g.items() if k not in ("magazine_counts", "off_slots")}]
     # 362 und 362.0 sind derselbe Wert: je nach Schreiber steht das eine oder das andere da.
     return storage.etag(json.loads(json.dumps(stand), parse_int=float))
 

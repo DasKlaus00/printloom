@@ -369,6 +369,7 @@ def overview():
     rack = rack_store.load()
     slots = list((rack.get("slots") or {}).values())
     free = sum(1 for s in slots if (s or {}).get("status", "free") in ("free", "ready"))
+    off = sum(1 for s in slots if (s or {}).get("status") == "off")      # gesperrt, also leer
 
     db = SessionLocal()
     try:
@@ -401,7 +402,7 @@ def overview():
                  "done": sum(1 for j in jobs if j.get("status") == "done"),
                  "error": sum(1 for j in jobs if j.get("status") == "error"),
                  "list": [_job(j) for j in open_jobs[:15]]},
-        "rack": {"total": len(slots), "free": free, "occupied": len(slots) - free,
+        "rack": {"total": len(slots), "free": free, "occupied": len(slots) - free - off,
                  "empty_plates": autofarm._magazine_count()},
         "printer": printer,
         "ams": ams,

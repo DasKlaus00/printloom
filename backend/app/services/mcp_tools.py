@@ -487,7 +487,7 @@ TOOLS = {t.name: t for t in (
     Tool("get_file", "File details",
          "Plates with print time and height, filaments, and whether the print could collide with the arm.",
          _file, {"file_id": _FILE}, {"files": "read"}, ("file_id",)),
-    Tool("get_rack", "Rack", "Rack slots (free, ready, printing, done, locked) with the part in each slot, "
+    Tool("get_rack", "Rack", "Rack slots (free, ready, printing, done, locked = something is in it, off = empty but not used) with the part in each slot, "
          "and how many empty build plates are left.", _rack, {}, {"rack": "read"}),
     Tool("get_history", "Finished prints", "Finished, failed and ejected prints, newest first.", _history,
          {"limit": _int("Number of entries, default 20", 1, 200)}, {"history": "read"}),

@@ -26,10 +26,16 @@ function _trDetail(d) {
   let m
   if ((m = d.match(/^Fach (\S+): Bis dicht darunter reicht der Druck aus Fach (\S+), der Greifer passt nicht dazwischen — ein höheres Fach nehmen$/)))
     return tr('Fach {0}: Bis dicht darunter reicht der Druck aus Fach {1}, der Greifer passt nicht dazwischen — ein höheres Fach nehmen', m[1], m[2])
-  if ((m = d.match(/^Fach (\S+): Das Fach darunter ist belegt oder gesperrt, der Greifer passt nicht dazwischen — ein höheres Fach nehmen$/)))
-    return tr('Fach {0}: Das Fach darunter ist belegt oder gesperrt, der Greifer passt nicht dazwischen — ein höheres Fach nehmen', m[1])
+  if ((m = d.match(/^Fach (\S+): Das Fach darunter ist belegt, der Greifer passt nicht dazwischen — ein höheres Fach nehmen$/)))
+    return tr('Fach {0}: Das Fach darunter ist belegt, der Greifer passt nicht dazwischen — ein höheres Fach nehmen', m[1])
   if ((m = d.match(/^Regal (\d+): Der Arm hebt beim Holen zu hoch an, die Platte stieße an die darüber \(Kalibrierung, „Platte aufnehmen“\)$/)))
     return tr('Regal {0}: Der Arm hebt beim Holen zu hoch an, die Platte stieße an die darüber (Kalibrierung, „Platte aufnehmen“)', m[1])
+  if ((m = d.match(/^Fach (\S+): Dort liegt eine leere Platte — erst herausnehmen, dann sperren$/)))
+    return tr('Fach {0}: Dort liegt eine leere Platte — erst herausnehmen, dann sperren', m[1])
+  if ((m = d.match(/^Fach (\S+) ist belegt oder für einen Druck reserviert — sperren geht nur bei einem leeren Fach$/)))
+    return tr('Fach {0} ist belegt oder für einen Druck reserviert — sperren geht nur bei einem leeren Fach', m[1])
+  if ((m = d.match(/^Fach (\S+) ist für den Arm nicht erreichbar — erst die Farm stoppen und das Regal neu einmessen$/)))
+    return tr('Fach {0} ist für den Arm nicht erreichbar — erst die Farm stoppen und das Regal neu einmessen', m[1])
   return tr(d)
 }
 

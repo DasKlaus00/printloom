@@ -57,9 +57,9 @@ export function trFarmText(text) {
     return tr('Der Drucker ist im Leerlauf, der Druck war erst bei {0} %', m[1])
   if ((m = s.match(/^1 Job wartet: (.*)$/s))) return tr('1 Job wartet: {0}', trReasons(m[1]))
   if ((m = s.match(/^(\d+) Jobs warten: (.*)$/s))) return tr('{0} Jobs warten: {1}', m[1], trReasons(m[2]))
-  if ((m = s.match(/^Fach (\S+) ist gesperrt: Beim Neustart lief das Einlagern\./)))
-    return tr('Fach {0} ist gesperrt: Beim Neustart lief das Einlagern. Fach prüfen und im Regal freigeben.', m[1])
-  if ((m = s.match(/^(.*) — Fach (\S+) gesperrt, bitte prüfen$/s))) return tr('{0} — Fach {1} gesperrt, bitte prüfen', m[1], m[2])
+  if ((m = s.match(/^Fach (\S+) gilt als belegt: Beim Neustart lief das Einlagern\./)))
+    return tr('Fach {0} gilt als belegt: Beim Neustart lief das Einlagern. Fach prüfen und im Regal freigeben.', m[1])
+  if ((m = s.match(/^(.*) — Fach (\S+) gilt als belegt, bitte prüfen$/s))) return tr('{0} — Fach {1} gilt als belegt, bitte prüfen', m[1], m[2])
   return tr(s)
 }
 

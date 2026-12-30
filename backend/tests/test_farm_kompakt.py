@@ -322,7 +322,7 @@ def test_leere_platte_nicht_ueber_ein_gesperrtes_fach(farm):
     async def ablauf():
         async with api() as c:
             r = await c.put("/api/rack-manager/slots/1-9", json={"empty_plate": True})
-            assert r.status_code == 400 and "belegt oder gesperrt" in r.text
+            assert r.status_code == 400 and "darunter ist belegt" in r.text
             assert (await c.put("/api/rack-manager/slots/1-8", json={"empty_plate": True})).status_code == 200
     asyncio.run(ablauf())
 

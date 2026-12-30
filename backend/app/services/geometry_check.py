@@ -458,7 +458,7 @@ def check_geometry(g: dict, *, max_problems: int = 40) -> dict:
             for rack in (motion.real_racks(g) if motion.is_mixed(g) else range(1, racks + 1)):
                 view = motion.for_rack(g, rack)
                 slots, mag = max(1, min(40, int(_int(view.get("storage_slots"), 6)))), motion.magazine_slot(view)
-                for slot in _test_slots(op, slots, mag):
+                for slot in _test_slots(op, slots, mag, _off(g, rack)):
                     problems += check_op(g, op, rack=rack, slot=slot)
         elif motion.canon_op(op) in motion.PRINTER_OPS:
             # Drucker-Operationen für JEDEN Drucker prüfen — sonst bliebe ein
@@ -487,15 +487,22 @@ def check_geometry(g: dict, *, max_problems: int = 40) -> dict:
             "standard": dict(STANDARD_LIMITS)}
 
 
-def _test_slots(op: str, slots: int, mag: int) -> list:
+def _off(g: dict, rack: int) -> set:
+    return {int(k.split("-")[1]) for k in g.get("off_slots") or [] if k.split("-")[0] == str(rack)}
+
+
+def _test_slots(op: str, slots: int, mag: int, off=()) -> list:
     """Welche Fächer eine Op wirklich anfährt — dort liegen die Extremwerte.
-    Nur erstes und letztes Fach (Z-Extreme) plus, wo passend, das Magazin.
+    Nur erstes und letztes benutztes Fach (Z-Extreme, ohne die gesperrten in `off`) plus, wo passend, das Magazin.
     Wichtig: „Platte ablegen" NIE für das Magazin-Fach prüfen — das Magazin ist
     reine Quelle für Leerplatten, es wird nie etwas hineingelegt. Sonst käme eine
     Fehlmeldung für eine Bewegung, die es im Betrieb gar nicht gibt."""
+    if op == "grab_magazine" and mag > 0:
+        return [mag]
+    used = [s for s in range(1, max(1, slots) + 1) if s not in off]
+    base = sorted({used[0], used[-1]}) if used else []
     if op == "grab_magazine":
-        return [mag if mag > 0 else slots]
-    base = sorted({1, max(1, slots)})
+        return base[-1:]
     if op == "store":
         return base
     return sorted(set(base) | ({mag} if mag > 0 else set()))
