@@ -153,6 +153,9 @@ def anlage(tmp_path, monkeypatch):
     monkeypatch.setattr(control, "_fire_moonraker_script", fire)
     monkeypatch.setattr(control, "_klipper", lambda *_a, **_k: Arm())
     monkeypatch.setattr(autofarm, "motion_owner", lambda *a, **k: None)
+    # Ein Schritt im Regal merkt „vielleicht Platte am Greifer“ — nicht in den nächsten Test erben.
+    monkeypatch.setitem(autofarm._farm, "_hand_plate", False)
+    monkeypatch.setitem(autofarm._farm, "arm", {"holding": "none"})
     st["aufbau"] = aufbau
     aufbau()
     return st

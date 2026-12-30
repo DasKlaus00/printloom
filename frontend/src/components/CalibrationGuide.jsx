@@ -225,7 +225,10 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
     } catch (e) {
       say(apiError(e, tr('Bewegung abgelehnt')), true)
       return false
-    } finally { if (alive.current) setBusy(false) }
+    } finally {
+      // Auch nach einer Ablehnung: Jede Fahrt kann ändern, was am Greifer hängt (hand_plate).
+      if (alive.current) { load(); setBusy(false) }
+    }
   }
   const saved = (d) => {
     setData(d)
@@ -485,13 +488,6 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
                 {tour.ended ? tr('Hier endete der Schnelltest.') : tour.moving ? tr('Der Arm fährt…') : tr('Steht er richtig davor?')}</span>
             </p>
           )}
-          {data.hand_plate && !busy && (
-            <div role="status" className="rounded border border-amber-700 bg-amber-950 px-3 py-2 flex flex-wrap items-center gap-3">
-              <p className="flex-1 min-w-[14rem] text-[13px] text-amber-300">{tr('Zuletzt wurde eine Platte gegriffen, und der Schnelltest fährt nur mit leerem Greifer. Sieh nach: Ist er leer, hier bestätigen. Sonst erst ablegen oder abnehmen.')}</p>
-              <button type="button" className="btn btn-secondary btn-sm min-h-[44px]"
-                onClick={async () => { if (await act(() => calibrationService.gripperEmpty(), tr('✓ Gespeichert'))) load() }}>{tr('Greifer ist leer')}</button>
-            </div>
-          )}
           <div className="flex flex-wrap gap-2">
             {busy && tour && !tour.ended ? (
               <button type="button" className="btn btn-danger min-h-[44px]" onClick={() => { halt.current = true }}>{tr('Nach dieser Fahrt anhalten')}</button>
@@ -600,6 +596,15 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
         {msg?.text || (busy ? tr('Arbeite …') : tr('Bereit. Beim Einmessen immer daneben stehen.'))}
       </div>
 
+      {/* Über allen Stufen: Solange eine Platte am Greifer sein kann, lehnt der Server Fahrten überall ab. */}
+      {data.hand_plate && !busy && (
+        <div role="status" className="rounded border border-amber-700 bg-amber-950 px-3 py-2 flex flex-wrap items-center gap-3">
+          <p className="flex-1 min-w-[14rem] text-[13px] text-amber-300">{tr('Am Greifer kann eine Platte hängen, dann sperrt Printloom Fahrten. Sieh nach: Ist er leer, hier bestätigen. Sonst erst ablegen oder abnehmen.')}</p>
+          <HoldButton short className="btn btn-hold btn-sm min-h-[44px]" hint={tr('Nur bestätigen, wenn du nachgesehen hast: Im Greifer hängt nichts.')}
+            onConfirm={() => act(() => calibrationService.gripperEmpty(), tr('✓ Gespeichert'))}>{tr('Greifer ist leer')}</HoldButton>
+        </div>
+      )}
+
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] items-start">
         <section className="card p-4 space-y-3 min-w-0" aria-label={tr(cur.title)}>
           <h2 className="font-display text-xl font-semibold text-ink">{tr(cur.title)}</h2>
@@ -630,7 +635,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
                 <p className="text-[13px] text-surface-500">{tr('Beide bleiben gespeichert, du kannst jederzeit wechseln.')}</p>
               </div>
             )}
-            {data.compact && !data.mixed && <CompactRackMeasure />}
+            {data.compact && !data.mixed && <CompactRackMeasure onMoved={load} />}
             {data.mixed && <p className="text-[13px] text-surface-400">{tr('Verschieden gebaute Regale misst du oben unter „Regale“ ein. Das frühere Einmessen kennt nur gleiche Regale.')}</p>}
             <FirstCalibration numRacks={data.racks.length} magazineSlot={data.magazine_slot} withRacks={!data.compact && !data.mixed} />
           </>}

@@ -167,7 +167,7 @@ def test_leerplatten_nicht_ueber_einem_druck():
     with rack_store.edit() as data:
         marked = rack_store.place_empty_plates(data, 6)
     assert not {"1-2", "1-3", "1-4", "1-5", "1-6"} & set(marked)
-    assert marked == ["1-1", "1-7", "1-8", "1-9", "1-10", "1-11"]
+    assert marked == ["1-7", "1-8", "1-9", "1-10", "1-11", "1-12"]      # 1-1 liegt dicht über dem Druck
 
 
 def test_leerplatte_von_hand_nicht_ueber_einem_druck():

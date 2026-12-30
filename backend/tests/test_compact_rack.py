@@ -181,8 +181,10 @@ def test_druck_unter_leeren_platten_greifen_naechster_druck_und_nachlegen():
 def test_platte_dicht_ueber_einem_druck_holt_er_nicht():
     data = kompakt(nr=1, platten=5)
     ablegen(data, "1-6", 8)                   # von Hand direkt unter die leere Platte in Fach 5
-    assert rack_logic.compact_plate_source(data) == (1, 4)
-    assert rack_logic.empty_plate_count(data) == 4
+    # An 5 kommt er nicht, und 1 bis 4 liegen ohne Luft darüber: Gegriffen wird nur von unten.
+    assert rack_logic.compact_plate_source(data) is None and rack_logic.empty_plate_count(data) == 0
+    data["slots"]["1-3"]["empty_plate"] = False
+    assert rack_logic.compact_plate_source(data) == (1, 2) and rack_logic.empty_plate_count(data) == 2
 
 
 def test_zwischen_druck_und_leerer_platte_bleibt_ein_fach_frei():

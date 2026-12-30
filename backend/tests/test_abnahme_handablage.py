@@ -70,7 +70,7 @@ async def ablegen(weg, c, monkeypatch, fach=2):
     async def lage(_db):
         return {"x": 0, "y": 0, "z": 0}
     monkeypatch.setattr(api, "_arm_position", lage)
-    monkeypatch.setattr(cal, "step_script", lambda *a: ("G1 Y10", {"id": "push"}))
+    monkeypatch.setattr(cal, "step_script", lambda *a, **k: ("G1 Y10", {"id": "push"}))
     monkeypatch.setattr(api, "_check_script", lambda *a: None)
     return await c.post("/api/control/ottoeject/calibration/step",
                         json={"op": "store", "index": 1, "rack": 1, "slot": fach})

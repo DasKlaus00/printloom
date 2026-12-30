@@ -343,7 +343,11 @@ def update_slot(slot_id: str, body: dict):
                 raise HTTPException(400, f"Fach {slot_id} ist nicht frei — dort liegt keine "
                                          f"leere Platte")
             if want and rack_logic.is_compact(view):
-                below = rack_logic.compact_covered(data).get(slot_id)
+                below = rack_logic.compact_covered(data, gap=1).get(slot_id)
+                if below and slot_id not in rack_logic.compact_covered(data):
+                    raise HTTPException(400, f"Fach {slot_id}: Bis dicht darunter reicht der Druck aus Fach "
+                                             f"{below[0]}, der Greifer passt nicht dazwischen — ein höheres "
+                                             "Fach nehmen")
                 if below:
                     grund = ("dessen Höhe unbekannt ist" if below[1] is None
                              else f"der {below[1]:g} mm hoch ist")

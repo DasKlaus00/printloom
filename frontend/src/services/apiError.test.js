@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -56,3 +56,16 @@ describe('Quelltext', () => {
     expect(funde).toEqual([])
   })
 })
+
+describe('Ablehnungen mit eingesetzten Zahlen', () => {
+  it('werden über ihre Vorlage übersetzt', () => {
+    vi.stubGlobal('localStorage', { getItem: (k) => (k === 'ottomat3d_lang' ? 'en' : null) })
+    try {
+      expect(apiError(resp(400, 'Fach 3-4: Bis dicht darunter reicht der Druck aus Fach 3-7, der Greifer passt nicht dazwischen — ein höheres Fach nehmen')))
+        .toBe('Slot 3-4: the print in slot 3-7 reaches to just below it and the gripper does not fit in between — use a higher slot')
+      expect(apiError(resp(409, 'Regal 2: Der Arm hebt beim Holen zu hoch an, die Platte stieße an die darüber (Kalibrierung, „Platte aufnehmen“)')))
+        .toBe('Rack 2: the arm lifts too high when picking up, the plate would hit the one above (Calibration, “Pick up the plate”)')
+    } finally { vi.unstubAllGlobals() }
+  })
+})
+

@@ -271,7 +271,7 @@ def farm(monkeypatch, tmp_path):
         monkeypatch.setitem(af._farm, key, val)
     for key in ("_plate_ready", "_restart_job", "_moving_plate", "_storing", "_queue_broken", "_status_cache",
                 "_returning", "_settings_mtime", "_sent_print", "_resume_due", "_rack_todo", "_parked_idle", "_maintenance",
-                "_known_run", "_other_beds", "_own_files", "_run_device", "_z_homed_on", "_printer_held"):
+                "_known_run", "_other_beds", "_hand_plate", "_arm_was_empty", "_own_files", "_run_device", "_z_homed_on", "_printer_held"):
         af._farm.pop(key, None)
     storage.write_json(af.SEQ_PATH, {"schema_version": af.SEQ_SCHEMA_VERSION, "seq_new": NEW, "seq_next": NEXT})
     storage.write_json(af.SETTINGS_PATH, {**farm_settings.DEFAULTS, "use_ams": False, "poll_interval": 1,

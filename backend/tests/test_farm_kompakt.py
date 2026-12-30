@@ -35,14 +35,13 @@ def aufbau(w, regale, platten, **path):
 
 
 def eng(w, name):
-    """Unter der Platte, die geholt wird, liegt kein Druck, unter dem Ablagefach gar nichts; ein
+    """Direkt unter der Platte, die geholt wird, und unter dem Ablagefach liegt nichts; ein
     Druck braucht außerdem seine Höhe samt Zuschlag nach oben."""
     m = re.match(r"(Grab|Store) rack (\d+) slot (\d+)", name)
     if not m:
         return
     op, r, f = m[1], m[2], int(m[3])
-    # Eine leere Platte direkt unter der geholten ist erlaubt: So griff die Farm bis v1.1.103 immer.
-    if w.faecher.get(f"{r}-{f + 1}", "leer" if op == "Grab" else None) not in (("leer",) if op == "Grab" else (None,)):
+    if f"{r}-{f + 1}" in w.faecher:
         w.nein(f"{name}: direkt darunter liegt {w.faecher[f'{r}-{f + 1}']}")
     if op == "Grab":
         for tiefer in range(f + 1, SPR + 1):
@@ -99,7 +98,8 @@ def test_druck_unter_leere_platten_greifen_und_weiter_ablegen(farm):
     assert fahrten(farm, "Store") == ["1-12", "1-14", "1-16", "1-18", "1-20"]
 
 
-def test_nachlegen_waehrend_drucke_darunter_liegen(farm):
+@pytest.mark.parametrize("altbestand", [False, True])
+def test_nachlegen_waehrend_drucke_darunter_liegen(farm, altbestand):
     """Drucke in 5 und 7. Nachgelegt wird in 1 bis 3; 3 liegt dicht über dem Druck aus Fach 5."""
     aufbau(farm, 1, {1: range(1, 4)})
     dicht = []
@@ -107,16 +107,26 @@ def test_nachlegen_waehrend_drucke_darunter_liegen(farm):
     async def nachlegen(c, name):
         if len(fahrten(farm, "Grab")) == 3 and not dicht:
             assert [k for k, v in farm.faecher.items() if v == "druck"] == ["1-5", "1-7"]
-            for f in (1, 2, 3):
+            r = await c.put("/api/rack-manager/slots/1-3", json={"empty_plate": True})
+            assert r.status_code == 400 and "dicht darunter" in r.text
+            for f in (1, 2):
                 r = await c.put(f"/api/rack-manager/slots/1-{f}", json={"empty_plate": True})
                 assert r.status_code == 200, r.text
                 farm.faecher[f"1-{f}"] = "leer"
+            if altbestand:                      # trotzdem dort eingetragen
+                d = rack_store.load()
+                d["slots"]["1-3"]["empty_plate"] = True
+                rack_store.save(d)
+                farm.faecher["1-3"] = "leer"
             dicht.append((await c.get("/api/rack-manager/")).json()["magazine_count"])
     pausiert, grund = lauf(farm, 6, nachlegen)
-    assert farm.verstoesse == [] and dicht == [2]
-    # 2 und 1 holt er noch, an die in Fach 3 geht er nicht, sondern hält an und sagt warum.
-    assert fahrten(farm, "Grab") == ["1-3", "1-2", "1-1", "1-2", "1-1"] and len(farm.starts) == 5
-    assert pausiert and "dicht über einem Druck" in grund
+    assert farm.verstoesse == [] and pausiert
+    if altbestand:                              # an 3 kommt er nicht, 2 und 1 liegen direkt darüber
+        assert dicht == [0] and "dicht über einem Druck" in grund
+        assert fahrten(farm, "Grab") == ["1-3", "1-2", "1-1"] and len(farm.starts) == 3
+    else:
+        assert dicht == [2] and "Keine leeren Platten" in grund
+        assert fahrten(farm, "Grab") == ["1-3", "1-2", "1-1", "1-2", "1-1"] and len(farm.starts) == 5
 
 
 def test_platte_ueber_einem_druck_geht_wieder_wenn_er_weg_ist():
@@ -169,3 +179,118 @@ def test_pruefung_gilt_nur_wo_leere_platten_liegen(farm):
     aufbau(farm, 1, {1: [1]}, grab_out=14)
     g, d = control._load_geometry(), rack_store.load()
     assert start_checks.lift_problems(g, d) and start_checks.lift_problems(g, d, {"store"}) == []
+
+
+def leeres(regale=1, **platten):
+    d = rack_store.default_data(regale, 6)
+    rack_store.apply_config(d, {"num_racks": regale, "slots_per_rack": SPR, "slot_height_mm": PITCH,
+                                "rack_type": "compact", "compact_clearance_mm": 8, "compact_top_open": True})
+    for r, faecher in platten.items():
+        for f in faecher:
+            d["slots"][f"{r[1:]}-{f}"]["empty_plate"] = True
+    return d
+
+
+def test_unter_leere_platten_erst_wenn_sonst_nirgends_platz_ist():
+    d = leeres(3, r1=range(1, 6))
+    assert rack_logic.store_slot(d, 20) == rack_logic.compact_store_slot(d, 20) == "2-1"
+    for r in (2, 3):
+        d["slots"][f"{r}-{SPR}"].update(status="done", object_height_mm=20)
+    assert rack_logic.store_slot(d, 20) == rack_logic.compact_store_slot(d, 20) == "1-8"
+
+
+def test_gesperrtes_fach_unter_der_platte():
+    d = leeres(r1=[2, 5])
+    d["slots"]["1-6"]["status"] = "locked"
+    assert rack_logic.plate_source(d) == (1, 2, False) and rack_logic.empty_plate_count(d) == 1
+    assert rack_logic.compact_tight(d) == [(1, 5)]
+
+
+# Der Druck (20 mm = 2 Fächer) soll nach Fach 10, belegt also 10 und 9. In 11 senkt sich der Magnet
+# ab. Eine Platte in 8 stört das Einlagern nicht, der Arm holt sie nur nicht, solange der Druck liegt.
+@pytest.mark.parametrize("fach, zu", [(7, None), (8, None), (9, "1-9"), (11, "1-11"), (12, None)])
+def test_nachgelegt_zwischen_reservieren_und_einlagern(farm, fach, zu):
+    aufbau(farm, 1, {1: [fach]})
+    assert af._blocked_above({"slot": "1-10", "object_height_mm": 20.0}) == zu
+
+
+def test_druck_direkt_ueber_dem_druck_stoert_nicht():
+    d = leeres()
+    d["slots"]["1-8"].update(status="done", object_height_mm=20)
+    assert rack_logic.compact_store_blocked(d, 1, 10, 20) is None
+
+
+def test_zuruecklegen_nicht_dicht_ueber_einen_druck(farm, monkeypatch):
+    aufbau(farm, 1, {})
+    d = rack_store.load()
+    d["slots"]["1-10"].update(status="done", object_height_mm=20)
+    rack_store.save(d)
+    monkeypatch.setitem(af._farm, "running", False)
+    monkeypatch.setitem(af._farm, "needs_home", False)
+    for fach, geht in ((7, True), (8, False), (9, False)):
+        monkeypatch.setitem(af._farm, "arm", {"holding": "empty", "from": f"1-{fach}"})
+        assert (af._return_target()[0] == f"1-{fach}") is geht
+
+
+def test_platte_verschwindet_waehrend_der_referenzfahrt(farm):
+    """Nachgelegt, fortgesetzt, und während der Referenzfahrt nimmt jemand die Platte wieder heraus:
+    Der Arm griffe sonst in Fach 1-1, wo nichts liegt."""
+    aufbau(farm, 1, {})
+    jobs(1)
+
+    def marke(an):
+        d = rack_store.load()
+        d["slots"]["1-4"]["empty_plate"] = an
+        rack_store.save(d)
+
+    async def ablauf():
+        async with api() as c:
+            weg = []
+
+            async def vor(name):
+                if name == "OTTOEJECT_HOME" and rack_store.load()["slots"]["1-4"]["empty_plate"]:
+                    marke(False)
+                    weg.append(name)
+            r = await start(c)
+            assert r.status_code == 200, r.text
+            assert await bis(lambda: af._farm["paused"], 30)
+            marke(True)
+            farm.vor_fahrt = vor
+            assert (await c.post("/api/autofarm/pause", json={"paused": False})).status_code == 200
+            assert await bis(lambda: weg and af._farm["paused"], 30)
+            await ende(c)
+    asyncio.run(asyncio.wait_for(ablauf(), 80))
+    assert fahrten(farm, "Grab") == [] and farm.verstoesse == []
+
+
+@pytest.mark.parametrize("hub, darueber, darf", [(14, True, False), (14, False, True), (5, True, True)])
+def test_einzelner_griff_prueft_den_hub(farm, hub, darueber, darf):
+    aufbau(farm, 1, {1: [4, 5] if darueber else [5]}, grab_out=hub)
+    g, d = control._load_geometry(), rack_store.load()
+    text = start_checks.grab_problem(control._motion.merge_defaults(g), d, "grab", 1, 5)
+    assert (text is None) is darf
+
+    async def griff():
+        async with api() as c:
+            return await c.post("/api/control/ottoeject/op", json={"op": "grab", "rack": 1, "slot": 5})
+    r = asyncio.run(griff())
+    assert (r.status_code == 409 and "hebt beim Holen zu hoch an" in r.text) is not darf, r.text
+
+
+def test_feinkorrektur_eines_fachs_zaehlt_beim_hub(farm):
+    aufbau(farm, 1, {1: [4, 5]}, grab_out=11)
+    g, d = control._load_geometry(), rack_store.load()
+    assert start_checks.grab_problem(g, d, "grab", 1, 5) is None
+    g["slot_trim"] = {"1-4": {"z": -2}}
+    if control._motion.slot_position(g, 1, 4)[2] == control._motion.slot_position(control._load_geometry(), 1, 4)[2]:
+        pytest.fail("Schlüsselform der Feinkorrektur stimmt nicht")
+    assert start_checks.grab_problem(g, d, "grab", 1, 5)
+
+
+def test_stapel_ueber_einer_eingeklemmten_platte_bleibt_liegen():
+    """Drei Drucke entnommen (Fächer 1 bis 3 gelten als leere Platten), in Fach 4 liegt noch einer:
+    Platte 2 zu holen hieße, zwischen zwei Platten hineinzufahren."""
+    d = leeres(3, r1=[1, 2, 3], r2=[1, 2])
+    d["slots"]["1-4"].update(status="done", object_height_mm=5)
+    assert sorted(rack_logic.compact_pickable(d)) == [(2, 1), (2, 2)] and rack_logic.plate_source(d)[:2] == (2, 2)
+    assert sorted(rack_logic.compact_tight(d)) == [(1, 1), (1, 2), (1, 3)]

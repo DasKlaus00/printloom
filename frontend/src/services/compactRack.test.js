@@ -1,7 +1,8 @@
 /* Kompakt-Regal im Frontend (seit v1.1.80). Die Fachwahl rechnet nur das Backend
    (test_compact_rack.py, test_forecast.py). */
 import { describe, it, expect } from 'vitest'
-import { compactPlateSource, isCompact, slotForRow, compactBottomZ, compactReach } from './rackUtils'
+import { compactPlateSource, isCompact, slotForRow, compactBottomZ, compactReach, compactLowestZ,
+         compactPlatesOutOfReach } from './rackUtils'
 import { COMPACT_DEFAULT_SLOTS, HOLDERS, derivedConfig, lockedBy, selectComponent, isCompactSelection } from './hardware'
 import { lookup } from './i18n'
 import zhCn from './lang/zh-cn'
@@ -103,5 +104,20 @@ describe('Kompakt-Regal: Vorgabe 23', () => {
   })
   it('Fach 23 liegt 22 Abstände unter Fach 1', () => {
     expect(compactBottomZ(380, COMPACT_DEFAULT_SLOTS, 16)).toBe(380 - 22 * 16)
+  })
+})
+
+describe('Kompakt-Regal: nicht erreichbar und Absenkweg', () => {
+  it('nennt eingetragene Platten ohne nächste Platte „nicht erreichbar“', () => {
+    expect(compactPlatesOutOfReach({ next_plate: null, empty_plates: ['3-4'] })).toBe(true)
+    expect(compactPlatesOutOfReach({ next_plate: [3, 4], empty_plates: ['3-4'] })).toBe(false)
+    expect(compactPlatesOutOfReach({ next_plate: null, empty_plates: [] })).toBe(false)
+    expect(compactPlatesOutOfReach(null)).toBe(false)
+  })
+  it('rechnet das Absenken unter dem untersten Fach mit', () => {
+    const g = { machine_limits: { z: 400 }, compact_lift_mm: 5, magnet_release_mm: 3 }
+    expect(compactLowestZ(g, 353, 23, 16)).toBe(-2)          // Fach 23 auf Z 1, Lösen 3 mm tiefer
+    expect(compactLowestZ(g, 356, 23, 16)).toBe(1)
+    expect(compactLowestZ({}, 353, 23, 16)).toBe(1)          // Z-Grenze unbekannt: nur die Fachhöhe
   })
 })

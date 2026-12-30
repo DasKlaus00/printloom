@@ -64,5 +64,5 @@ def _kein_farmlauf_wirkt_nach():
     except Exception:          # Tests ohne FastAPI
         return
     for key in ("_door_shut", "_bed_off", "_bed_load", "_bed_job", "_cycle", "_known_run", "_run_device",
-                "_own_files", "_other_beds", "_z_homed_on", "_printer_held"):
+                "_own_files", "_other_beds", "_z_homed_on", "_printer_held", "_hand_plate", "_arm_was_empty"):
         autofarm._farm.pop(key, None)

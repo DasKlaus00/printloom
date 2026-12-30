@@ -711,10 +711,15 @@ def unterste_leere(d):
         if s["status"] == "done":
             h = s.get("object_height_mm")
             druck.append((r, f, f - math.ceil((h + 8) / 16) + 1 if h else 1))
+        elif s["status"] == "locked":
+            druck.append((r, f, f))
         elif s.get("empty_plate") and s["status"] == "free":
             leer.append((r, f))
     eng = {(r, f) for r, f in leer for dr, df, oben in druck if dr == r and oben - 1 <= f < df}
-    holbar = [x for x in leer if x not in eng]
+    holbar = []
+    for r, f in sorted(leer, reverse=True):            # über einer eingeklemmten liegt keine greifbare
+        if (r, f) not in eng and ((r, f + 1) not in leer or (r, f + 1) in holbar):
+            holbar.append((r, f))
     return max(holbar, default=(1, 1)), len(holbar)
 
 
@@ -747,7 +752,7 @@ def test_k6_einheitliche_anlagen_waehlen_wie_vorher():
         neu, frueher = rack_logic.store_slot(d, h, taken), waehle(d, h, taken)
         if kompakt and neu and neu != frueher:         # seit v1.1.104: unter die leeren Platten
             r, unten = map(int, neu.split("-"))
-            assert frueher is None or r < int(frueher.split("-")[0])
+            assert frueher is None
             oben = unten - math.ceil((h + 8) / 16) + 1
             belegt = [f for f in range(1, d["slots_per_rack"] + 1)
                       if d["slots"][f"{r}-{f}"]["status"] != "free" or f"{r}-{f}" in taken

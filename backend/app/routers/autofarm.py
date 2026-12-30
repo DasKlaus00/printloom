@@ -627,6 +627,7 @@ def _set_arm(holding: str, from_slot: str = "", job_id=None):
         holding = "unknown"
     _farm["arm"] = {"holding": holding, "from": from_slot or "", "job_id": job_id}
     _farm.pop("_moving_plate", None)
+    _farm.pop("_arm_was_empty", None)
     if holding == "none":
         _farm.pop("_hand_plate", None)
     _persist_state()
@@ -1130,7 +1131,7 @@ def _levels(data: dict, slot, height_mm: float) -> int:
 
 def _plate_source(data: dict = None) -> tuple:
     """Woher kommt die NÄCHSTE leere Platte? → (rack, slot, from_magazine).
-    Siehe rack_logic.plate_source (mit/ohne Magazin, Griff von oben nach unten)."""
+    Siehe rack_logic.plate_source (mit/ohne Magazin, je Bauart eigene Reihenfolge)."""
     return _rack_logic.plate_source(_rack_data() if data is None else data)
 
 
@@ -1141,10 +1142,10 @@ def _reserved_source_slots(data: dict) -> set:
     return _rack_logic.reserved_source_slots(data)
 
 
-def _magazine_count() -> int:
+def _magazine_count(d: Optional[dict] = None) -> int:
     """Wie viele LEERE Platten stehen bereit? Mit Magazin die Summe der Zähler, ohne
     Magazin die Zahl der als bestückt markierten Fächer (rack_logic)."""
-    d = _rack_data()
+    d = _rack_data() if d is None else d
     if not d:
         # Bis v1.1.48 hier 4: Ohne Regal-Daten griff die Farm in ein Magazin, von dem
         # sie nichts wusste. 0 heißt: Magazin-Tor parkt und fragt nach.
@@ -2379,7 +2380,7 @@ def _slot_vars(slot: str) -> tuple[str, str]:
     return (parts[0], parts[1]) if len(parts) == 2 else ("1", str(slot))
 
 
-def _stack_vars() -> tuple[str, str]:
+def _stack_vars(d: Optional[dict] = None) -> tuple[str, str]:
     """Return (stack_rack, stack_slot) — Quelle der nächsten LEEREN Platte.
 
     Mit Magazin: erstes Regal mit Bestand > 0, Fach = Magazin-Fach (z. B. 7).
@@ -2388,7 +2389,7 @@ def _stack_vars() -> tuple[str, str]:
     Fallback (vorher das LETZTE Regal: ein vor der Leer-Pause aufgelöster Griff
     fuhr dann nach dem Auffüllen zu R3, obwohl nur R1 Platten hatte)."""
     try:
-        d = _rack_data()
+        d = _rack_data() if d is None else d
         if d:
             # Sobald es einen Bestand gibt — Zähler ODER markierte Fächer — entscheidet
             # die Platten-Quelle. Nur ohne beides bleibt der alte feste stack_slot.
@@ -2563,7 +2564,9 @@ async def _gripper_gate(what: str) -> None:
     noch eine (abgebrochener Job, Fehler beim Einlegen), pausieren statt zuzugreifen."""
     holding = (_farm.get("arm") or {}).get("holding", "none")
     if holding in ("none", "", None):
-        return
+        if not _hand_plate_on_magnet():
+            return
+        holding = "unknown"
     text = {"empty": "eine leere Platte", "printed": "eine fertige Platte"}.get(
         holding, "vielleicht eine Platte (Inhalt unbekannt)")
     await _hold_until_resumed(
@@ -2621,11 +2624,11 @@ def _note_plates_removed(holding_before, bed_before) -> None:
 async def _wait_for_plates(with_mag: bool) -> None:
     """Farm pausieren, bis jemand fortsetzt. Ob jetzt Platten da sind, prüft der Aufrufer."""
     _halt("magazine_empty",
+          "Die übrigen leeren Platten liegen dicht über einem Druck oder einem gesperrten Fach, der Greifer "
+          "passt nicht darunter — das Fach räumen oder leere Platten nachlegen, dann fortsetzen"
+          if _rack_logic.compact_tight(_rack_data()) else
           "Magazin leer — Platten auffüllen, Zähler anpassen, dann fortsetzen"
           if with_mag else
-          "Die übrigen leeren Platten liegen dicht über einem Druck, der Greifer passt nicht darunter — "
-          "den Druck herausnehmen oder Platten in andere Fächer legen, dann fortsetzen"
-          if _rack_logic.marked_empty_plates(_rack_data()) else
           "Keine leeren Platten in den Fächern — einlegen und im Regal-Panel "
           "als bestückt markieren, dann fortsetzen", pause=True)
     await _wait_while_paused()
@@ -2637,19 +2640,42 @@ async def _magazine_gate() -> tuple:
     (stack_rack, stack_slot) zurück — nach dem Auffüllen kann ein ANDERES Regal
     aktiv sein als vor der Pause (der vorab aufgelöste Wert schickte den Arm
     sonst z. B. zu R3, obwohl nur R1 aufgefüllt wurde)."""
-    was_empty = False
-    while _magazine_count() <= 0:
-        with_mag = _plate_source()[2]
+    was_empty = homed = waited = False
+    while True:
+        data = _rack_data()
+        # Bestand und Quelle aus demselben Lesen: Während der Pause oder der Referenzfahrt kann
+        # die letzte Platte verschwunden sein, und ohne Bestand nennt die Quelle nur einen Platzhalter.
+        if _magazine_count(data) > 0:
+            if _farm["paused"]:         # Eine Pause des Nutzers gilt vor dem Griff.
+                await _wait_while_paused()
+                waited = True
+                continue
+            if waited:                  # In der Pause kann jemand von Hand eine Platte geholt haben.
+                waited = False
+                await _gripper_gate("Platte holen")
+                continue
+            if was_empty and not homed:
+                _log("📦 Nachschub da — Referenzfahrt vor dem Griff…", en="📦 Plates refilled — homing before the grab…")
+                await _do_macro("OTTOEJECT_HOME")
+                homed = True
+                continue
+            return _stack_vars(data)
+        with_mag, tight = _plate_source(data)[2], bool(_rack_logic.compact_tight(data))
         if was_empty:
             # Fortgesetzt, ohne etwas einzutragen: Bis v1.1.102 galt der Job dann als Fehler.
             _log("📦 Weiter kein Bestand eingetragen — die Farm wartet", en="📦 Still no stock entered — the farm keeps waiting")
             await _wait_for_plates(with_mag)
+            waited = True
             continue
         was_empty = True
-        _log("📦 Magazin leer — OTTOeject parkt. Platten auffüllen, Magazin-Zähler setzen, dann fortsetzen."
+        _log("📦 Die übrigen leeren Platten liegen dicht über einem Druck oder gesperrten Fach — OTTOeject parkt."
+             if tight else
+             "📦 Magazin leer — OTTOeject parkt. Platten auffüllen, Magazin-Zähler setzen, dann fortsetzen."
              if with_mag else
              "📦 Keine leeren Platten mehr in den Fächern — OTTOeject parkt. Platten einlegen, "
-             "die Fächer im Regal-Panel mit ▭ als bestückt markieren, dann fortsetzen.", en="📦 Magazine empty — OTTOeject parks. Refill plates, set the magazine counter, then resume."
+             "die Fächer im Regal-Panel mit ▭ als bestückt markieren, dann fortsetzen.", en="📦 The remaining empty plates sit right above a print or a locked slot — OTTOeject parks."
+             if tight else
+             "📦 Magazine empty — OTTOeject parks. Refill plates, set the magazine counter, then resume."
              if with_mag else
              "📦 No empty plates left in the slots — OTTOeject parks. Insert plates, mark the slots "
              "as stocked with ▭ in the rack panel, then resume.")
@@ -2658,12 +2684,22 @@ async def _magazine_gate() -> tuple:
         except Exception as e:
             _log(f"⚠ Parken fehlgeschlagen ({e}) — pausiere trotzdem", en=f'⚠ Parking failed ("{e}") — pausing anyway')
         await _wait_for_plates(with_mag)
-    # Auch ohne leeres Magazin: Eine Pause des Nutzers gilt vor dem Griff.
-    await _wait_while_paused()
-    if was_empty:
-        _log("📦 Nachschub da — Referenzfahrt vor dem Griff…", en="📦 Plates refilled — homing before the grab…")
-        await _do_macro("OTTOEJECT_HOME")
-    return _stack_vars()
+        waited = True
+
+
+async def _grab_source(builtin) -> tuple:
+    """Platte und Platz für den Griff → (Regal, Fach). Der Hub kann seit dem Start neu eingelernt
+    sein: Drückte er die Platte gegen die darüber, wartet die Farm. `builtin(geom)`: Fährt die
+    eingebaute Bewegung? Ein Geräte-Macro kennt den Hub nicht."""
+    while True:
+        rack, slot = await _magazine_gate()
+        geom = _farm.get("geometry") or _load_farm_geometry()
+        text = builtin(geom) and start_checks.grab_problem(geom, _rack_data(), "grab", rack, slot)
+        if not text:
+            return rack, slot
+        await _hold_until_resumed(text, f"⏸ Printloom — OTTOeject angehalten\n{text}", cls="grab_lift")
+        _farm["geometry"] = _load_farm_geometry()        # sie wurde in der Pause geändert
+        await _gripper_gate("Platte holen")
 
 
 def _decrement_magazine(rack: int = None, slot: int = None):
@@ -4239,6 +4275,11 @@ def _assert_drivable(bambu_id, seq_data: dict) -> Optional[str]:
         raise HTTPException(400, f"Geometrie nicht prüfbar — Drucker-Tab prüfen ({e})")
     if problems:
         _refuse_geometry(problems)
+    with_plate = start_checks.door_with_plate(steps_new, steps_next, geom, printer, _macro_kind)
+    if with_plate:
+        raise HTTPException(400, "In der Sequenz bewegt der Arm die Tür, während eine Platte am Greifer hängt — er "
+                                 "stieße damit an. Den Tür-Schritt im Sequenz-Editor vor das Holen oder hinter das "
+                                 "Ablegen der Platte schieben.")
     if door == "block":
         raise HTTPException(400, "Die Tür ist beim Auswerfen noch geschlossen — der Arm führe dagegen. "
                                  "Im Sequenz-Editor vor „Auswerfen“ den Schritt „Tür öffnen“ ergänzen.")
@@ -4444,6 +4485,48 @@ def _lock_hand_slot(slot: str, height_mm=None) -> None:
             "the Rack Manager")
 
 
+def gripper_empty_known() -> bool:
+    """Hängt sicher nichts am Greifer? Unbekannt zählt wie „mit Platte“."""
+    if _farm.get("_hand_plate"):
+        return False
+    holding = (_farm.get("arm") or {}).get("holding", "none")
+    return holding == "none" or (holding == "unknown" and bool(_farm.get("_arm_was_empty")))
+
+
+def note_pause_move() -> None:
+    """Handfahrt in der Pause: Für die Farm ist der Greifer danach „unbekannt“, ihr Greif-Tor
+    fragt nach. War er davor sicher leer, bleibt das für weitere Handfahrten bekannt; ein Griff
+    von Hand setzt eigens _hand_plate."""
+    empty = gripper_empty_known()
+    gripper_uncertain()
+    if empty:
+        _farm["_arm_was_empty"] = True
+
+
+GRIPPER_UNCLEAR = ("Am Greifer hängt eine Platte oder es ist unklar, ob er leer ist. Erst auf der Auto-Farm-Seite "
+                   "klären, dann testen.")
+GRIPPER_BY_HAND = ("Am Greifer kann eine Platte hängen, damit fährt der Arm nur zum Ablegen, zum Einlegen oder "
+                   "zurück. Nachsehen: Ist der Greifer leer, auf der Seite Kalibrierung „Greifer ist leer“ "
+                   "tippen, sonst erst ablegen oder abnehmen.")
+
+
+def _hand_plate_on_magnet() -> bool:
+    """Hat jemand von Hand eine Platte geholt und nicht abgelegt? Nur beim Magnet-Greifer."""
+    return bool(_farm.get("_hand_plate")) and _motion.gripper_motion(_load_farm_geometry()) == "magnet"
+
+
+def refuse_start_with_hand_plate() -> None:
+    if _hand_plate_on_magnet():
+        raise HTTPException(409, GRIPPER_BY_HAND)
+
+
+def refuse_forward_with_plate() -> None:
+    """Sperre vor jeder Handfahrt, die den Arm nach vorn bringt: Mit einer Platte darf er das
+    nur am Ziel (Ablegen, Einlegen)."""
+    if not gripper_empty_known():
+        raise HTTPException(409, GRIPPER_BY_HAND if _farm.get("_hand_plate") else GRIPPER_UNCLEAR)
+
+
 def set_hand_plate(holds: bool) -> None:
     if bool(_farm.get("_hand_plate")) == holds:
         return
@@ -4542,8 +4625,7 @@ def _blocked_above(job: dict) -> Optional[str]:
         return None
     data = _rack_logic.rack_cfg(data, rack)
     if _rack_logic.is_compact(data):              # Fach 1 ist oben
-        above = range(fach - 1, max(0, fach - _rack_logic.compact_span(height, data)), -1)
-        return next((f"{rack}-{f}" for f in above if _rack_logic.slot_has_plate(rack, f, slots)), None)
+        return _rack_logic.compact_store_blocked(data, rack, fach, height)
     slot_h, tol = float(data.get("slot_height_mm", 50)), _slot_tolerance(data)
     mag, needed = _rack_logic.magazine_slot_of(data), _slots_needed(height, slot_h, tol)
     for f in range(fach + 1, fach + needed):
@@ -4563,8 +4645,8 @@ async def _store_gate(job: dict) -> None:
         if not blocked:
             return
         await _hold_until_resumed(
-            f"Fach {blocked} ist belegt, der Druck für Fach {job.get('slot')} ragt dort hinein",
-            f"⏸ Printloom — Kein Platz über dem Ablagefach\nFach {blocked}", cls="slot_blocked")
+            f"Fach {blocked} ist belegt, der Arm braucht den Platz, um den Druck in Fach {job.get('slot')} zu legen",
+            f"⏸ Printloom — Kein Platz am Ablagefach\nFach {blocked}", cls="slot_blocked")
 
 
 def _mark_in_motion(op: Optional[str]) -> None:
@@ -4578,6 +4660,44 @@ def _mark_in_motion(op: Optional[str]) -> None:
     if op in ("place", "load"):
         # Liegt die Platte nach einem Abbruch schon halb im Drucker, gilt das Bett als belegt.
         _set_bed("plate")
+
+
+DOOR_WITH_PLATE = "Der Arm soll die Tür bewegen, hält aber noch eine Platte — abnehmen, dann fortsetzen"
+
+
+async def _door_gate(op: Optional[str], geom: dict) -> None:
+    """Die Tür bewegt der Arm mit weit vorgefahrenem Greifer. Mit einer Platte daran stieße er
+    gegen Regal, Drucker oder Z-Turm. Gilt für den Magnet-Greifer und die eingebaute Bewegung."""
+    if op in ("open_door", "close_door") and _motion.gripper_motion(geom) == "magnet" \
+            and not _motion.op_override(geom, op, _farm_printer(geom)):
+        arm = _farm.get("arm") or {}
+        if arm.get("holding") in ("empty", "printed"):
+            # Nimmt sie jemand ab, gibt es nichts mehr einzulegen oder einzulagern.
+            await _plate_off_by_hand(op, {"arm": dict(arm), "bed": _farm.get("bed") or "empty"}, DOOR_WITH_PLATE)
+        await _gripper_gate("Tür öffnen" if op == "open_door" else "Tür schließen")
+
+
+async def _empty_arm_y(op: Optional[str], geom: dict) -> Optional[float]:
+    """Y des sicher leeren Arms vor „Vor Drucker fahren“, sonst None (dann ganz zurück). Eine
+    nicht lesbare oder nicht referenzierte Lage ist unbekannt."""
+    if (op not in ("move_to_printer", "move") or _farm.get("needs_home") or _farm.get("bed") == "printing"
+            or _motion.gripper_motion(geom) != "magnet" or not gripper_empty_known()):
+        return None
+    from app.routers import control
+    db = SessionLocal()
+    try:
+        klipper = db.query(Device).filter(Device.device_type == PrinterType.KLIPPER).first()
+        if not klipper:
+            return None
+        th = await control._toolhead(klipper)
+        if "y" not in str(th.get("homed_axes") or "").lower():
+            return None
+        return float(th["position"][1])
+    except (HTTPException, KeyError, IndexError, TypeError, ValueError) as e:
+        logger.info(f"Arm position not readable, full pullback: {e}")
+        return None
+    finally:
+        db.close()
 
 
 def _has_door() -> bool:
@@ -4898,7 +5018,8 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
             # Magazin-Gate: leer → parken/pausieren, nach Auffüllen homen. Liefert das
             # DANN aktive Magazin → Macro-String mit den FRISCHEN Werten neu aufbauen
             # (der vorab substituierte fuhr sonst zum vor der Pause gemerkten Regal).
-            stack_rack, stack_slot = await _magazine_gate()
+            stack_rack, stack_slot = await _grab_source(
+                lambda g: _motion.op_uses_gcode(g, "grab", _farm_printer(g)))
             val = _subst(step.get("value"), rack_num, slot_num, stack_rack, stack_slot)
         elif kind == "place":
             await _printer_gate(device, "Platte einlegen", need_bed_empty=True)
@@ -4918,7 +5039,8 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
                 if _motion.op_uses_gcode(geom, op_map[0], _farm_printer(geom)):
                     op_used = op_map[0]
                     send_val = _motion.build_op(geom, op_used, rack=op_map[1], slot=op_map[2],
-                                                printer=_farm_printer(geom))
+                                                printer=_farm_printer(geom),
+                                                empty_y=await _empty_arm_y(op_used, geom))
         except Exception as e:
             # Bis v1.1.48 fuhr dann still das Geräte-Macro: eine ANDERE Bewegung als die
             # eingemessene. Nur wenn diese Op gar keinen Printloom-G-code nutzt, ist das
@@ -4941,6 +5063,8 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
             raise RuntimeError(f"Geräte-Macro {val!r} am Snapmaker U1 — dort nur eingemessene "
                                f"Printloom-Positionen (Drucker-Tab)")
         _log(f"▶ {val}" + (f"  →  Printloom-G-code ({op_used})" if op_used else ""), en=f"▶ {val}" + (f"  →  Printloom G-code ({op_used})" if op_used else ""))
+        if op_used:
+            await _door_gate(op_used, _farm.get("geometry") or _load_farm_geometry())
         await _require_plate(kind)
         _mark_in_motion(kind)
         await _drive_step(kind, send_val, job)
@@ -4973,7 +5097,7 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
             await _gripper_gate("Platte holen")
             # Magazin-Gate: leer → parken/pausieren, nach Auffüllen homen. Liefert das
             # DANN aktive Magazin (kann nach dem Auffüllen ein anderes Regal sein).
-            stack_rack, stack_slot = await _magazine_gate()
+            stack_rack, stack_slot = await _grab_source(lambda g: True)
             # Ohne Magazin (Setup: „alle Fächer = Lagerfächer") liegen die leeren
             # Platten in normalen Fächern → NORMALER Fach-Griff statt Magazin-Griff
             # (grab_magazine greift flach/NOLIFT für einen Stapel, das passt hier nicht).
@@ -4983,7 +5107,9 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
         rk, sl = (int(stack_rack), int(stack_slot)) if is_grab else \
                  (int(rack_num), int(slot_num)) if is_store else (1, 1)
         geom = _farm.get("geometry") or _load_farm_geometry()
-        script = _motion.build_op(geom, op, rack=rk, slot=sl, printer=_farm_printer(geom))
+        await _door_gate(op, geom)
+        script = _motion.build_op(geom, op, rack=rk, slot=sl, printer=_farm_printer(geom),
+                                  empty_y=await _empty_arm_y(op, geom))
         _log(f"▶ Printloom-Op: {op}" + (f" (Regal {rk} Fach {sl})" if (is_grab or is_store) else ""), en=f"▶ Printloom op: {op}" + (f" (rack {rk} slot {sl})" if (is_grab or is_store) else ""))
         await _require_plate(op)
         _mark_in_motion(op)
@@ -5357,16 +5483,25 @@ def _read_sequences() -> Optional[dict]:
         return None
     # Dieselbe Tür-Prüfung wie beim Start: Eine im Lauf geänderte Sequenz darf den Arm
     # nicht gegen die geschlossene Tür schicken.
-    door = None
+    door = with_plate = None
     steps_new, steps_next = _filter_disabled(seq_new), _filter_disabled(seq_next)
-    if start_checks.closes_door(steps_new + steps_next, _macro_kind):
+    if any(start_checks.step_op(s, _macro_kind) in ("open_door", "close_door") for s in steps_new + steps_next):
         try:
             geom = _farm.get("geometry") or _load_farm_geometry()
             printer = _farm_printer_of(_motion.printer_list(geom), _farm.get("bambu_id"))
             door = start_checks.door_at_eject(steps_new, steps_next, geom, printer, _macro_kind)
+            with_plate = start_checks.door_with_plate(steps_new, steps_next, geom, printer, _macro_kind)
         except Exception as e:
             logger.warning(f"Door check of the reloaded sequence not possible: {e}")
             door = "block"
+    if with_plate:
+        if not _farm.get("_seq_door_logged"):
+            _farm["_seq_door_logged"] = True
+            _log("⚠ Geänderte Sequenz nicht übernommen: Der Arm bewegt darin die Tür, während eine Platte am "
+                 "Greifer hängt — der Lauf fährt die bisherige Fassung weiter",
+                 en="⚠ Changed sequence not applied: the arm moves the door in it while a plate hangs on the "
+                    "gripper — this run keeps the previous version")
+        return None
     if door == "block":
         if not _farm.get("_seq_door_logged"):
             _farm["_seq_door_logged"] = True
@@ -5565,7 +5700,7 @@ def _rack_after_grab(data: dict) -> dict:
     """Ohne Magazin wird das Fach der nächsten Leerplatte durch den Griff frei, bevor
     ein Ablagefach gewählt wird. Ohne diese Vorausschau wartete ein fast volles Regal
     für immer, obwohl der Ablauf selbst Platz schafft."""
-    if _farm.get("_plate_ready"):
+    if _farm.get("_plate_ready") or _rack_logic.empty_plate_count(data) <= 0:
         return data
     rack, slot, magazine = _rack_logic.plate_source(data)
     key = f"{rack}-{slot}"
@@ -6574,6 +6709,7 @@ async def _start_farm(req: StartRequest, adopt=None):
         _farm["recovery"] = _load_recovery() or _farm.get("recovery")
         raise HTTPException(409, "Laut letztem Stand liegt noch eine Platte im Greifer oder "
                                  "Drucker — nachsehen und im Hinweis bestätigen")
+    refuse_start_with_hand_plate()
     try:
         _lock_open_storing()
     except Exception as e:
@@ -7008,13 +7144,13 @@ def _return_target(quiet: bool = False) -> tuple:
             return nein
     if compact:
         below = f"{rack}-{fach + 1}"
-        if _motion.compact_entry(geom) is None or slot in _rack_logic.compact_covered(data):
+        if _motion.compact_entry(geom) is None or slot in _rack_logic.compact_covered(data, gap=1):
             return nein
         # Der Magnet senkt sich beim Lösen unter die Fachhöhe: darunter muss frei sein.
         if below in slots and _rack_logic._compact_state(here, rack, fach + 1, None) != "free":
             return nein
         if (_rack_logic._compact_state(here, rack, fach - 1, None) != "free"
-                and not start_checks.fits_under_plate(geom, rack, "store")):
+                and not start_checks.fits_under_plate(geom, rack, "store", fach)):
             return nein
     elif _is_blocked_base(rack, fach, slots, float(here.get("slot_height_mm", 50)),
                           _slot_tolerance(data), _stacked_pct(data)):
@@ -7838,6 +7974,7 @@ async def _start_stress_test(body: Optional[StressStartBody]):
         _farm["recovery"] = _load_recovery() or _farm.get("recovery")
         raise HTTPException(409, "Laut letztem Stand liegt noch eine Platte im Greifer oder "
                                  "Drucker — nachsehen und im Hinweis bestätigen")
+    refuse_start_with_hand_plate()
     nein = _no_stress_reason(_rack_data())
     if nein:
         raise HTTPException(409, nein)

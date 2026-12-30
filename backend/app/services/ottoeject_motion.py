@@ -1179,7 +1179,7 @@ def store_to_rack(g: dict, rack: int, slot: int) -> list[str]:
     ]
 
 
-def move_to_printer(g: dict, printer=None) -> list[str]:
+def move_to_printer(g: dict, printer=None, empty_y=None) -> list[str]:
     """Nur VOR den Drucker fahren (sichere Anfahrt) — greift/wirft nicht.
     Eigene Operation für einen schnellen, feinjustierbaren Wechsel: erst hierher fahren,
     dann eject bzw. place mit eigener Geschwindigkeit. Eigene Anfahr-Position `move`
@@ -1189,6 +1189,11 @@ def move_to_printer(g: dict, printer=None) -> list[str]:
     x = float(p["x"])
     z_flat = float(p["z"])
     y_pb = _num(g["storage"].get("y_pullback_limit"), 5)
+    # Leer nur bis dorthin zurück, wo Auswerfen und Einlegen ohnehin beginnen. Ein offener
+    # Drucker (kein Gehäuse) kann sein Bett nach vorn fahren, dort bleibt es beim ganzen Weg.
+    front = float(pb["eject"]["y"]) - MAGNET_EJECT_APPROACH_Y_MM
+    if empty_y is not None and pb.get("enclosed") and gripper_motion(g) == "magnet":
+        return [f"M117 Moving to {pb['name']}...", *safe_travel(g, x, z_flat, empty_y, front)]
     return [
         f"M117 Moving to {pb['name']}...",
         f"G1 Z{_n(z_flat)} Y{_n(_y_loaded(g, y_pb))} F3000", "M400",   # sichere Höhe + zurückziehen
@@ -1424,19 +1429,37 @@ def close_door(g: dict, printer=None) -> list[str]:
     ]
 
 
-def approach_slot(g: dict, rack: int, slot: int) -> list[str]:
+def approach_slot(g: dict, rack: int, slot: int, empty_y=None) -> list[str]:
     """Nur vor das Fach fahren (zum Kalibrieren) — greift nicht."""
     x_unclamp, _y_engage, z_flat, _ = slot_position(g, rack, slot)
-    return ["G90", *safe_travel(g, x_unclamp, z_flat), "G1 Y280 F3000"]
+    return ["G90", *safe_travel(g, x_unclamp, z_flat, empty_y), "G1 Y280 F3000"]
 
 
-def safe_travel(g: dict, x: float, z: float) -> list[str]:
-    """Erst gerade zurückziehen, dann quer und in der Höhe fahren.
+EMPTY_TRAVEL_Y_MM = 280.0    # so weit vorn ist der LEERE Arm noch frei von Regal und Drucker
+
+
+def travel_y(g: dict, empty_y=None, front: float = EMPTY_TRAVEL_Y_MM) -> float:
+    """Y für die Fahrt quer durch die Anlage.
+
+    `empty_y`: Hier steht der Arm gerade, und der Magnet-Greifer ist sicher leer. Dann nur so
+    weit zurück wie nötig (`front`) und nie nach vorn. Ohne Angabe (Platte dran, unklar oder
+    Klemm-Greifer) geht es ganz zurück: Eine Platte ragt rund 250 mm voraus."""
+    back = _y_loaded(g, _num((g.get("storage") or {}).get("y_pullback_limit"), 5))
+    if empty_y is None or gripper_motion(g) != "magnet" or not math.isfinite(empty_y):
+        return back
+    if any(not p.get("enclosed") for p in printer_list(g)):
+        return back                      # vor einem offenen Drucker kann das Bett weit vorn stehen
+    y_travel, y_clear, _ = _magnet_y(g)
+    halt = min((slot_position(g, r, 1)[1] - y_clear for r in real_racks(g)), default=EMPTY_TRAVEL_Y_MM)
+    return max(0.0, min(float(empty_y), front, EMPTY_TRAVEL_Y_MM, y_travel, halt))
+
+
+def safe_travel(g: dict, x: float, z: float, empty_y=None, front: float = EMPTY_TRAVEL_Y_MM) -> list[str]:
+    """Erst gerade zurückziehen, dann quer und in der Höhe fahren. `empty_y`: siehe travel_y.
 
     Bis v1.1.101 fuhr „Anfahren“ X, Y und Z in EINEM Zug: Steckte der Arm vom Einmessen
     noch im Fach oder im Drucker, zog die schräge Linie ihn durch Regal oder Gehäuse."""
-    y_pb = _num((g.get("storage") or {}).get("y_pullback_limit"), 5)
-    return [f"G1 Y{_n(_y_loaded(g, y_pb))} F3000", "M400",
+    return [f"G1 Y{_n(travel_y(g, empty_y, front))} F3000", "M400",
             f"G1 X{_n(x)} Z{_n(z)} F3000", "M400"]
 
 
@@ -1645,9 +1668,10 @@ def speed_line(g: dict) -> str:
 
 
 def build_op(g: dict, op: str, rack: int = 1, slot: int = 1, nolift=None,
-             check: bool = True, printer=None) -> str:
+             check: bool = True, printer=None, empty_y=None) -> str:
     """G-code einer Operation aus der Geometrie. `check=False` überspringt die
     Achsprüfung (Vorschau/Anzeige — die soll auch kaputte Werte zeigen können).
+    `empty_y`: Y des sicher leeren Arms, erspart das Zurückziehen (siehe travel_y).
     `printer` = id/Index des Druckers bei Drucker-Operationen (ohne Angabe: der erste)."""
     g = _sanitize_geometry(merge_defaults(g))
     op = (op or "").lower()
@@ -1686,7 +1710,7 @@ def build_op(g: dict, op: str, rack: int = 1, slot: int = 1, nolift=None,
     elif op == "store":
         lines = store_to_rack(g, rack, slot)
     elif op in ("move_to_printer", "move"):
-        lines = move_to_printer(g, printer)
+        lines = move_to_printer(g, printer, empty_y)
     elif op == "eject":
         lines = eject_from_printer(g, printer)
     elif op in ("place", "load"):   # place = neuer Name, load = Alias (Rückwärtskompat.)
@@ -1696,7 +1720,7 @@ def build_op(g: dict, op: str, rack: int = 1, slot: int = 1, nolift=None,
     elif op in ("close_door", "closedoor"):
         lines = close_door(g, printer)
     elif op == "approach":
-        lines = approach_slot(g, rack, slot)
+        lines = approach_slot(g, rack, slot, empty_y)
     elif op == "park":
         lines = park()
     elif op == "home":

@@ -34,5 +34,7 @@ describe('Fehlerkarte', () => {
     expect(trFarmText('2 Jobs warten: a.3mf (kein freies Fach für 40 mm)')).toBe('2 Jobs warten: a.3mf (kein freies Fach für 40 mm)')
     expect(trFarmText('235 mm hoch, der Arm holt höchstens 200 mm')).toBe('235 mm hoch, der Arm holt höchstens 200 mm')
     expect(trFarmText('Regal voll')).toBe('Regal voll')
+    expect(trFarmText('Fach 2-4 ist belegt, der Arm braucht den Platz, um den Druck in Fach 2-6 zu legen'))
+      .toBe('Fach 2-4 ist belegt, der Arm braucht den Platz, um den Druck in Fach 2-6 zu legen')
   })
 })

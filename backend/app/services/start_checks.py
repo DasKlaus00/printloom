@@ -5,6 +5,8 @@ Vorlage (z. B. Tür bei Geräte-Macros) darf eine laufende Anlage nicht aussperr
 Und unlesbar heißt nicht in Ordnung: Was sich nicht erzeugen oder prüfen lässt,
 ist ein Fehler.
 """
+import math
+
 from app.services import end_height, geometry_check, rack_logic, stress_test
 from app.services import ottoeject_motion as motion
 
@@ -112,12 +114,39 @@ def structure_problems(geom: dict, ops: set, printer) -> list:
 PLATE_AND_AIR_MM = 4.0      # Plattenstärke samt Durchbiegung und Luft zur Platte darüber
 
 
-def fits_under_plate(geom: dict, rack: int, op: str) -> bool:
+def _gap_above(geom: dict, rack: int, slot=None) -> float:
+    """Abstand zum Fach darüber samt Feinkorrektur einzelner Fächer; ohne `slot` der kleinste."""
+    n = int(motion.for_rack(geom, rack).get("storage_slots") or 1)
+    z = [motion.slot_position(geom, rack, s)[2] for s in range(1, n + 1)]
+    gaps = [a - b for a, b in zip(z, z[1:])]
+    if slot is not None:
+        return gaps[int(slot) - 2] if 2 <= int(slot) <= n else math.inf
+    return min(gaps, default=math.inf)
+
+
+def grab_problem(geom: dict, data: dict, op: str, rack, slot):
+    """Vor einem einzelnen Griff im Kompakt-Regal: Stößt die Platte beim Anheben an die darüber?
+    → Text oder None."""
+    rack, slot = int(rack), int(slot)
+    if op not in ("grab", "grab_magazine") or not rack_logic.is_compact(rack_logic.rack_cfg(data, rack)) or motion.op_override(geom, op):
+        return None
+    if not rack_logic.slot_has_plate(rack, slot - 1, (data or {}).get("slots") or {}) \
+            or fits_under_plate(geom, rack, "grab", slot):
+        return None
+    return _lift_text(rack)
+
+
+def _lift_text(r: int) -> str:
+    return (f"Regal {r}: Der Arm hebt beim Holen zu hoch an, die Platte stieße an die "
+            "darüber (Kalibrierung, „Platte aufnehmen“)")
+
+
+def fits_under_plate(geom: dict, rack: int, op: str, slot=None) -> bool:
     """Bleibt beim Holen oder Ablegen Luft, wenn im Fach darüber eine Platte liegt?"""
     path = motion.compact_path(geom)
     lift = motion._compact_lift(geom) if path is None else \
         path["grab_out"] if op == "grab" else max(path["store_high"], path["store_in"])
-    return lift + PLATE_AND_AIR_MM <= _driven_pitch(geom, rack)
+    return lift + PLATE_AND_AIR_MM <= round(_gap_above(geom, rack, slot), 3)
 
 
 def lift_problems(geom: dict, data: dict, ops: set = None) -> list:
@@ -131,8 +160,7 @@ def lift_problems(geom: dict, data: dict, ops: set = None) -> list:
         if not rack_logic.is_compact(view) or motion.content_of(geom, r) == rack_logic.CONTENT_PRINTS:
             continue
         if not fits_under_plate(geom, r, "grab"):
-            out.append(f"Regal {r}: Der Arm hebt beim Holen zu hoch an, die Platte stieße an die "
-                       "darüber (Kalibrierung, „Platte aufnehmen“)")
+            out.append(_lift_text(r))
     return out
 
 
@@ -192,11 +220,6 @@ def _pitch_problem(geom: dict, data: dict, r: int):
             f"der Arm fährt aber {driven:g} mm von Fach zu Fach")
 
 
-def closes_door(steps: list, kind_of) -> bool:
-    """Schließt überhaupt ein Schritt die Tür? Ohne das gibt es nichts zu prüfen."""
-    return any(step_op(st, kind_of) == "close_door" for st in steps)
-
-
 def door_at_eject(seq_new: list, seq_next: list, geom: dict, printer, kind_of):
     """Wird hinter „Tür schließen“ ohne „Tür öffnen“ ausgeworfen?
 
@@ -232,6 +255,32 @@ def door_at_eject(seq_new: list, seq_next: list, geom: dict, printer, kind_of):
                 st.get("value") or "").strip().upper() not in ("OTTOEJECT_HOME", "PARK_OTTOEJECT"))):
             unsure = True       # könnte die Tür öffnen
     return result
+
+
+def door_with_plate(seq_new: list, seq_next: list, geom: dict, printer, kind_of):
+    """Der erste Schritt, der die Tür mit einer Platte am Magnet-Greifer bewegt (sein Name), sonst
+    None. Geprüft wird die eingebaute Bewegung. Hinter einem unbekannten Macro oder eigenem
+    G-code ist offen, was der Greifer hält: Dann entscheidet das Tor vor der Fahrt."""
+    if motion.gripper_motion(geom) != "magnet" or not motion.printer_block(geom, printer).get("door"):
+        return None
+    for steps in (seq_new, seq_next):
+        holds = False
+        for st in steps:
+            t, op = st.get("type"), step_op(st, kind_of)
+            if (st.get("condition") or {}).get("check"):
+                if op in ("grab", "grab_magazine", "eject"):
+                    holds = False
+                    continue
+            if op in ("grab", "grab_magazine", "eject"):
+                holds = True
+            elif op in ("place", "load", "store") or t == "klipper_gcode" or (t == "macro" and not op and str(
+                    st.get("value") or "").strip().upper() not in ("OTTOEJECT_HOME", "PARK_OTTOEJECT")):
+                holds = False
+            elif holds and op in ("open_door", "close_door") \
+                    and (t == "app_op" or motion.op_uses_gcode(geom, op, printer)) \
+                    and not motion.op_override(geom, op, printer):
+                return "Tür öffnen" if op == "open_door" else "Tür schließen"
+    return None
 
 
 def bed_homed_under_print(cycle: list, kind_of):

@@ -21,6 +21,16 @@ function _pydanticItem(x) {
   return where ? `${where}: ${tr(x.msg || '')}` : tr(x.msg || '')
 }
 
+// Feste Ablehnungen mit eingesetzten Zahlen: erst zerlegen, dann die Vorlage übersetzen.
+function _trDetail(d) {
+  let m
+  if ((m = d.match(/^Fach (\S+): Bis dicht darunter reicht der Druck aus Fach (\S+), der Greifer passt nicht dazwischen — ein höheres Fach nehmen$/)))
+    return tr('Fach {0}: Bis dicht darunter reicht der Druck aus Fach {1}, der Greifer passt nicht dazwischen — ein höheres Fach nehmen', m[1], m[2])
+  if ((m = d.match(/^Regal (\d+): Der Arm hebt beim Holen zu hoch an, die Platte stieße an die darüber \(Kalibrierung, „Platte aufnehmen“\)$/)))
+    return tr('Regal {0}: Der Arm hebt beim Holen zu hoch an, die Platte stieße an die darüber (Kalibrierung, „Platte aufnehmen“)', m[1])
+  return tr(d)
+}
+
 export function apiError(e, fallback) {
   if (!e) return fallback ?? tr('Unbekannter Fehler')
   const res = e.response
@@ -35,7 +45,7 @@ export function apiError(e, fallback) {
   if (typeof d === 'string' && d) {
     if (d === 'FREMDE_HERKUNFT') return tr('Anfrage abgelehnt: Sie kam nicht von der Printloom-Oberfläche')
     if (d === 'DATEI_UNLESBAR') return tr('Eine Datendatei ist unlesbar — System → Datenspeicher')
-    return tr(d)
+    return _trDetail(d)
   }
   if (Array.isArray(d) && d.length) return d.map(_pydanticItem).join(' · ')
   if (d && typeof d === 'object') {

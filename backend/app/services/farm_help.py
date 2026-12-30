@@ -124,9 +124,13 @@ CLASSES = {
         "Nach einem Abbruch geht es weiter wie bei „Druck fehlgeschlagen“ eingestellt.",
         _RESUME_STOP),
     "slot_blocked": (
-        "Kein Platz über dem Ablagefach",
+        "Kein Platz am Ablagefach",
         "Das genannte Fach räumen und im Regal auf leer stellen, dann fortsetzen.",
         ("open_rack",) + _RESUME_STOP),
+    "grab_lift": (
+        "Der Arm hebt beim Holen zu hoch an",
+        "In der Kalibrierung „Platte aufnehmen“ niedriger einlernen, dann fortsetzen.",
+        _RESUME_STOP),
     "all_deferred": (
         "Alle Jobs warten",
         "Passende Spule einlegen oder Fächer räumen. Die Farm prüft alle 30 Sekunden neu.",

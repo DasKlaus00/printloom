@@ -48,6 +48,10 @@ export const slotForRow = (rackData, row, spr) => (isCompact(rackData) ? row + 1
  *  (rack_logic.compact_plate_source: die unterste des höchsten Regals). */
 export const compactPlateSource = (rackData) => rackData?.next_plate ?? null
 
+/** Sind leere Platten eingetragen, an die der Arm gerade nicht kommt (rack_logic.compact_tight)? */
+export const compactPlatesOutOfReach = (rackData) =>
+  !compactPlateSource(rackData) && (rackData?.empty_plates ?? []).length > 0
+
 /** Wo `count` neu eingelegte leere Platten liegen — wie im Backend
  *  (rack_logic.compact_fill_order): letztes Regal ab Fach 1 (oben), dann das davor. */
 export function compactPlannedPlates(nr, spr, count) {
@@ -89,7 +93,7 @@ export function compactPlanFrom(rack) {
 
 /** Sollen die leeren Platten neu ab Fach 1 markiert werden? Nur, wenn sich ihre Zahl oder
  *  die Regalzahl geändert hat. Sonst liegen sie, wo sie gespeichert sind: Nach fünf
- *  geholten Platten sind Fach 1–5 leer, und dorthin griffe der Arm. `baseNr` = Regalzahl
+ *  geholten Platten sind die untersten Fächer leer, und dorthin griffe der Arm. `baseNr` = Regalzahl
  *  beim Öffnen: Nach einem halben Speichern steht im Regal schon die neue. */
 export function compactNeedsRemark(rack, nr, plates, baseNr = rack?.num_racks) {
   if (!isCompact(rack)) return true
@@ -108,6 +112,11 @@ export function armPitchMatches(geometry, nr, pitch) {
 
 /** Höhe des untersten Fachs, wenn Fach 1 (oben) auf `firstZ` liegt. */
 export const compactBottomZ = (firstZ, spr, pitch) => firstZ - (Math.max(1, +spr || 1) - 1) * pitch
+
+/** Tiefster Punkt, den der Arm anfährt: unterstes Fach samt Absenken zum Lösen. Ohne
+ *  bekannte Z-Grenze (compactReach = null) zählt nur die Fachhöhe. */
+export const compactLowestZ = (geo, firstZ, spr, pitch) =>
+  compactBottomZ(firstZ, spr, pitch) - (compactReach(geo, pitch, spr)?.release ?? 0)
 
 /** Wie viele Fächer erreicht der Arm in Z? Über Fach 1 braucht er den Hub beim Holen
  *  und Einlegen (compact_lift_mm), unter dem untersten Fach das Absenken zum Lösen

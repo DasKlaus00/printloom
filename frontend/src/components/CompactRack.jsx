@@ -8,7 +8,7 @@ import HoldButton from './HoldButton'
 import GlideTabs from './GlideTabs'
 import { rackSaveError } from '../services/rackForm'
 import { SLOT_Z_EXTRA, COMPACT_DEFAULT_SLOTS } from '../services/hardware'
-import { compactPlateSource, compactBottomZ, compactReach, compactPlannedPlates, plateRanges,
+import { compactPlateSource, compactPlatesOutOfReach, compactLowestZ, compactBottomZ, compactReach, compactPlannedPlates, plateRanges,
          compactPlanFrom, compactNeedsRemark, armPitchMatches, COMPACT_PLAN_DEFAULTS } from '../services/rackUtils'
 import TeachIn from './TeachIn'
 import Icon from './Icon'
@@ -229,7 +229,7 @@ function Station({ id, nrLabel, title, text, value, warn, blocked, open, done, b
 }
 
 /* ── Teil 2: Einmessen und Testen (Setup-Schritt „Einmessen") ───────────── */
-export function CompactRackMeasure() {
+export function CompactRackMeasure({ onMoved }) {
   const { tr } = useLanguage()
   const [geo, setGeo]     = useState(null)
   const [rack, setRack]   = useState(null)
@@ -268,6 +268,7 @@ export function CompactRackMeasure() {
   const tooMany = !!reach && !reach.ok && z1 + reach.lift <= reach.zmax
                   && z1 >= (reach.maxSlots - 1) * pitch + reach.release
   const bz      = Math.round(bottomZ * 10) / 10
+  const lowZ    = compactLowestZ(geo, z1, spr, pitch)
 
   const patch = async (fn, stationId, okText) => {
     setErr(''); setMsg(''); setBusy(true)
@@ -353,7 +354,7 @@ export function CompactRackMeasure() {
       setMsg(res?.data?.running ? tr('Arm fährt noch — warten, bis er steht') : op === 'grab'
         ? tr('✓ Platte aus Regal {0} Fach {1} geholt — sie hängt jetzt am Greifer.', r, s)
         : tr('✓ Platte in Regal {0} Fach {1} abgelegt. Lege sie nach dem Test von Hand zurück in ihr Fach.', r, s))
-    } catch (e) { setErr(apiError(e, tr('Fehler'))) } finally { setBusy(false) }
+    } catch (e) { setErr(apiError(e, tr('Fehler'))) } finally { setBusy(false); onMoved?.() }
   }
 
   const st = (id) => ({ open: open === id, done: !!done[id], busy, tr,
@@ -397,7 +398,9 @@ export function CompactRackMeasure() {
       <Station {...st('top')} id="top" nrLabel="1" title={tr('Regal {0} · Fach 1 (oben)', m)}
         text={tr('Greifer auf Fachhöhe ganz unter die Platte in Fach 1, dem obersten Fach, fahren — so tief, wie er beim Holen hineinfährt.')}
         value={`X ${rm.x ?? '—'} · Y ${rm.y_engage ?? '—'} · Z ${rm.first_z ?? '—'}`}
-        warn={!Number.isFinite(bottomZ) || topOk ? ''
+        warn={!Number.isFinite(lowZ) || lowZ >= 0 ? ''
+          : topOk
+            ? tr('Unter Fach {0} fehlt der Weg zum Absenken: Das Fach liegt bei Z {1} mm, zum Lösen geht es noch {2} mm tiefer.', spr, bz, reach.release)
           : tooMany
             ? tr('Fach 1 passt, aber Fach {0} läge bei Z {1} mm — der Arm erreicht nur {2} Fächer (siehe oben).', spr, bz, reach.maxSlots)
             : tr('Diese Höhe passt nicht zu Fach 1 oben: Fach {0} läge bei Z {1} mm. Bitte Fach 1 (oben) neu einmessen.', spr, bz)}>
@@ -448,7 +451,9 @@ export function CompactRackMeasure() {
             targetKey={src ? `grab-${src[0]}-${src[1]}` : 'grab'}
             hint={src ? tr('Der Arm holt die unterste leere Platte aus Regal {0} Fach {1}.', src[0], src[1]) : ''}
             onConfirm={() => runTest('grab', src[0], src[1])}>
-            {src ? tr('Leere Platte holen (Regal {0} · Fach {1})', src[0], src[1]) : tr('Keine leere Platte eingetragen')}
+            {src ? tr('Leere Platte holen (Regal {0} · Fach {1})', src[0], src[1])
+              : compactPlatesOutOfReach(rack) ? tr('Leere Platten nicht erreichbar: darunter ist zu wenig Platz')
+              : tr('Keine leere Platte eingetragen')}
           </HoldButton>
           <HoldButton short disabled={busy || !geo.compact_entry_mm} className="btn btn-primary btn-sm"
             targetKey="store-1-1"

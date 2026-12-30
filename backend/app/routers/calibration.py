@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.db.database import get_db
 from app.routers import control
 from app.services import calibration as cal
-from app.services import geometry_check, geometry_store, rack_store, storage
+from app.services import geometry_check, geometry_store, rack_store, start_checks, storage
 from app.services import ottoeject_motion as motion
 from app.services.geometry_check import problem
 
@@ -109,11 +109,22 @@ def _assert_gripper_empty() -> None:
     if grund:
         raise HTTPException(409, grund)
     if (autofarm._farm.get("arm") or {}).get("holding", "none") != "none":
-        raise HTTPException(409, "Am Greifer hängt eine Platte oder es ist unklar, ob er leer ist. "
-                                 "Erst auf der Auto-Farm-Seite klären, dann testen.")
-    if autofarm._farm.get("_hand_plate"):
-        raise HTTPException(409, "Zuletzt wurde von Hand eine Platte gegriffen. Nachsehen: Ist der Greifer "
-                                 "leer, „Greifer ist leer“ tippen, sonst erst ablegen oder abnehmen.")
+        raise HTTPException(409, autofarm.GRIPPER_UNCLEAR)
+    autofarm.refuse_forward_with_plate()
+
+
+async def _leave_first(db: Session, g: dict, pos: dict, empty: bool = False) -> dict:
+    """Steckt der Arm im Fach: erst die Platte absetzen und gerade herausfahren, als eigene Fahrt.
+    Dann steht fest, dass der Greifer leer ist, bevor die lange Fahrt beginnt. → Lage danach"""
+    from app.routers import autofarm
+    lowered = cal.leave_slot(g, pos)
+    if not lowered:
+        return pos
+    down, back = cal.sets_down(g, pos), motion.travel_y(g, pos["y"] if empty else None)
+    running = await _run(db, "\n".join([*cal.HEAD, *lowered, f"G1 Y{motion._n(back)} F3000", "M400"]))
+    if down and not running:
+        autofarm.set_hand_plate(False)
+    return {**pos, "y": back, "z": float(lowered[0].split()[1][1:])}
 
 
 async def _run(db: Session, script: str, kind: str | None = None, slot: str | None = None,
@@ -138,10 +149,13 @@ async def goto(request: dict, db: Session = Depends(get_db)):
         raise HTTPException(400, "Unbekannter Messpunkt")
     if request.get("empty") is True:
         _assert_gripper_empty()
+    from app.routers import autofarm
     g = control._load_geometry()
+    magnet, inside = motion.gripper_motion(g) == "magnet", request.get("inside") is True
     pos = await _arm_position(db)
+    empty = magnet and autofarm.gripper_empty_known()
     try:
-        script = cal.goto_script(g, key, inside=request.get("inside") is True, **w)
+        script = cal.goto_script(g, key, inside=inside, empty_y=pos["y"] if empty else None, **w)
     except cal.CalibrationError as e:
         raise _refuse(e.problem)
     _check_script(g, script, "approach" if key in cal.RACK_POINTS else "move_to_printer", w)
@@ -150,24 +164,34 @@ async def goto(request: dict, db: Session = Depends(get_db)):
         await control._assert_printer_free(db, block.get("device_id"), zuordnen=True)
     # Erst nach der Prüfung davorsetzen: Sie gilt dem Ziel, nicht dem Verlassen des Fachs.
     try:
-        script = "\n".join([*cal.HEAD, *cal.leave_slot(g, pos), script])
+        lowered, down = cal.leave_slot(g, pos), cal.sets_down(g, pos)
     except cal.CalibrationError as e:
         raise _refuse(e.problem)
     if request.get("empty") is True:
         _assert_gripper_empty()          # während der Abfragen kann sich das geändert haben
+    if empty or (magnet and key != "move" and not down):
+        autofarm.refuse_forward_with_plate()       # auch, wenn sich der Stand inzwischen geändert hat
+    await _leave_first(db, g, pos, empty)
     running = await _run(db, script)
+    script = "\n".join([*cal.HEAD, *lowered, script])
+    if inside and magnet:
+        autofarm.set_hand_plate(True)              # der Greifer berührt dort die Platte
     return {"success": True, "script": script, "running": running}
 
 
 @router.post("/retract")
 async def retract(db: Session = Depends(get_db)):
     """Arm gerade aus Fach oder Drucker zurückziehen; eine Platte bleibt im Fach liegen."""
+    from app.routers import autofarm
     pos = await _arm_position(db)
+    g = control._load_geometry()
     try:
-        script = cal.retract_script(control._load_geometry(), pos)
+        script, down = cal.retract_script(g, pos), cal.sets_down(g, pos)
     except cal.CalibrationError as e:
         raise _refuse(e.problem)
     running = await _run(db, script)
+    if down and not running:
+        autofarm.set_hand_plate(False)
     return {"success": True, "script": script, "running": running}
 
 
@@ -175,28 +199,46 @@ async def retract(db: Session = Depends(get_db)):
 async def step(request: dict, db: Session = Depends(get_db)):
     """Einen Schritt des Kompakt-Ablaufs fahren. Body: {op, index, rack, slot}"""
     w, index, op = _where(request), _int(request, "index", 0), str(request.get("op") or "")
+    from app.routers import autofarm
     g = control._load_geometry()
     pos = await _arm_position(db)
+    empty = autofarm.gripper_empty_known()
     try:
-        script, point = cal.step_script(g, op, w["rack"], w["slot"], index, pos)
+        script, point = cal.step_script(g, op, w["rack"], w["slot"], index, pos, empty=empty)
+        down = index == 0 and cal.sets_down(g, pos)
     except cal.CalibrationError as e:
         raise _refuse(e.problem)
     except ValueError as e:
         raise HTTPException(400, str(e))
     _check_script(g, script, op, w)
+    # Zum Holen fährt nur der leere Arm vor. Der erste Schritt fährt zurück, quer und dann vor,
+    # auch wenn der Arm gerade weiter vorn steht.
+    if op == "grab" and not down and point["id"] in ("travel", "front", "in") \
+            and (index == 0 or empty or point["y"] > pos["y"] + cal.STEP_TOL_MM):
+        autofarm.refuse_forward_with_plate()
+    if op == "grab" and point["id"] == "lift":
+        text = start_checks.grab_problem(g, control._rack_config(), op, w["rack"], w["slot"])
+        if text:
+            raise HTTPException(409, text)
     # Beim Ablegen ist die Platte erst nach dem Herausfahren vom Greifer. Der letzte Schritt
     # allein genügt nicht: Vor dem Einlernen des Einlege-Punkts endet der Ablauf vor dem Regal.
-    running = await _run(db, script, op if op == "grab" or point["id"] == "leave" else None,
+    if index == 0:
+        danach = await _leave_first(db, g, pos, empty and op == "grab")
+        ganz, script = script, cal.step_script(g, op, w["rack"], w["slot"], 0, danach, empty=empty)[0]
+    takes = op == "grab" and point["id"] in ("lift", "out")
+    running = await _run(db, script, op if takes or point["id"] == "leave" else None,
                          f"{w['rack']}-{w['slot']}", stores=op == "store" and point["id"] != "carry")
-    return {"success": True, "script": script, "running": running, "step": point["id"]}
+    return {"success": True, "script": ganz if index == 0 else script, "running": running, "step": point["id"]}
 
 
 @router.post("/gripper-empty")
 async def gripper_empty():
     """Jemand hat nachgesehen: Von der Handfahrt hängt nichts mehr am Greifer. Ändert nichts
-    an dem, was die Farm über Greifer und Bett weiß."""
+    an dem, was die Farm über Greifer und Bett weiß: Ihr Greif-Tor fragt weiter nach."""
     from app.routers import autofarm
     autofarm.set_hand_plate(False)
+    if (autofarm._farm.get("arm") or {}).get("holding") == "unknown":
+        autofarm._farm["_arm_was_empty"] = True          # für weitere Handfahrten in der Pause
     return {"success": True}
 
 

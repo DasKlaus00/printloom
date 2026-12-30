@@ -419,6 +419,16 @@ def _needs_teach(g: dict, rack: int, slot: int) -> bool:
 
 
 def leave_slot(g: dict, pos: dict) -> list[str]:
+    return _leave(g, pos)[0]
+
+
+def sets_down(g: dict, pos: dict) -> bool:
+    """Liegt die Platte nach leave_slot sicher im Fach? Nur, wenn der Magnet weit genug unter die
+    Auflage kommt (nicht auf Z 0 gekürzt, nicht zu knapp eingelernt) und deren Höhe bekannt ist."""
+    return _leave(g, pos)[1]
+
+
+def _leave(g: dict, pos: dict) -> tuple:
     """Steckt der Arm im Kompakt-Regal, erst unter die Platte absenken.
 
     Beim Einmessen berührt der Greifer die Platte von unten, dann hält der Magnet sie.
@@ -426,19 +436,19 @@ def leave_slot(g: dict, pos: dict) -> list[str]:
     den Halter (Simulation, 29.12.2026). Abgesenkt wird nur so weit, wie der Arm auch beim
     Holen unter der Platte hineinfährt: Dort ist sicher Platz bis zum Fach darunter."""
     if not motion.any_compact(g) or motion.gripper_motion(g) != "magnet" or pos["y"] <= TRAVEL_Y_MM:
-        return []
+        return [], False
     rack = min(motion.real_racks(g), key=lambda r: abs(motion.slot_position(g, r, 1)[0] - pos["x"]))
     if not _compact(g, rack):
-        return []
+        return [], False
     if abs(motion.slot_position(g, rack, 1)[0] - pos["x"]) > RACK_X_TOL_MM:
-        return []                        # vor dem Drucker
+        return [], False                        # vor dem Drucker
     p = motion._clean_compact_path(g.get("compact_path") or {})
     if estimated_z(g, rack, 1) is None:
         z, tief = pos["z"], p["grab_below"]
         rests = [motion.slot_position(g, rack, s)[2] for s in range(1, _slots(g, rack) + 1)]
         unten = max((r for r in rests if r - tief <= z), default=None)
         if unten is None:
-            return []                    # unter dem untersten Fach
+            return [], False                    # unter dem untersten Fach
         oben = min((r for r in rests if r > unten), default=None)
         if z > unten + LOADED_ABOVE_MM:
             # Zwischen zwei Fächern: angehoben mit Platte, oder gelöst und leer? Absenken träfe
@@ -452,12 +462,16 @@ def leave_slot(g: dict, pos: dict) -> list[str]:
                     "Der Arm steht zwischen zwei Fächern, eine Platte könnte noch am Greifer hängen. "
                     "Erst mit Z in kleinen Schritten knapp unter die Platte fahren, dann zurückziehen."))
             if geloest:
-                return []
+                return [], False
         low = unten - tief
+        frei = unten - max(0.0, low)
     else:
-        low = pos["z"] - p["grab_below"]  # Fachhöhe unbekannt: von hier aus
+        low, frei = pos["z"] - p["grab_below"], 0.0      # Fachhöhe unbekannt: von hier aus
     low = max(0.0, low)
-    return [f"G1 Z{motion._n(low)} F300", "M400"] if low < pos["z"] - .05 else []
+    if low >= pos["z"] - .05:
+        return [], False
+    return ([f"G1 Z{motion._n(low)} F300", "M400"],
+            frei >= min(p["store_release"], motion.MAGNET_RELEASE_MM) > 0)
 
 
 def retract_script(g: dict, pos: dict) -> str:
@@ -466,8 +480,9 @@ def retract_script(g: dict, pos: dict) -> str:
 
 
 def goto_script(g: dict, key: str, rack: int = 1, slot: int = 1, printer: str = "",
-                inside: bool = False) -> str:
+                inside: bool = False, empty_y=None) -> str:
     """Anfahren: erst zurück, dann quer und hoch, dann gerade vor — nie schräg.
+    `empty_y`: Y des sicher leeren Arms, dann nur so weit zurück wie nötig (motion.travel_y).
     `inside` = bis auf den gespeicherten Punkt, sonst nur davor."""
     if key in PATH_POINTS:
         raise CalibrationError(problem("path_by_step", "error",
@@ -483,14 +498,14 @@ def goto_script(g: dict, key: str, rack: int = 1, slot: int = 1, printer: str = 
         _travel, clear, _back = motion._magnet_y(g)
         front = min(TRAVEL_Y_MM, y_in - clear)
         if not inside:
-            return "\n".join([*HEAD, *motion.safe_travel(g, x, z), f"G1 Y{motion._n(front)} F3000", "M400"])
+            return "\n".join([*HEAD, *motion.safe_travel(g, x, z, empty_y, front), f"G1 Y{motion._n(front)} F3000", "M400"])
         if _needs_teach(g, rack, slot):
             raise CalibrationError(problem("rack_not_taught", "error",
                                            "Regal {0} ist noch nicht eingemessen", [rack]))
         low = z
         if _compact(g, rack):
             low = z - motion._clean_compact_path(g.get("compact_path") or {})["grab_below"]
-        return "\n".join([*HEAD, *motion.safe_travel(g, x, low), f"G1 Y{motion._n(front)} F3000", "M400",
+        return "\n".join([*HEAD, *motion.safe_travel(g, x, low, empty_y, front), f"G1 Y{motion._n(front)} F3000", "M400",
                           f"G1 Y{motion._n(y_in)} F600", "M400", f"G1 Z{motion._n(z)} F300", "M400"])
     check_printer(g, printer)
     pos = target(g, key, printer=printer)
@@ -501,7 +516,11 @@ def goto_script(g: dict, key: str, rack: int = 1, slot: int = 1, printer: str = 
     if pos is None:
         # Noch kein eigener Punkt: vor die Auswurf-Position, von dort aus justieren.
         pos, inside = target(g, "eject", printer=printer), False
-    lines = [*HEAD, *motion.safe_travel(g, pos["x"], pos["z"])]
+    # Vor der Tür geht es ganz zurück: Sie kann offen stehen, der Arm führe von der Seite dagegen.
+    front = max(0, target(g, "eject", printer=printer)["y"] - motion.MAGNET_EJECT_APPROACH_Y_MM)
+    if key.startswith("door_") or not motion.printer_block(g, printer or None).get("enclosed"):
+        empty_y = None
+    lines = [*HEAD, *motion.safe_travel(g, pos["x"], pos["z"], empty_y, front)]
     if key == "move":
         return "\n".join(lines)
     if key.startswith("door_"):
@@ -512,7 +531,8 @@ def goto_script(g: dict, key: str, rack: int = 1, slot: int = 1, printer: str = 
     return "\n".join(lines)
 
 
-def step_script(g: dict, op: str, rack: int, slot: int, index: int, pos: dict) -> tuple[str, dict]:
+def step_script(g: dict, op: str, rack: int, slot: int, index: int, pos: dict,
+                empty: bool = False) -> tuple[str, dict]:
     """EIN Schritt des eingelernten Ablaufs → (G-code, Fahrpunkt).
 
     Gefahren wird nur, wenn der Arm auf den übrigen Achsen schon am Punkt steht. So kann
@@ -535,7 +555,7 @@ def step_script(g: dict, op: str, rack: int, slot: int, index: int, pos: dict) -
     w = points[index]
     if index == 0:
         z = w["z"] if w["z"] is not None else points[1]["z"]
-        return "\n".join([*HEAD, *leave_slot(g, pos), *motion.safe_travel(g, w["x"], z),
+        return "\n".join([*HEAD, *leave_slot(g, pos), *motion.safe_travel(g, w["x"], z, pos["y"] if empty and op == "grab" else None, w["y"]),
                           f"G1 Y{motion._n(w['y'])} F3000", "M400"]), w
     off = [a.upper() for a in ("x", "y", "z")
            if a not in w["axes"] and w[a] is not None and abs(pos[a] - w[a]) > STEP_TOL_MM]

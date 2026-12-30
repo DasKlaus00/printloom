@@ -280,17 +280,18 @@ def store_slot(data: dict, height_mm: float, taken=None) -> str | None:
     # physisch belegt, obwohl ihr Status „free" ist. Das Kompakt-Regal erkennt sie an der
     # Marke selbst: Dort zählen sie als leere Platten, sonst rückte der Abstand falsch.
     full = taken | reserved_source_slots(data)
-    for r in rack_numbers(data):
-        if not takes_prints(data, r):
-            continue
-        view = rack_cfg(data, r)
-        if is_compact(view):
-            s = _compact_target(view, r, height_mm, taken - {"1-0"})
-            hit = f"{r}-{s}" if s else None
-        else:
-            hit = _original_target(view, r, height_mm, full)
-        if hit:
-            return hit
+    for under in (False, True):         # unter leere Platten erst, wenn sonst nirgends Platz ist
+        for r in rack_numbers(data):
+            if not takes_prints(data, r):
+                continue
+            view = rack_cfg(data, r)
+            if is_compact(view):
+                s = _compact_target(view, r, height_mm, taken - {"1-0"}, under)
+                hit = f"{r}-{s}" if s else None
+            else:
+                hit = None if under else _original_target(view, r, height_mm, full)
+            if hit:
+                return hit
     return None
 
 
@@ -350,7 +351,7 @@ def uses_marks(data: dict) -> bool:
 
 def marked_empty_plates(data: dict) -> list:
     """Fächer mit markierter Leerplatte als [(rack, slot), …] — Regal aufsteigend,
-    Fach ABSTEIGEND (oberstes zuerst = Greif-Reihenfolge)."""
+    Fach ABSTEIGEND (beim Original-Regal die Greif-Reihenfolge; Kompakt: compact_plate_source)."""
     out = []
     for key, slot in ((data or {}).get("slots") or {}).items():
         if not isinstance(slot, dict) or not slot.get("empty_plate"):
@@ -606,12 +607,21 @@ def _height(fach: int, spr: int) -> int:
 _fach = _height
 
 
-def _compact_target(data: dict, rack: int, height_mm, taken) -> int | None:
+def _compact_target(data: dict, rack: int, height_mm, taken, under: bool = False) -> int | None:
     """Ablagefach (Fachnummer, 1 = oben) in EINEM Regal oder None. Gerechnet wird
-    mit der Höhe s (1 = unten), siehe Abschnittskopf."""
+    mit der Höhe s (1 = unten), siehe Abschnittskopf. `under`: nur der Platz unter den leeren
+    Platten; danach fragt der Aufrufer erst, wenn kein Regal sonst Platz hat."""
     span = compact_span(height_mm, data)
     spr = int((data or {}).get("slots_per_rack") or DEFAULT_COMPACT_SLOTS)
     states = {s: _compact_state(data, rack, _fach(s, spr), taken) for s in range(1, spr + 1)}
+    if under:
+        # Mit einem freien Fach dazwischen: Gegriffen wird immer die unterste, und der Greifer
+        # fährt darunter hinein. Nur mit bekannter Höhe.
+        used = [t for t, st in states.items() if st != "free"]
+        if not stored_height(height_mm) or not used or states[min(used)] != "empty":
+            return None
+        s = _room_at(states, min(used) - 1 - span, span, spr)
+        return _fach(s, spr) if s else None
     stored = [s for s, st in states.items() if st == "stored"]
     if stored:
         s = min(stored) - span                # direkt unter den untersten Druck
@@ -620,12 +630,6 @@ def _compact_target(data: dict, rack: int, height_mm, taken) -> int | None:
     else:
         s = spr - span + 1                    # oben zu: muss in die Fächer passen
     s = _room_at(states, s, span, spr)
-    if s is None and stored_height(height_mm):
-        # Unter die leeren Platten, mit einem freien Fach dazwischen: Gegriffen wird immer die
-        # unterste, und der Greifer fährt darunter hinein. Nur mit bekannter Höhe.
-        used = [t for t, st in states.items() if st != "free"]
-        if used and states[min(used)] == "empty":
-            s = _room_at(states, min(used) - 1 - span, span, spr)
     return _fach(s, spr) if s else None
 
 
@@ -648,14 +652,28 @@ def _room_at(states: dict, s: int, span: int, spr: int) -> int | None:
 
 def compact_store_slot(data: dict, height_mm, taken=None) -> str | None:
     """Ablagefach im Kompakt-Regal: Regal 1 zuerst, von oben nach unten."""
-    for r in rack_numbers(data):
-        view = rack_cfg(data, r)
-        if is_mixed(data) and not (is_compact(view) and takes_prints(data, r)):
-            continue
-        s = _compact_target(view, r, height_mm, taken or set())
-        if s:
-            return f"{r}-{s}"
+    for under in (False, True):
+        for r in rack_numbers(data):
+            view = rack_cfg(data, r)
+            if is_mixed(data) and not (is_compact(view) and takes_prints(data, r)):
+                continue
+            s = _compact_target(view, r, height_mm, taken or set(), under)
+            if s:
+                return f"{r}-{s}"
     return None
+
+
+def compact_store_blocked(data: dict, rack: int, fach: int, height_mm) -> str | None:
+    """Liegt inzwischen etwas, wo der Arm beim Einlagern Platz braucht? → Fach-ID oder None.
+    Reserviert wird bei Druckbeginn. Über dem Druck zählt seine Höhe. Das freie Fach bis zur
+    leeren Platte braucht erst deren Griff, und den lässt compact_pickable dann aus; hier hielte
+    die Farm sonst mit dem Druck am Greifer an. Darunter: Der Magnet senkt sich beim Lösen."""
+    slots = (data or {}).get("slots") or {}
+    top = fach - compact_span(height_mm, data) + 1
+    for f in range(fach - 1, max(0, top - 1), -1):
+        if slot_has_plate(rack, f, slots):
+            return f"{rack}-{f}"
+    return f"{rack}-{fach + 1}" if slot_has_plate(rack, fach + 1, slots) else None
 
 
 def compact_storable(height_mm, data: dict) -> dict:
@@ -678,12 +696,31 @@ def compact_pickable(data: dict) -> list:
     """Leere Platten im Kompakt-Regal, unter die der Arm fahren kann → [(Regal, Fach), …].
 
     Reicht ein Druck bis ins Fach darunter, geht es nicht: Der Greifer taucht samt seiner eigenen
-    Dicke unter die Platte und träfe den Druck. Ist der heraus, zählt sie wieder mit."""
+    Dicke unter die Platte und träfe den Druck. Ist der heraus, zählt sie wieder mit. Auch ein
+    gesperrtes Fach darunter zählt als belegt: Was dort liegt, weiß niemand. Kommt der Arm an die
+    unterste eines Stapels nicht heran, bleiben auch die direkt darüber liegen: Gegriffen wird von
+    unten, und zwischen zwei Platten führe er sonst dicht über die untere."""
     marks = marked_empty_plates(data)
     if is_mixed(data):
         marks = [m for m in marks if _compact_supply(data, m[0])]
     tight = compact_covered(data, gap=1)
-    return [(r, s) for r, s in marks if f"{r}-{s}" not in tight]
+    free = set()
+    for r, s in sorted(marks, reverse=True):
+        if f"{r}-{s}" in tight or _compact_state(data, r, s + 1, None) == "stored":
+            continue
+        if (r, s + 1) in marks and (r, s + 1) not in free:
+            continue
+        free.add((r, s))
+    return [m for m in marks if m in free]
+
+
+def compact_tight(data: dict) -> list:
+    """Leere Platten im Kompakt-Regal, an die der Arm gerade nicht kommt."""
+    if not is_mixed(data) and not is_compact(data):
+        return []
+    free = compact_pickable(data)
+    return [m for m in marked_empty_plates(data) if m not in free
+            and (not is_mixed(data) or _compact_supply(data, m[0]))]
 
 
 def compact_plate_source(data: dict) -> tuple | None:

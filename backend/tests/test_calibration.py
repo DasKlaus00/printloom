@@ -457,6 +457,9 @@ def anlage(tmp_path, monkeypatch):
     monkeypatch.setattr(control, "_assert_printer_free", free)
     monkeypatch.setattr(control, "_klipper", lambda *_a, **_k: None)
     monkeypatch.setattr(autofarm, "motion_owner", lambda *a, **k: st.get("owner"))
+    # Der Greifer-Merker sperrt Fahrten nach vorn: Er darf nicht in den nächsten Test wandern.
+    monkeypatch.setitem(autofarm._farm, "_hand_plate", False)
+    monkeypatch.setitem(autofarm._farm, "arm", {"holding": "none"})
     return st
 
 
@@ -522,7 +525,9 @@ async def test_api_in_den_drucker_nur_wenn_frei(anlage):
     await api.goto({"key": "rack"}, None)
     assert "checked" not in anlage
     await api.goto({"key": "eject", "inside": True}, None)
-    assert anlage["checked"] and len(anlage["sent"]) == 2
+    # Der Arm steht im Fach: Erst fährt er mit einer eigenen Fahrt heraus, dann zum Ziel.
+    assert anlage["checked"] and len(anlage["sent"]) == 4
+    assert all("G1 X" not in s for s in anlage["sent"][::2])
 
 
 ECHTER_BESITZER = __import__("app.routers.autofarm", fromlist=["x"]).motion_owner
@@ -546,7 +551,7 @@ async def test_schnelltest_nur_mit_leerem_greifer(anlage, monkeypatch, lage):
     monkeypatch.setitem(af._farm, "paused", False)
     monkeypatch.setitem(af._farm, "arm", {"holding": "none"})
     await api.goto({"key": "rack", "empty": True}, None)
-    assert len(anlage["sent"]) == 1
+    assert len(anlage["sent"]) == 2                  # aus dem Fach heraus, dann vor das Regal
 
 
 @pytest.fixture
@@ -582,8 +587,14 @@ async def test_schnelltest_nach_griff_von_hand_erst_nach_bestaetigung(anlage, mo
     with pytest.raises(HTTPException) as e:
         await api.goto({"key": "rack", "empty": True}, None)
     assert e.value.status_code == 409 and not anlage["sent"]
-    await api.goto({"key": "rack"}, None)            # gewöhnliches Anfahren bleibt möglich
+    # Seit der festen Sperre auch das gewöhnliche Anfahren: Es endet vorn, vor dem Regal.
+    with pytest.raises(HTTPException) as e:
+        await api.goto({"key": "rack"}, None)
+    assert e.value.status_code == 409 and not anlage["sent"]
+    await api.retract(None)                          # zurück geht immer
+    assert len(anlage["sent"]) == 1
     await api.gripper_empty()
+    anlage["pos"][1] = 5.0
     await api.goto({"key": "rack", "empty": True}, None)
     assert len(anlage["sent"]) == 2
 
@@ -594,7 +605,7 @@ async def test_ablegen_in_schritten_gilt_erst_nach_dem_letzten(anlage, monkeypat
     if not motion.is_compact(g):
         pytest.skip("nur Kompakt-Regal")
     ids, gesperrt = ["carry", "drop", "leave"], []
-    monkeypatch.setattr(cal, "step_script", lambda *a: ("G1 Y10", {"id": ids[a[4]]}))
+    monkeypatch.setattr(cal, "step_script", lambda *a, **k: ("G1 Y10", {"id": ids[a[4]], "y": 10}))
 
     async def senden(db, script, kind=None, slot=None, stores=False):
         if stores:
@@ -602,11 +613,15 @@ async def test_ablegen_in_schritten_gilt_erst_nach_dem_letzten(anlage, monkeypat
         kinds.append(kind)
         return script, False
     monkeypatch.setattr(control, "_send_script", senden)
+    anlage["pos"][1] = 5.0                          # vor dem Regal, sonst führe er erst heraus
     for i in range(3):
         await api.step({"op": "store", "index": i, "rack": 1, "slot": 1}, None)
     assert gesperrt == [["1-1"], ["1-1"]]           # schon, sobald die Platte ins Fach ragt
-    await api.step({"op": "grab", "index": 0, "rack": 1, "slot": 1}, None)
-    assert kinds == [None, None, "store", "grab"]
+    # Gegriffen ist erst ab dem Anheben: Die Schritte davor melden nichts, der Arm ist noch leer.
+    ids[:] = ["in", "lift", "out"]
+    for i in range(3):
+        await api.step({"op": "grab", "index": i, "rack": 1, "slot": 1}, None)
+    assert kinds == [None, None, "store", None, "grab", "grab"]
 
 
 @run

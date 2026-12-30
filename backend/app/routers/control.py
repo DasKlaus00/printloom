@@ -20,7 +20,7 @@ from app.models.models import Device, PrinterType
 from app.schemas.schemas import MacroExecutionRequest, MacroExecutionResponse
 from app.services import geometry_check as _geometry_check
 from app.services import ottoeject_motion as _motion
-from app.services import printer_guard, printer_link, rack_logic, rack_store
+from app.services import printer_guard, printer_link, rack_logic, rack_store, start_checks
 from app.services import storage as _storage
 
 logger = logging.getLogger(__name__)
@@ -117,7 +117,7 @@ def _klipper(db: Session, bewegt: bool = False, greift: bool = True, faehrt: boo
             autofarm.mark_position_unknown("Handfahrt während Pause")
             # Und ob die Hand eine Platte geholt oder abgelegt hat, weiß Printloom
             # nicht: Greifer „unbekannt", das Greif-Tor fragt vor dem nächsten Griff.
-            autofarm.gripper_uncertain()
+            autofarm.note_pause_move()
         elif greift and not autofarm._farm.get("running"):
             # Gestoppt mit Platte: Nach der Handfahrt stimmt „leer aus Fach X" nicht mehr
             # sicher, „Zurücklegen" darf darauf nicht fahren.
@@ -270,6 +270,35 @@ def _store_slots(script: str) -> list:
     return out
 
 
+# Mit einer Platte am Magnet-Greifer erlaubt: Dort fährt der Arm erst am Ziel vor oder gar nicht.
+LOADED_KINDS = ("store", "place", "load", "move_to_printer", "move", "home", "speed")
+
+
+def _is_magnet() -> bool:
+    return _motion.gripper_motion(_load_geometry()) == "magnet"
+
+
+# Zeilen, die mit einer Platte unbedenklich sind (Fahrten prüft Y). Alles andere kann vorfahren.
+_LOADED_LINE = re.compile(r"G[0-4]|G2[18]|G9[01]|M\d+|OTTOEJECT_HOME|FIRMWARE_RESTART|RESTART|RESPOND|STATUS|"
+                          r"SET_(?!KINEMATIC_POSITION)\w+")
+
+
+def _assert_free_way(kinds, script: str = "") -> None:
+    """Hält der Magnet-Greifer (vielleicht) eine Platte, fährt er von Hand nur zum Ablegen, zum
+    Einlegen oder zurück. `script`: eigener G-code oder Macro. Dort zählt jede Zeile, auch Y nach
+    einer erlaubten Operation, und ein unbekannter Befehl gilt als Fahrt nach vorn."""
+    from app.routers import autofarm
+    if autofarm.gripper_empty_known() or not _is_magnet():
+        return
+    if any(k not in LOADED_KINDS for k in kinds if k):
+        autofarm.refuse_forward_with_plate()
+    if any(not autofarm._macro_kind(n) and not _LOADED_LINE.fullmatch(n) for n in _command_names(script)):
+        autofarm.refuse_forward_with_plate()
+    if (any(a == "y" and v > JOG_LOADED_Y_MM for a, v in _geometry_check.script_coords(script))
+            or _geometry_check.script_relative(script) and re.search(r"Y\s*\+?[.\d]", script, re.IGNORECASE)):
+        autofarm.refuse_forward_with_plate()
+
+
 async def _send_script(db: Session, script: str, kind: Optional[str] = None,
                        slot: Optional[str] = None, stores: bool = False) -> tuple:
     """Script an den OTTOeject (Notaus-Sperre, RACK=-Spiegelung) → (gesendet, läuft).
@@ -307,9 +336,10 @@ async def execute_macro(request: MacroExecutionRequest, db: Session = Depends(ge
     if request.macro_name in BAMBU_PRINTER_MACROS:
         await _assert_printer_free(db, types=(PrinterType.BAMBU_LAB,))
     from app.routers import autofarm
+    kinds = [autofarm._macro_kind(request.macro_name)]
+    _assert_free_way(kinds, request.macro_name)
     klipper = _klipper(db, bewegt=True)
     stand = autofarm.hand_moves()
-    kinds = [autofarm._macro_kind(request.macro_name)]
     autofarm.hand_plate(kinds)
     if "store" in kinds:
         autofarm.hand_store(_store_slots(request.macro_name))
@@ -588,7 +618,13 @@ async def send_klipper_gcode(request: dict, db: Session = Depends(get_db)):
     if not gcode:
         raise HTTPException(400, "Kein GCode angegeben")
     await _guard_gcode_macros(db, gcode)
+    from app.routers import autofarm
+    names = _command_names(gcode)
+    _assert_free_way([autofarm._macro_kind(n) for n in names], gcode)
     gcode, running = await _send_script(db, gcode)
+    if _is_magnet() and any(a == "y" and v > JOG_FREE_Y_MM for a, v in _geometry_check.script_coords(gcode)) \
+            and not any(autofarm._macro_kind(n) for n in names):
+        autofarm.set_hand_plate(True)          # im Fach oder Drucker genügt eine Berührung (wie beim Jog)
     return {"success": True, "gcode": gcode, "running": running}
 
 
@@ -804,6 +840,9 @@ async def jog_ottoeject(request: dict, db: Session = Depends(get_db)):
     if abs(delta) > 100:
         raise HTTPException(400, "Einzelschritt beim Einmessen ist auf 100 mm begrenzt")
 
+    from app.routers import autofarm
+    magnet = _is_magnet()
+    loaded = bool(request.get("loaded")) or (magnet and not autofarm.gripper_empty_known())
     klipper = _klipper(db, bewegt=True, greift=axis == "y")
 
     # Ist-Position lesen — ohne sie wüssten wir das Ziel nicht und könnten es nicht prüfen.
@@ -845,7 +884,7 @@ async def jog_ottoeject(request: dict, db: Session = Depends(get_db)):
             raise HTTPException(409, JOG_BIG_NEEDS_ROOM)
         if axis == "y" and target > JOG_FREE_Y_MM and target > current:
             raise HTTPException(409, JOG_BIG_FORWARD)
-        if axis == "y" and request.get("loaded") and target > JOG_LOADED_Y_MM and target > current:
+        if axis == "y" and loaded and target > JOG_LOADED_Y_MM and target > current:
             raise HTTPException(409, JOG_BIG_LOADED)
     schnell = 3000 if abs(delta) > JOG_NEAR_MM else 1500
     try:
@@ -856,10 +895,42 @@ async def jog_ottoeject(request: dict, db: Session = Depends(get_db)):
     # Noch einmal prüfen und zählen: Während der Positionsabfrage kann die Farm gestartet, der
     # Notaus ausgelöst oder „Home“ losgeschickt worden sein.
     db.expire_all()
+    leer = magnet and autofarm.gripper_empty_known()
     klipper = _klipper(db, bewegt=True, greift=axis == "y")
+    if (magnet and not leer and not loaded and axis == "y" and abs(delta) > JOG_NEAR_MM
+            and target > JOG_LOADED_Y_MM and target > current):
+        raise HTTPException(409, JOG_BIG_LOADED)
+    if magnet and not (leer and axis == "y" and delta < 0) \
+            and not _in_front(pos, homed, target if axis == "y" else None):
+        # Im Fach oder Drucker genügt eine Berührung, dann hält der Magnet eine Platte. Fährt der
+        # leere Arm nur gerade zurück (so steht er nach jedem Ablegen), berührt er nichts mehr.
+        autofarm.set_hand_plate(True)
     running = await _fire_moonraker_script(f"{_base(klipper)}/printer/gcode/script", script)
     return {"success": True, "axis": axis, "from": round(current, 3), "to": target,
-            "running": running}
+            "running": running, "hand_plate": bool(autofarm._farm.get("_hand_plate"))}
+
+
+def _in_front(pos: list, homed: str, target_y) -> bool:
+    """Bleibt der Arm bei diesem Schritt vor Regal und Drucker? Unbekannt heißt nein."""
+    try:
+        y = float(pos[1])
+    except (IndexError, TypeError, ValueError):
+        return False
+    return "y" in homed and y <= JOG_FREE_Y_MM and (target_y is None or target_y <= JOG_FREE_Y_MM)
+
+
+async def _empty_y(db: Session, op: str, geom: dict):
+    """Y des Arms für „Vor Drucker fahren“ und „Fach anfahren“, wenn er sicher leer ist, sonst
+    None: Dann zieht er sich erst ganz zurück."""
+    from app.routers import autofarm
+    if op.lower() not in ("move_to_printer", "move", "approach") or not autofarm.gripper_empty_known() \
+            or _motion.gripper_motion(geom) != "magnet":
+        return None
+    try:
+        th = await _toolhead(_klipper(db))
+        return float(th["position"][1]) if "y" in str(th.get("homed_axes") or "").lower() else None
+    except (HTTPException, KeyError, IndexError, TypeError, ValueError):
+        return None
 
 
 @router.post("/ottoeject/op")
@@ -877,6 +948,11 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
         raise HTTPException(400, "Keine Operation angegeben")
     rack, slot = _whole(request, "rack"), _whole(request, "slot")
     geom = _geometry_from_request(request)
+    _assert_free_way([_motion.canon_op(op)])
+    if _motion.canon_op(op) in ("grab", "grab_magazine"):
+        text = start_checks.grab_problem(_motion.merge_defaults(geom), _rack_config(), _motion.canon_op(op), rack, slot)
+        if text:
+            raise HTTPException(409, text)
     try:
         script = _motion.build_op(
             geom, op,
@@ -885,6 +961,7 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
             nolift=request.get("nolift"),
             check=not request.get("force"),
             printer=request.get("printer"),
+            empty_y=await _empty_y(db, op, geom),
         )
     except (_geometry_check.GeometryError, ValueError) as e:
         # Bewegung würde die Achse verlassen → NICHT senden. Klipper würde sie mitten
@@ -898,6 +975,7 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
         await _assert_printer_free(db, block.get("device_id"), zuordnen=True)
     # Falls ein gcode_override ein Geräte-Macro mit RACK=… aufruft: Nummer spiegeln.
     from app.routers import autofarm
+    _assert_free_way([_motion.canon_op(op)])           # während der Abfragen kann sich das geändert haben
     stand = autofarm.hand_moves() + 1                  # _send_script zählt diese Fahrt mit
     script, running = await _send_script(
         db, script, _motion.canon_op(op),
