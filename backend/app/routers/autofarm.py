@@ -21,6 +21,7 @@ from typing import Annotated, List, Literal, Optional
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, StrictBool, field_validator
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.db.database import SessionLocal
 from app.models.models import Device, PrinterType, UploadedFile
@@ -1985,6 +1986,11 @@ def _arm_base() -> Optional[str]:
     db = SessionLocal()
     try:
         klipper = db.query(Device).filter(Device.device_type == PrinterType.KLIPPER).first()
+    except SQLAlchemyError as e:
+        # Kein Grund, die Farm zu beenden: Jede Sendestelle liest das Gerät selbst und prüft.
+        logger.warning(f"Arm device not readable: {type(e).__name__}")
+        return None
+    else:
         # Ohne Port gibt es keine Adresse, an der etwas stehen könnte.
         port = getattr(klipper, "port", None)
         return f"http://{klipper.ip_address}:{port}" if port else None
