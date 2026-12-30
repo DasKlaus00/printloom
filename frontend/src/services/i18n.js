@@ -3429,6 +3429,7 @@ const EN_STRINGS = {
   "„Speichern“ kann die Änderung überschreiben: besser neu laden.": "“Save” may overwrite that change: better reload.",
   "„Speichern“ schreibt jetzt nur die Felder, die du geändert hast.": "“Save” now writes only the fields you changed.",
   "Unbekannt, ob die Fahrt richtig zu Ende ging. Bitte nachsehen, wo die Platte ist. Ist der Greifer leer, hier bestätigen.": "Unknown whether the move finished properly. Please check where the plate is. If the gripper is empty, confirm here.",
+  "Das genannte Fach räumen und im Regal auf leer stellen, dann fortsetzen. Oder den Druck herausnehmen und bestätigen.": "Clear the slot named here and set it to empty in the rack, then resume. Or take the print out and confirm.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

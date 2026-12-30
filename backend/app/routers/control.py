@@ -290,8 +290,10 @@ async def _arm_still(klipper: Device) -> bool:
     """Steht der Arm sicher? Eine Fahrt „läuft noch“, wenn die Antwort auf sie nicht
     abgewartet wurde; dann ist die gemeldete Position mitten aus ihr. M400 geht in Klipper
     erst durch, wenn jedes Script davor abgearbeitet ist und der Arm steht (es bewegt
-    nichts); zusätzlich muss motion_report Tempo 0 melden. Alles andere heißt nein."""
+    nichts); zusätzlich muss motion_report Tempo 0 melden. Alles andere heißt nein, auch ein
+    Arm, den ein anderes Printloom steuert: Dem wird nichts geschickt."""
     try:
+        await arm_owner.require(_base(klipper))
         async with httpx.AsyncClient(timeout=_STILL_TIMEOUT_S) as client:
             r = await client.post(f"{_base(klipper)}/printer/gcode/script", json={"script": "M400"})
         if r.status_code != 200:
@@ -303,7 +305,7 @@ async def _arm_still(klipper: Device) -> bool:
             if again:           # genau einmal nachlesen
                 await asyncio.sleep(_STILL_RECHECK_S)
         return False
-    except (HTTPException, httpx.HTTPError, AttributeError, KeyError, TypeError, ValueError):
+    except (arm_owner.ArmRefused, HTTPException, httpx.HTTPError, AttributeError, KeyError, TypeError, ValueError):
         return False
 
 
@@ -343,6 +345,7 @@ async def _reset_accel_first(db: Session) -> None:
     except HTTPException:
         return
     before = _before_restore()
+    await _assert_arm_ours(_base(klipper), lenient=True)
     try:
         await arm_accel.restore(f"{_base(klipper)}/printer/gcode/script")
     except arm_accel.NotRestored as e:
@@ -1526,7 +1529,7 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
     geom = _geometry_from_request(request)
     _assert_free_way([_motion.canon_op(op)])
     if _motion.canon_op(op) in ("grab", "grab_magazine"):
-        text = start_checks.grab_problem(_motion.merge_defaults(geom), _rack_config(), _motion.canon_op(op), rack, slot)
+        text = start_checks.grab_problem(_motion.merge_defaults(geom), _rack_config(), _motion.canon_op(op), rack, slot, removable=set())
         if text:
             raise HTTPException(409, text)
     elif _motion.canon_op(op) == "store" and rack and slot:

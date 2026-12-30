@@ -132,6 +132,14 @@ def settle(data: dict, key: str) -> None:
             HOLDS.pop(mark.get("token"), None)
 
 
+def settled_copy(data: dict, key: str) -> dict:
+    """Wie `settle`, aber nur zum Prüfen: eine Kopie, die Frist läuft weiter."""
+    shown = copy.deepcopy(data)
+    if TAKEN in (shown.get("slots") or {}).get(key, {}):
+        _finish_taken(shown, key)
+    return shown
+
+
 def booked(data: dict) -> dict:
     """Das Regal, wie der Mensch es sieht: Entnommenes ist schon frei. Nur zum Anzeigen,
     nie für eine Fahrt und nie zum Speichern."""

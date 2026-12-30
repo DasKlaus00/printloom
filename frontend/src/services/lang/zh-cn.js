@@ -3067,4 +3067,5 @@ export default {
   "„Speichern“ kann die Änderung überschreiben: besser neu laden.": "“保存”可能会覆盖该更改：建议重新加载。",
   "„Speichern“ schreibt jetzt nur die Felder, die du geändert hast.": "“保存”现在只写入你改过的字段。",
   "Unbekannt, ob die Fahrt richtig zu Ende ging. Bitte nachsehen, wo die Platte ist. Ist der Greifer leer, hier bestätigen.": "无法确定移动是否正常完成。请查看板子在哪里。如果夹爪是空的，请在此确认。",
+  "Das genannte Fach räumen und im Regal auf leer stellen, dann fortsetzen. Oder den Druck herausnehmen und bestätigen.": "请清空所示格位并在货架中将其设为空，然后继续。或者取出打印件并确认。",
 }
