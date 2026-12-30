@@ -370,16 +370,32 @@ def test_direktdruck_auf_anderem_drucker_nimmt_das_uebernehmen_nicht_weg(farm):
     lauf(ablauf())
 
 
-def test_fremder_druck_waehrend_der_filament_pause(farm, monkeypatch):
-    """In einer langen Pause desselben Jobs druckt jemand am Gerät: Vor dem Einlegen fällt es auf."""
+@pytest.mark.parametrize("wann", ["vor dem Holen", "vor dem Homing", "auf die eingelegte Platte"])
+def test_fremder_druck_waehrend_der_filament_pause(farm, monkeypatch, wann):
+    """In einer langen Pause desselben Jobs druckt jemand am Gerät. Das muss auffallen, bevor das
+    Homing das Bett hebt, der Arm einlegt oder der Job auf den fremden Druck druckt."""
     regal(farm)
     jobs(1)
     status_mit(farm)
-    echt = af._ensure_ams_ready
-    einmal = []
+    echt, starten = af._ensure_ams_ready, farm.start
+    einmal, homings = [], []
+
+    def start_(name):
+        if name != af.HOMING_NAME:
+            return starten(name)
+        homings.append(farm.bett)
+        farm.drucker = {"state": "FINISH", "polls": 0, "name": name, "seit": af._time.time() + 6000}
+        return True
+    farm.start = start_
+    if wann == "vor dem Homing":
+        storage.write_json(af.SEQ_PATH, {
+            "schema_version": af.SEQ_SCHEMA_VERSION, "seq_next": farm_simulator.NEXT,
+            "seq_new": [{"type": "send_homing_file", "label": "Homing", "value": "", "seconds": 1},
+                        *farm_simulator.NEW]})
+        monkeypatch.setattr(af, "HOMING_3MF_PATH", str(farm.tmp / "homing.3mf"))
 
     async def pause(*a):
-        if not einmal:
+        if not einmal and (af._farm["bed"] == "plate" or wann != "auf die eingelegte Platte"):
             einmal.append(1)
             farm.drucker = {"state": "FINISH", "polls": 0, "name": "vom_display.3mf",
                             "seit": af._time.time() + 5000}
@@ -400,7 +416,68 @@ def test_fremder_druck_waehrend_der_filament_pause(farm, monkeypatch):
             assert await bis(fertig)
             await farm_simulator.ende(c)
     lauf(ablauf())
-    assert farm.verstoesse == []
+    assert farm.verstoesse == [] and homings == ([None] if wann == "vor dem Homing" else [])
+
+
+def test_direktdruck_auf_zweitem_drucker_loescht_den_fertigen_druck_im_ersten_nicht(farm):
+    """Farm steht, auf Drucker 1 liegt noch ein fertiger Druck. Der Direktdruck auf Drucker 3
+    darf diese Buchung nicht übernehmen: „leer“ gälte sonst Drucker 1."""
+    from app.routers import printer
+    db = farm.Session()
+    db.add(Device(id=3, name="X1C 2", device_type=PrinterType.BAMBU_LAB, model="x1c", ip_address="127.0.0.1",
+                  port=8883, serial_number="00M00A000000003", access_code="12345678", is_active=True))
+    db.commit()
+    geraet = {i: db.query(Device).filter(Device.id == i).first() for i in (1, 3)}
+    af._farm["bambu_id"] = 1
+    af.note_bed_print(geraet[1], "fertig.3mf", 50.0)
+    af._set_bed("printed")
+    zurueck = printer._book_direct_print(geraet[3], "anderer.3mf", 20.0)
+    assert af._farm["bed"] == "printed" and af._farm["bed_print"]["device_id"] == 1
+    assert af._farm["_other_beds"] == [3]
+    zurueck()                                              # Drucker 3 lehnt ab
+    assert af._farm["bed"] == "printed" and af._farm["_other_beds"] == []
+    af._farm["recovery"] = af._load_recovery()
+
+    async def ablauf():
+        async with api() as c:
+            assert (await c.get("/api/autofarm/recovery")).json()["printer"] == geraet[1].name
+    lauf(ablauf())
+
+
+def test_ohne_ausgangskennung_wird_einmal_nachgefragt(farm):
+    """Beim Farmstart kam kein ganzer Bericht: Dann ist jeder Druck unbekannt, nicht jeder bekannt."""
+    geraet = type("D", (), {"id": 1, "device_type": PrinterType.BAMBU_LAB})()
+    farm.status_hook = lambda d: {"gcode_state": "FINISH", "subtask_name": "x.3mf", "gcode_start_time": "9"}
+    af._farm.update(running=True, _run_device=geraet, _known_run=(None, None), _own_files=[])
+    assert asyncio.run(af._foreign_print(geraet)) is True
+    af._note_run()                                         # Bett als leer bestätigt
+    assert asyncio.run(af._foreign_print(geraet)) is False
+
+
+def test_dieselbe_datei_spaeter_am_display_ist_ein_fremder_druck(farm):
+    geraet = type("D", (), {"id": 1, "device_type": PrinterType.BAMBU_LAB})()
+    lage = {"start": "9"}
+    farm.status_hook = lambda d: {"gcode_state": "FINISH", "subtask_name": "x.3mf", "gcode_start_time": lage["start"]}
+    af._farm.update(running=True, _run_device=geraet, _known_run=([1, "a.3mf", 5.0], (0, 1)), _own_files=["x.3mf"])
+    assert asyncio.run(af._foreign_print(geraet)) is False      # eben von der Farm gesendet
+    af._note_run()
+    lage["start"] = "9000"
+    assert asyncio.run(af._foreign_print(geraet)) is True
+
+
+def test_pause_der_ki_wirkt_sofort_und_ohne_antwort_bleibt_sie(farm, monkeypatch):
+    """Die Farm hält, bevor der Drucker antwortet. Antwortet er nicht, hebt die KI sie nicht auf."""
+    gesehen = []
+    monkeypatch.setattr(af.printer_guard, "live_state", lambda d, **k: gesehen.append(af._farm["paused"]))
+    af._farm.update(running=True, paused=False, bambu_id=1)
+
+    async def ablauf():
+        async with api() as c:
+            assert (await c.post("/api/autofarm/pause", json={"paused": True, "by": "ai"})).status_code == 200
+            assert (await c.post("/api/autofarm/pause", json={"paused": False, "by": "ai"})).status_code == 409
+        af._farm["running"] = False
+    lauf(ablauf())
+    assert gesehen == [True] and af._farm["paused"]
 
 
 @pytest.mark.parametrize("vorher,jetzt,verbindung,fremd", [

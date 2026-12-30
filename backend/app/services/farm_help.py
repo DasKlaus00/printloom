@@ -213,6 +213,6 @@ def help_for(cls: Optional[str], context: Optional[dict] = None) -> Optional[dic
             continue
         out.append(a)
     note = ctx.get("note") if "return_plate" in actions else None
-    if cls in BY_HAND and "confirm_bed_empty" in out:
-        note = ctx.get("door_note")
+    if ctx.get("door_note") and "confirm_bed_empty" in out:
+        note = ctx["door_note"]
     return {"class": cls, "title": title, "fix": fix, "note": note, "actions": out}

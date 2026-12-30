@@ -209,8 +209,9 @@ in `TOOLS` (`services/mcp_tools.py`):
   allein beweist das nicht, denn einen Druck vom Display bucht Printloom nie. `plate_after` merkt sich
   deshalb, welcher Druck der letzte war, bevor die Platte hineinkam.
 - Die laufende Farm merkt sich den letzten Druck, den der Drucker nannte (`_known_run`). Meldet er vor
-  dem nächsten Job oder direkt vor dem Einlegen einen fremden, gilt das Bett als belegt
-  (`_foreign_print`). Ohne vollständigen Bericht hält sie an. Bei gestoppter Farm greift das nicht.
+  dem Homing, Einlegen oder Senden einen fremden, gilt das Bett als belegt (`_foreign_print`, geprüft in
+  `_printer_gate`). Lag schon eine Platte darin, beginnt der Job neu. Ohne vollständigen Bericht hält die
+  Farm an. Bei gestoppter Farm und bei Druckern, die keine `gcode_start_time` melden, greift das nicht.
 - `bed` gehört zu EINEM Drucker. Ein Direktdruck auf einem anderen steht in `_other_beds` (überlebt den
   Neustart): Ein Farmstart auf diesem Drucker fragt erst nach dem Bett, die Übernahme eines Laufs auf
   dem ersten bleibt möglich.

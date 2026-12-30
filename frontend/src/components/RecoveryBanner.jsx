@@ -114,7 +114,7 @@ export default function RecoveryBanner({ onDismissed, reloadKey, hidden = false 
     return (
       <div className="rounded-xl border border-amber-700/70 bg-amber-950/30 px-4 py-2 flex flex-wrap items-center gap-3">
         <span className="text-[12px] text-amber-300 flex-1">
-          <Icon name="hand" /> {[h.armFull && tr(h.arm.key, ...h.arm.args), h.bedFull && tr(h.bed.key, ...h.bed.args)].filter(Boolean).join(' · ')}
+          <Icon name="hand" /> {[h.armFull && tr(h.arm.key, ...h.arm.args), h.bedFull && tr(h.bed.key, ...h.bed.args), h.bedFull && rec.printer].filter(Boolean).join(' · ')}
         </span>
         {adoptBtn}
         {confirmBtn}
@@ -146,6 +146,7 @@ export default function RecoveryBanner({ onDismissed, reloadKey, hidden = false 
           </p>
           <p className={`text-[12px] font-medium ${h.bedFull ? 'text-amber-300' : 'text-surface-300'}`}>
             {h.bedFull ? <><Icon name="hand" />{' '}</> : '✓ '}{tr(h.bed.key, ...h.bed.args)}
+            {h.bedFull && rec.printer ? ` · ${tr('Drucker')}: ${rec.printer}` : ''}
           </p>
           {rec.slot_hint && <p className="text-[12px] text-amber-300">{trFarmText(rec.slot_hint)}</p>}
           {rec.can_adopt && (
