@@ -320,6 +320,7 @@ export const autofarmService = {
   saveSequences: (data, revision) => api.put('/autofarm/sequences', data,
     { headers: revision ? { 'If-Match': revision } : {} }),
   // Voraussichtliches Fach und Herkunft der leeren Platte je Job der Warteschlange
+  stepTimes:     ()      => api.get('/autofarm/step-times'),
   forecast:      (order, spools) => api.get('/autofarm/forecast', { params: {
     ...(order?.length ? { order: order.join(',') } : {}), ...(spools ? { spools: true } : {}) } }),   // liest nur
   // Trockenlauf: Sequenz durchspielen, ohne etwas zu senden

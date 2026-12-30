@@ -6,6 +6,7 @@ New jobs can be enqueued at any time via POST /enqueue.
 The loop idles when the queue is empty and picks up new jobs automatically.
 """
 import asyncio
+import contextvars
 import json
 import logging
 import math
@@ -37,7 +38,7 @@ from app.services import (bed_check, crash_check, end_height, farm_help, forecas
 from app.services import geometry_check as _geometry_check
 from app.services import ottoeject_motion as _motion
 from app.services import rack_logic as _rack_logic
-from app.services import arm_accel, sequence_steps, start_checks
+from app.services import arm_accel, sequence_steps, start_checks, step_times
 from app.services import stress_test as _stress_service
 from app.services.bambu_ftp import BambuFTP
 from app.services.rack_logic import (
@@ -199,6 +200,8 @@ def _live_settings(s: dict) -> dict:
         "operating_schedule":      _operating_schedule(s),
         "operating_tz":            str(s.get("timezone", "") or ""),
         "exact_color_only":        bool(s.get("exact_color_only", False)),
+        # Nur ein ausdrückliches Ja: Stände ohne den Schlüssel fahren wie bisher nacheinander.
+        "door_bed_parallel":       s.get("door_bed_parallel") is True,
         # Bis v1.1.33 kamen diese drei nur über den Start-Aufruf herein und blieben
         # für den GANZEN Lauf eingefroren — „AMS verwenden" auszuschalten wirkte erst
         # nach Stopp und Neustart der Farm.
@@ -273,6 +276,7 @@ async def _job_filament_g(job: dict):
 
 
 def _record_failure(error_msg: str = ""):
+    step_times.abort()               # auch ein Fehler zwischen zwei Schritten bricht den Wechsel ab
     s = _read_stats()
     s["total_jobs"]  = s.get("total_jobs", 0) + 1
     s["failed_jobs"] = s.get("failed_jobs", 0) + 1
@@ -1769,6 +1773,10 @@ _arm_holder: Optional[str] = None      # wer den Arm gerade hat (für die Anzeig
 _arm_waiting: list = []                # wer wartet (Reihenfolge = Warteschlange)
 
 
+# Läuft gerade eine Arm-Fahrt der Arm-Kette einer ∥-Gruppe? Nur _run_group setzt das.
+_arm_drive: contextvars.ContextVar = contextvars.ContextVar("arm_drive", default=None)
+
+
 class arm_access:
     """`async with arm_access("printer-1", "Auswerfen"):` — belegt den Arm.
 
@@ -1785,6 +1793,9 @@ class arm_access:
             _arm_waiting.append(self.who)
             _log(f"⏳ {self.who} wartet auf den OTTOeject (belegt von {_arm_holder})", en=f"⏳ {self.who} waits for the OTTOeject (held by {_arm_holder})")
         await _arm_lock.acquire()
+        self._drive = _arm_drive.get()
+        if self._drive is not None:
+            self._drive["busy"] += 1          # ab hier gilt die Fahrt als begonnen
         if self.who in _arm_waiting:
             _arm_waiting.remove(self.who)
         _arm_holder = self.who
@@ -1792,6 +1803,8 @@ class arm_access:
 
     async def __aexit__(self, *exc):
         global _arm_holder
+        if self._drive is not None:
+            self._drive["busy"] -= 1
         _arm_holder = None
         _arm_lock.release()
         return False
@@ -3392,6 +3405,7 @@ async def _wait_operating_window():
     if _now_in_operating_window():
         return
     shown = None
+    _farm["_waits_for_window"] = True
     try:
         while not _farm["stopping"] and not _now_in_operating_window():
             nxt = _next_operating_start()
@@ -3404,6 +3418,7 @@ async def _wait_operating_window():
             await asyncio.sleep(5)
             _refresh_live_settings()     # Zeiten geändert oder ausgeschaltet
     finally:
+        _farm["_waits_for_window"] = False
         if (_farm.get("error") or "").startswith("Außerhalb der Betriebszeit"):
             _clear_error()
     if not _farm["stopping"]:
@@ -3551,13 +3566,16 @@ async def _end_prep(task: Optional[asyncio.Task]) -> None:
 
 async def _run_prep(steps: list, slot: str, device: Device):
     _farm["_prep_stop"] = _farm["_prep_moves"] = False
+    _farm["_prep_incomplete"] = True      # bis alle Schritte ohne Fehler durch sind
     try:
-        await _prep_steps(steps, slot, device)
+        _farm["_prep_incomplete"] = not await _prep_steps(steps, slot, device)
     finally:
         _farm["_prep_moves"] = False
 
 
-async def _prep_steps(steps: list, slot: str, device: Device):
+async def _prep_steps(steps: list, slot: str, device: Device) -> bool:
+    """→ True, wenn jeder Schritt ohne Fehler lief."""
+    complete = True
     rack_num, slot_num = _slot_vars(slot)
     # Vorstart greift nie (prep_allowed): Quelle nur, falls ein Schritt sie nennt.
     stack_rack, stack_slot = _stack_vars_lazy(" ".join(str(st.get("value") or "") for st in steps))
@@ -3567,7 +3585,7 @@ async def _prep_steps(steps: list, slot: str, device: Device):
         _farm["_prep_moves"] = False
         await _sleep_while_paused()
         if _farm["stopping"] or _farm.get("_prep_stop"):
-            return
+            return False
         val = _subst(step.get("value"), rack_num, slot_num, stack_rack, stack_slot)
         try:
             t = step.get("type", "")
@@ -3592,6 +3610,7 @@ async def _prep_steps(steps: list, slot: str, device: Device):
                     await _do_macro(_motion.build_op(geom, op, rack=rk, slot=sl,
                                                      printer=_farm_printer(geom)))
                 else:
+                    complete = False
                     _log(f"Warnung Vorstart: unbekannte Printloom-Op {op!r}", en=f"Warning pre-start: unknown Printloom op {op!r}")
             elif t == "gcode":
                 await _do_bambu_gcode(val, device)
@@ -3604,8 +3623,10 @@ async def _prep_steps(steps: list, slot: str, device: Device):
             _log("⏱ Vorstart-Bewegung hängt — keine weiteren Vorstart-Fahrten", en="⏱ Pre-start move hangs — no further pre-start moves")
             raise
         except Exception as e:
+            complete = False
             _log(f"Warnung Vorstart: {e}", en=f'Warning pre-start: "{e}"')
     _log("⚡ Vorstart fertig.", en="⚡ Pre-start done.")
+    return complete
 
 
 async def _stop_print_for_skip() -> None:
@@ -5336,7 +5357,10 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
 
     elif t == "wait_print":
         _log("[⏳] Warte auf Druckende…", en="[⏳] Waiting for the print to finish…")
+        _farm["_prep_incomplete"] = False
         prep_started = await _wait_print(job, device, poll_sec, min_min, prep_steps, fail_steps)
+        if _farm.get("running"):
+            step_times.begin(_waiting_for_people)    # vor dem nachgeholten Vorstart
         if not prep_started and prep_steps:
             _log("Vorstart-Fallback…", en="Pre-start fallback…")
             await _run_prep(prep_steps, job["slot"], device)
@@ -5658,50 +5682,108 @@ async def _run_step_checked(st: dict, job: dict, device: Device, use_ams: bool, 
       Bis v1.1.45 liefen sie als ValueError an der Job-Behandlung vorbei und beendeten
       die ganze Farm."""
     label = st.get("label") or st.get("type") or "?"
-    try:
-        await _exec_step(st, job, device, use_ams, poll_sec, min_min, prep_steps, fail_steps)
-    except (_MoveTimeout, _RestartJob, _TakenByHand, _EjectRecovered, _PlateSwapped,
-            asyncio.CancelledError):
-        raise
-    except RuntimeError as e:
-        if str(e) == "Gestoppt" or not st.get("optional"):
+    done = False
+    with step_times.step(st):
+        try:
+            await _exec_step(st, job, device, use_ams, poll_sec, min_min, prep_steps, fail_steps)
+            done = True
+        except (_MoveTimeout, _RestartJob, _TakenByHand, _EjectRecovered, _PlateSwapped,
+                asyncio.CancelledError):
             raise
-        _log(f"⚠ '{label}' fehlgeschlagen (optional) — als fertig gewertet", en=f"⚠ '{label}' failed (optional) — counted as done")
-    except (ValueError, TypeError, KeyError) as e:
-        raise RuntimeError(f"Schritt '{label}': ungültiger Wert ({e})") from e
+        except RuntimeError as e:
+            if str(e) == "Gestoppt" or not st.get("optional"):
+                raise
+            _log(f"⚠ '{label}' fehlgeschlagen (optional) — als fertig gewertet", en=f"⚠ '{label}' failed (optional) — counted as done")
+        except (ValueError, TypeError, KeyError) as e:
+            raise RuntimeError(f"Schritt '{label}': ungültiger Wert ({e})") from e
+    if done and st.get("type") == "send_file":
+        step_times.print_started()
+
+
+def _waiting_for_people() -> bool:
+    """Pause, leere Warteschlange, zurückgestellte Jobs, Betriebszeit: keine Zeit des Wechsels."""
+    return any(_farm.get(k) for k in ("paused", "idle", "_deferred_waiting", "_waits_for_window"))
 
 
 async def _run_group(group: list, job: dict, device: Device, use_ams: bool, poll_sec: int,
                      min_min: int, prep_steps: list, fail_steps: list) -> None:
     """Eine ∥-Gruppe. Arm-Schritte laufen als EINE Kette in Listenreihenfolge (es gibt
     nur einen Arm), alles andere daneben. Beim ersten Fehler werden die übrigen
-    abgebrochen, bevor der Fehler weitergeht.
+    abgebrochen, bevor der Fehler weitergeht. Eine begonnene Arm-Fahrt aber wird zu Ende
+    abgewartet und gebucht: Der Abbruch hielte nur das Warten an, der Arm führe weiter,
+    und niemand wüsste danach, ob die Tür offen ist. Weitere Arm-Schritte beginnen nicht.
 
     Bis v1.1.45 liefen alle per gather: „Platte einlegen ∥ Tür schließen" kam in
     beliebiger Reihenfolge an den Arm (mit Referenzfahrt auch „Tür zu" vor dem
     Einlegen), und schlug das Einlegen fehl, schloss die Tür trotzdem."""
     arm = [s for s in group if s.get("type") in sequence_steps.ARM_STEP_TYPES]
     rest = [s for s in group if s.get("type") not in sequence_steps.ARM_STEP_TYPES]
+    drive = {"busy": 0, "stop": False}
+
+    def label(s):
+        return s.get("label") or s.get("type") or "?"
 
     async def arm_chain():
+        _arm_drive.set(drive)
         for s in arm:
+            if drive["stop"]:
+                return
+            drive["label"] = label(s)
             await _run_step_checked(s, job, device, use_ams, poll_sec, min_min, prep_steps, fail_steps)
 
-    tasks = ([asyncio.ensure_future(arm_chain())] if arm else []) + [
-        asyncio.ensure_future(_run_step_checked(s, job, device, use_ams, poll_sec, min_min,
-                                                prep_steps, fail_steps)) for s in rest]
+    arm_task = asyncio.ensure_future(arm_chain()) if arm else None
+    names = {asyncio.ensure_future(_run_step_checked(s, job, device, use_ams, poll_sec, min_min,
+                                                     prep_steps, fail_steps)): label(s) for s in rest}
+    tasks = ([arm_task] if arm else []) + list(names)
     try:
         done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+        failed = next((t for t in done if not t.cancelled() and t.exception() is not None), None)
+        if failed is None:
+            return
+        drive["stop"] = True
+        for t in pending:
+            if t is not arm_task:
+                t.cancel()
+        if arm_task in pending and drive["busy"]:
+            _log(f"⚠ „{names.get(failed, drive.get('label'))}“ abgebrochen: {failed.exception()} — die begonnene "
+                 "Fahrt des OTTOeject wird noch abgewartet",
+                 en=f'⚠ "{names.get(failed, drive.get("label"))}" aborted: "{failed.exception()}" — waiting '
+                    'for the OTTOeject move that already started')
+            # Nach dem Notaus fährt nichts mehr: nicht warten. Eine hängende Fahrt
+            # endet an ihrem Zeitlimit.
+            while not arm_task.done() and drive["busy"] and _farm.get("stop_reason") != "Notaus":
+                await asyncio.wait([arm_task], timeout=0.2)
+        if arm_task is not None and not arm_task.done():
+            arm_task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
     except asyncio.CancelledError:
         for t in tasks:
             t.cancel()
         raise
-    failed = next((t for t in done if not t.cancelled() and t.exception() is not None), None)
-    if failed is not None:
-        for t in pending:
-            t.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
-        raise failed.exception()
+    # Scheitern beide, zählt der Fehler des Arms (er sagt, wo Arm und Platte stehen).
+    errors = [t for t in tasks if not t.cancelled() and t.exception() is not None]
+    main = arm_task if arm_task in errors else failed
+    for t in errors:
+        if t is not main:
+            name = names.get(t, drive.get("label"))
+            _log(f"⚠ Auch „{name}“ ist fehlgeschlagen: {t.exception()}",
+                 en=f'⚠ "{name}" failed as well: "{t.exception()}"')
+    raise main.exception()
+
+
+def _door_bed_pair(first: list, second: list) -> bool:
+    """Dürfen diese zwei aufeinanderfolgenden Gruppen zusammen laufen? Nur je EIN Schritt:
+    „Tür öffnen“ und eine Fahrt, die das Bett sicher senkt. Ein Schritt mit Bedingung bleibt
+    für sich, sie wird am Stand VOR ihm ausgewertet."""
+    if len(first) != 1 or len(second) != 1:
+        return False
+    a, b = first[0], second[0]
+    if any((s.get("condition") or {}).get("check") for s in (a, b)):
+        return False
+    for door, bed in ((a, b), (b, a)):
+        if start_checks.step_op(door, _macro_kind) == "open_door" and end_height.only_lowers_bed(bed):
+            return True
+    return False
 
 
 async def _exec_sequence(steps: list, job: dict, device: Device, use_ams: bool,
@@ -5716,8 +5798,8 @@ async def _exec_sequence(steps: list, job: dict, device: Device, use_ams: bool,
     groups = _group_steps(steps)
 
     gi = 0
+    after_print = False
     while gi < len(groups):
-        group = groups[gi]
         if _farm["stopping"]:
             raise RuntimeError("Gestoppt")
         while _farm["paused"] and not _farm["stopping"]:
@@ -5742,6 +5824,16 @@ async def _exec_sequence(steps: list, job: dict, device: Device, use_ams: bool,
             logger.warning(f"Geometry not loaded: {e}")
             _farm["geometry"] = None
 
+        # Erst hier, mit frischen Einstellungen: Gruppiert wird nur zur Laufzeit, die
+        # gespeicherte Sequenz bleibt wie sie ist.
+        # Die Gruppen enthalten nur noch, was wirklich ansteht (Vorgezogenes hat _split_prep
+        # herausgenommen). Lief der Vorstart nicht fehlerfrei, bleibt es nacheinander.
+        if after_print and _farm.get("door_bed_parallel") and not _farm.get("_prep_incomplete") \
+                and gi + 1 < len(groups) and _door_bed_pair(groups[gi], groups[gi + 1]):
+            groups[gi:gi + 2] = [groups[gi] + groups[gi + 1]]
+            _log("⇉ Tür öffnen und Bett senken laufen gleichzeitig",
+                 en="⇉ Opening the door and lowering the bed at the same time")
+        group = groups[gi]
         label = " + ".join(s.get("label", s.get("type", "?")) for s in group)
         total = len(groups)
         _farm["seq_step_idx"] = gi
@@ -5760,6 +5852,9 @@ async def _exec_sequence(steps: list, job: dict, device: Device, use_ams: bool,
                                     prep_steps, fail_steps)
         else:
             await _run_group(group, job, device, use_ams, poll_sec, min_min, prep_steps, fail_steps)
+
+        step_times.close()
+        after_print = after_print or any(s.get("type") == "wait_print" for s in group)
 
         # Druck ist durch → wurde die Sequenz in der Zwischenzeit geändert, läuft der
         # Rest dieses Zyklus schon nach der neuen Fassung.
@@ -6006,6 +6101,7 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
         job.pop("deferred", None)     # dieser Lauf prüft neu
 
     _farm["_run_device"], _farm["_own_files"] = device, []
+    step_times.reset()
     # Bis der Drucker den letzten Druck sicher nennt, ist jeder unbekannt: lieber einmal nachfragen.
     _farm["_known_run"] = (None, None)
     try:
@@ -6384,6 +6480,7 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
             _release_reserved(cur_slot)
 
     finally:
+        step_times.abort()      # ohne folgenden Druck zählt der Wechsel nicht in den Schnitt
         # Zuerst: Ein offener Neustart-Vermerk würde sonst auch das Parken verhindern.
         _farm.pop("_restart_job", None)
         # Nie abgeholten Homing-Monitor (nowait ohne wait_homing / Abbruch) beenden.
@@ -6529,6 +6626,7 @@ class SettingsPayload(BaseModel):
     operating_hours_enabled: bool = False
     operating_schedule:      List[dict] = []   # 7 Einträge [{enabled,start,end}], Index 0=Mo
     exact_color_only:        bool = False      # nur exakte Farbe drucken, sonst pausieren
+    door_bed_parallel:       bool = False      # Bett senken, während die Tür aufgeht
     # Legacy (vor v1.0.59) — weiterhin akzeptiert für alte Clients/Backups:
     operating_start:         str  = "22:00"
     operating_end:           str  = "06:00"
@@ -8704,6 +8802,11 @@ async def save_sequences(payload: SequencesPayload, request: Request):
     data["schema_version"] = SEQ_SCHEMA_VERSION
     _write_config(SEQ_PATH, data)
     return {"success": True, "revision": storage.etag(data)}
+
+@router.get("/step-times")
+async def get_step_times():
+    """Dauer je Schritt des letzten Plattenwechsels und der Schnitt der letzten zehn."""
+    return step_times.summary()
 
 @router.get("/settings")
 async def get_settings():

@@ -21,6 +21,7 @@ function FarmSettings() {
   const [minPrintMinutes, setMinPrintMinutes] = useState(0)
   const [useAms,          setUseAms]          = useState(true)
   const [exactColorOnly,  setExactColorOnly]  = useState(false)   // 1.4
+  const [doorBed,         setDoorBed]         = useState(false)
   const [connAlarm,       setConnAlarm]       = useState(true)
   const [stallMin,        setStallMin]        = useState(0)
   const [ophEnabled,      setOphEnabled]      = useState(false)         // 2.5 Betriebszeiten
@@ -47,6 +48,7 @@ function FarmSettings() {
         setMinPrintMinutes(r.data.min_print_minutes ?? 0)
         setUseAms(r.data.use_ams ?? true)
         setExactColorOnly(!!r.data.exact_color_only)
+        setDoorBed(r.data.door_bed_parallel === true)
         setConnAlarm(r.data.conn_alarm ?? true)
         setStallMin(r.data.progress_stall_min ?? 0)
         setOphEnabled(r.data.operating_hours_enabled ?? false)
@@ -75,7 +77,7 @@ function FarmSettings() {
     try {
       await autofarmService.saveSettings({
         poll_interval: pollInterval, min_print_minutes: minPrintMinutes, use_ams: useAms,
-        exact_color_only: exactColorOnly,
+        exact_color_only: exactColorOnly, door_bed_parallel: doorBed,
         conn_alarm: connAlarm, progress_stall_min: Math.max(0, Math.round(Number(stallMin) || 0)),
         operating_hours_enabled: ophEnabled, operating_schedule: ophSchedule,
         timezone: tz || browserTz,
@@ -134,6 +136,12 @@ function FarmSettings() {
           <Switch on={exactColorOnly} onChange={setExactColorOnly} label={tr('Nur exakte Farbe drucken')} />
         </label>
       )}
+
+      <label className="flex items-center gap-3 min-h-[44px] cursor-pointer">
+        <span className="text-xs text-surface-400 select-none flex-1">{tr('Bett senken, während die Tür aufgeht')}
+          <span className="block text-[11px] text-surface-700">{tr('Nach dem Druckende laufen „Tür öffnen“ und die Bettfahrt auf mindestens Z200 gleichzeitig, wenn zwischen beiden kein Schritt mehr ansteht (mit ⏱ vorgezogene zählen nicht); im Standard-Zyklus liegen Abkühlen und Homen dazwischen. Noch nicht an deiner Anlage getestet.')}</span></span>
+        <Switch on={doorBed} onChange={setDoorBed} label={tr('Bett senken, während die Tür aufgeht')} />
+      </label>
 
       {/* Watchdog (Roadmap 1.1 / 1.7) */}
       <div className="border-t border-surface-700 pt-3 space-y-2.5">

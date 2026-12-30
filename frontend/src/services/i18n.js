@@ -3176,6 +3176,21 @@ const EN_STRINGS = {
   "Die Beschleunigung des OTTOeject ist noch erhöht und ließ sich nicht zurücksetzen. Keine Fahrt, bis das gelingt: OTTOeject prüfen": "The OTTOeject acceleration is still raised and could not be reset. No move until that works: check the OTTOeject",
   "Der Arm wurde inzwischen von Hand bewegt — es wurde nichts gesendet, bitte noch einmal": "The arm was moved by hand in the meantime — nothing was sent, please try again",
   "Der OTTOeject wurde inzwischen anderweitig belegt — es wurde nichts gesendet": "The OTTOeject was taken by something else in the meantime — nothing was sent",
+  "Bett senken, während die Tür aufgeht": "Lower the bed while the door opens",
+  "Schrittdauer": "Step duration",
+  "Wird geladen…": "Loading…",
+  "Nicht geladen: {0}": "Not loaded: {0}",
+  "Noch kein Plattenwechsel gemessen. Gemessen wird vom Druckende bis zum nächsten Druckstart.": "No plate change measured yet. Timing runs from the end of a print to the start of the next one.",
+  "Letzter Wechsel: {0}": "Last change: {0}",
+  "zusätzlich gewartet: {0}": "waited in addition: {0}",
+  "Noch kein Schnitt: Es wurde noch kein Wechsel abgeschlossen.": "No average yet: no change has been completed.",
+  "Schnitt: {0} (Anzahl Wechsel: {1})": "Average: {0} (number of changes: {1})",
+  "Nicht abgeschlossen: zählt nicht in den Schnitt.": "Not completed: not counted in the average.",
+  "Start nach {0}": "starts after {0}",
+  "zuletzt {0}": "last {0}",
+  "Schnitt —": "average —",
+  "Schnitt {0} (aus {1})": "average {0} (of {1})",
+  "Nach dem Druckende laufen „Tür öffnen“ und die Bettfahrt auf mindestens Z200 gleichzeitig, wenn zwischen beiden kein Schritt mehr ansteht (mit ⏱ vorgezogene zählen nicht); im Standard-Zyklus liegen Abkühlen und Homen dazwischen. Noch nicht an deiner Anlage getestet.": "After the print ends, \"Open door\" and the bed move to at least Z200 run at the same time if no step is left to run between them (steps moved ahead with ⏱ do not count); in the default cycle, cooling and homing sit in between. Not yet tested on your machine.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

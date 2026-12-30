@@ -16,6 +16,16 @@ export function fmtDur(sec) {
   return h ? `${h} h ${m} min` : `${m} min`
 }
 
+/** Kurze Dauer mit Sekunden → '45 s', '1:23 min', ab einer Stunde '1 h 2 min'.
+ *  Unbekannt → '—'; 0 ist eine gemessene Dauer. */
+export function fmtSec(sec) {
+  if (typeof sec !== 'number' || !Number.isFinite(sec) || sec < 0) return '—'
+  const total = Math.round(sec)
+  if (total < 60) return `${total} s`
+  if (total >= 3600) return fmtDur(total)
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')} min`
+}
+
 /** Euro-Betrag in der Sprache der Oberfläche: de '12,34 €', en '€12.34'. */
 export function fmtEur(value, loc = locale()) {
   return Number(value || 0).toLocaleString(loc, { style: 'currency', currency: 'EUR' })
