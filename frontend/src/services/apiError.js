@@ -26,6 +26,8 @@ function _trDetail(d) {
   let m
   if ((m = d.match(/^Fach (\S+): Bis dicht darunter reicht der Druck aus Fach (\S+), der Greifer passt nicht dazwischen — ein höheres Fach nehmen$/)))
     return tr('Fach {0}: Bis dicht darunter reicht der Druck aus Fach {1}, der Greifer passt nicht dazwischen — ein höheres Fach nehmen', m[1], m[2])
+  if ((m = d.match(/^Fach (\S+): Das Fach darunter ist belegt oder gesperrt, der Greifer passt nicht dazwischen — ein höheres Fach nehmen$/)))
+    return tr('Fach {0}: Das Fach darunter ist belegt oder gesperrt, der Greifer passt nicht dazwischen — ein höheres Fach nehmen', m[1])
   if ((m = d.match(/^Regal (\d+): Der Arm hebt beim Holen zu hoch an, die Platte stieße an die darüber \(Kalibrierung, „Platte aufnehmen“\)$/)))
     return tr('Regal {0}: Der Arm hebt beim Holen zu hoch an, die Platte stieße an die darüber (Kalibrierung, „Platte aufnehmen“)', m[1])
   return tr(d)

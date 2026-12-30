@@ -750,14 +750,26 @@ def test_k6_einheitliche_anlagen_waehlen_wie_vorher():
         h = rng.choice([0, 5, 40, 71, 170, 300, 900])
         taken = set(rng.sample(sorted(d["slots"]), min(2, len(d["slots"])))) | {"1-0"}
         neu, frueher = rack_logic.store_slot(d, h, taken), waehle(d, h, taken)
-        if kompakt and neu and neu != frueher:         # seit v1.1.104: unter die leeren Platten
-            r, unten = map(int, neu.split("-"))
-            assert frueher is None
-            oben = unten - math.ceil((h + 8) / 16) + 1
-            belegt = [f for f in range(1, d["slots_per_rack"] + 1)
-                      if d["slots"][f"{r}-{f}"]["status"] != "free" or f"{r}-{f}" in taken
-                      or d["slots"][f"{r}-{f}"].get("empty_plate")]
-            assert h and max(belegt) == oben - 2 and d["slots"][f"{r}-{oben - 2}"]["empty_plate"], (seed, neu)
+        if kompakt and neu != frueher:         # seit v1.1.104: unter die leeren Platten, aber zuletzt
+            def darunter(key):
+                r, f = map(int, key.split("-"))
+                return any(d["slots"][f"{r}-{o}"].get("empty_plate") and d["slots"][f"{r}-{o}"]["status"] == "free"
+                           for o in range(1, f))
+            assert frueher is None or darunter(frueher), (seed, neu, frueher)
+            if neu is None:
+                assert not h, f"seed {seed}: {frueher} ging, jetzt kein Fach für {h} mm"
+            else:
+                r, unten = map(int, neu.split("-"))
+                oben = unten - math.ceil((h + 8) / 16) + 1
+                belegt = [f for f in range(1, d["slots_per_rack"] + 1)
+                          if d["slots"][f"{r}-{f}"]["status"] != "free" or f"{r}-{f}" in taken
+                          or d["slots"][f"{r}-{f}"].get("empty_plate")]
+                if darunter(neu):
+                    leer = d["slots"][f"{r}-{max(belegt)}"]
+                    leer = leer["status"] == "free" and bool(leer.get("empty_plate")) and f"{r}-{max(belegt)}" not in taken
+                    assert h and max(belegt) == oben - (2 if leer else 1), (seed, neu)
+                else:
+                    assert not {f for f in belegt if oben <= f <= unten + 1}, (seed, neu)
         else:
             assert neu == frueher, f"seed {seed}: Fachwahl {neu} != {frueher} bei {h} mm"
         for name, args in (("plate_source", (d,)), ("storable", (h, d)),

@@ -1435,6 +1435,16 @@ def approach_slot(g: dict, rack: int, slot: int, empty_y=None) -> list[str]:
     return ["G90", *safe_travel(g, x_unclamp, z_flat, empty_y), "G1 Y280 F3000"]
 
 
+def beside_door(g: dict, x: float) -> bool:
+    """Steht der Arm bei diesem X an einem Drucker mit Tür? Von Hand kann sie halb offen stehen und
+    ragt dann in den Weg. Wie weit, weiß Printloom nicht."""
+    doors = [p for p in printer_list(g) if p.get("enclosed") and p.get("door")]
+    if not doors:
+        return False
+    away = min(abs(float(p["eject"]["x"]) - x) for p in doors)
+    return away < min((abs(slot_position(g, r, 1)[0] - x) for r in real_racks(g)), default=math.inf)
+
+
 EMPTY_TRAVEL_Y_MM = 280.0    # so weit vorn ist der LEERE Arm noch frei von Regal und Drucker
 
 

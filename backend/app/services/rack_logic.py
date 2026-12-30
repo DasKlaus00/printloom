@@ -614,6 +614,15 @@ def _compact_target(data: dict, rack: int, height_mm, taken, under: bool = False
     span = compact_span(height_mm, data)
     spr = int((data or {}).get("slots_per_rack") or DEFAULT_COMPACT_SLOTS)
     states = {s: _compact_state(data, rack, _fach(s, spr), taken) for s in range(1, spr + 1)}
+    stored = [s for s, st in states.items() if st == "stored"]
+    # Liegt der unterste Druck selbst schon unter leeren Platten, ist auch das Anhängen „darunter“.
+    below_empty = bool(stored) and any(st == "empty" and s > min(stored) for s, st in states.items())
+    if below_empty and not (under and stored_height(height_mm)):
+        return None
+    if below_empty:
+        s = _room_at(states, min(stored) - span, span, spr)
+        if s:
+            return _fach(s, spr)
     if under:
         # Mit einem freien Fach dazwischen: Gegriffen wird immer die unterste, und der Greifer
         # fährt darunter hinein. Nur mit bekannter Höhe.
@@ -622,7 +631,6 @@ def _compact_target(data: dict, rack: int, height_mm, taken, under: bool = False
             return None
         s = _room_at(states, min(used) - 1 - span, span, spr)
         return _fach(s, spr) if s else None
-    stored = [s for s, st in states.items() if st == "stored"]
     if stored:
         s = min(stored) - span                # direkt unter den untersten Druck
     elif compact_top_open(data):
@@ -692,6 +700,12 @@ def _compact_supply(data: dict, rack: int) -> bool:
     return is_compact(rack_cfg(data, rack)) and holds_empty_plates(data, rack)
 
 
+def compact_below_taken(data: dict, rack: int, slot: int) -> bool:
+    """Ist das Fach darunter belegt oder gesperrt? Dann passt der Greifer nicht unter eine leere
+    Platte in diesem Fach. Ein gesperrtes nennt keine Höhe und fehlt deshalb in compact_covered."""
+    return _compact_state(data, rack, slot + 1, None) == "stored"
+
+
 def compact_pickable(data: dict) -> list:
     """Leere Platten im Kompakt-Regal, unter die der Arm fahren kann → [(Regal, Fach), …].
 
@@ -706,7 +720,7 @@ def compact_pickable(data: dict) -> list:
     tight = compact_covered(data, gap=1)
     free = set()
     for r, s in sorted(marks, reverse=True):
-        if f"{r}-{s}" in tight or _compact_state(data, r, s + 1, None) == "stored":
+        if f"{r}-{s}" in tight or compact_below_taken(data, r, s):
             continue
         if (r, s + 1) in marks and (r, s + 1) not in free:
             continue

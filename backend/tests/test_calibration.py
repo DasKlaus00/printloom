@@ -607,7 +607,7 @@ async def test_ablegen_in_schritten_gilt_erst_nach_dem_letzten(anlage, monkeypat
     ids, gesperrt = ["carry", "drop", "leave"], []
     monkeypatch.setattr(cal, "step_script", lambda *a, **k: ("G1 Y10", {"id": ids[a[4]], "y": 10}))
 
-    async def senden(db, script, kind=None, slot=None, stores=False):
+    async def senden(db, script, kind=None, slot=None, stores=False, touches=False):
         if stores:
             gesperrt.append([slot])
         kinds.append(kind)

@@ -2772,4 +2772,5 @@ export default {
   "Leere Platten nicht erreichbar: darunter ist zu wenig Platz": "Lege platen niet bereikbaar: te weinig ruimte eronder",
   "Der Arm hebt beim Holen zu hoch an": "De arm tilt te hoog bij het pakken",
   "In der Kalibrierung „Platte aufnehmen“ niedriger einlernen, dann fortsetzen.": "Leer “Plaat oppakken” in de kalibratie lager in en ga daarna verder.",
+  "Fach {0}: Das Fach darunter ist belegt oder gesperrt, der Greifer passt nicht dazwischen — ein höheres Fach nehmen": "Vak {0}: het vak eronder is bezet of vergrendeld en de grijper past er niet tussen — neem een hoger vak",
 }

@@ -2772,4 +2772,5 @@ export default {
   "Leere Platten nicht erreichbar: darunter ist zu wenig Platz": "无法取到空打印板：下方空间不足",
   "Der Arm hebt beim Holen zu hoch an": "机械臂取板时抬得过高",
   "In der Kalibrierung „Platte aufnehmen“ niedriger einlernen, dann fortsetzen.": "在校准中将“拾取打印板”示教得更低，然后继续。",
+  "Fach {0}: Das Fach darunter ist belegt oder gesperrt, der Greifer passt nicht dazwischen — ein höheres Fach nehmen": "格位 {0}：下方格位已占用或已锁定，夹爪无法伸入 — 请使用更高的格位",
 }

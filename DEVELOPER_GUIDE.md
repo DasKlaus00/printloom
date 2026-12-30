@@ -329,6 +329,9 @@ oder Zusagen bricht**, nicht die Menge an Code:
 | `test_rack_config_guard.py` | Regal-Eingaben löschen keine belegten Fächer, kein Magazin-Fach als Ablage, Sollzahl setzt den Bestand nicht zurück |
 | `test_regal_golden.py` / `test_regal_gemischt.py` | Einheitliche Anlagen rechnen genau wie vor der Mischung; gemischt gelten Bauart, Abstand und Inhalt je Regal |
 | `test_farm_gemischt.py`  | Ganzer Farm-Zyklus mit Original- und Kompakt-Regal, Umbau nur bei ruhender Farm |
+| `test_farm_kompakt.py` | Kompakt-Regal in der ganzen Farm: leere Platten von unten holen, Drucke ab Regal 1 von oben, notfalls unter die leeren Platten |
+| `test_freie_fahrt.py` | Leerer Arm fährt ohne ganzes Zurückziehen; mit Platte oder unbekanntem Greifer nach vorn nur am Ziel, auf jedem Weg der Handbedienung |
+| `test_calibration_nudge_all.py` (und `fineDraft.test.js`) | Feinjustierung gesammelt speichern: alles oder nichts, nie doppelt nach verlorener Antwort |
 | `test_abnahme_gemischt.py` | Unabhängige Abnahme: Vorhersage gegen zufällige Anlagen und die echte Farm, Umbau, Unsinn als Eingabe |
 | `test_nightly.py` / `test_maintenance.py` | Sicherung einmal am Tag, Zurückholen, Bericht; Zähler überstehen Neustart und Backup |
 | `test_farm_foto_wartung.py` | Foto bei jedem Fehler, Wartungszähler zählt nur echte Fahrten |

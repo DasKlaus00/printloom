@@ -1241,7 +1241,9 @@ def _refuse_ai(what: str, magazin: bool = True, bett_offen: bool = False) -> Non
     help_ = _error_help(fresh=True)
     cls = help_["class"] if help_ else _farm.get("error_class")
     if magazin and cls == "magazine_empty" and _magazine_count() <= 0:
-        raise HTTPException(409, f"{what} abgelehnt: Es sind noch keine leeren Platten eingetragen")
+        raise HTTPException(409, f"{what} abgelehnt: " + (
+            "Die übrigen leeren Platten liegen dicht über einem Druck oder gesperrten Fach, der Arm kommt nicht heran"
+            if _rack_logic.compact_tight(_rack_data()) else "Es sind noch keine leeren Platten eingetragen"))
     if cls == "bed_unknown" and bett_offen and not _farm.get("running"):
         # Die Karte zeigt „Druckbett“ auch dann, wenn die Farm aus einem anderen Grund steht.
         cls = _farm.get("error_class")
@@ -2642,6 +2644,8 @@ async def _magazine_gate() -> tuple:
     sonst z. B. zu R3, obwohl nur R1 aufgefüllt wurde)."""
     was_empty = homed = waited = False
     while True:
+        if _farm.get("stopping"):       # auch nach der Referenzfahrt: keine Platte mehr holen
+            raise RuntimeError("Gestoppt")
         data = _rack_data()
         # Bestand und Quelle aus demselben Lesen: Während der Pause oder der Referenzfahrt kann
         # die letzte Platte verschwunden sein, und ohne Bestand nennt die Quelle nur einen Platzhalter.
@@ -4671,9 +4675,13 @@ async def _door_gate(op: Optional[str], geom: dict) -> None:
     if op in ("open_door", "close_door") and _motion.gripper_motion(geom) == "magnet" \
             and not _motion.op_override(geom, op, _farm_printer(geom)):
         arm = _farm.get("arm") or {}
-        if arm.get("holding") in ("empty", "printed"):
+        # Nach einer Handfahrt in der Pause steht dort „unknown“, die Platte steht in _moving_plate.
+        before = ({"arm": dict(arm), "bed": _farm.get("bed") or "empty"}
+                  if arm.get("holding") in ("empty", "printed") else
+                  _farm.get("_moving_plate") if arm.get("holding") == "unknown" else None)
+        if before:
             # Nimmt sie jemand ab, gibt es nichts mehr einzulegen oder einzulagern.
-            await _plate_off_by_hand(op, {"arm": dict(arm), "bed": _farm.get("bed") or "empty"}, DOOR_WITH_PLATE)
+            await _plate_off_by_hand(op, before, DOOR_WITH_PLATE)
         await _gripper_gate("Tür öffnen" if op == "open_door" else "Tür schließen")
 
 

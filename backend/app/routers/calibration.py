@@ -60,7 +60,10 @@ def _revision(g: dict) -> str:
 def _overview(rack: int = 1, slot: int = 1) -> dict:
     from app.routers import autofarm
     g = control._load_geometry()
+    unclear = ((autofarm._farm.get("arm") or {}).get("holding") == "unknown"
+               and not autofarm.gripper_empty_known() and motion.gripper_motion(g) == "magnet")
     return {"success": True, "hand_plate": bool(autofarm._farm.get("_hand_plate")),
+            "gripper_unclear": unclear,      # sperrt Fahrten genauso, lösbar mit „Greifer ist leer“
             "revision": _revision(g),
             # der Drucker-Tab vergleicht mit dem Stand der Datei
             "geometry_revision": _file_revision(),
@@ -138,7 +141,8 @@ async def _leave_first(db: Session, g: dict, pos: dict, empty: bool = False) -> 
     lowered = cal.leave_slot(g, pos)
     if not lowered:
         return pos
-    down, back = cal.sets_down(g, pos), motion.travel_y(g, pos["y"] if empty else None)
+    frei = empty and not motion.beside_door(g, pos["x"])
+    down, back = cal.sets_down(g, pos), motion.travel_y(g, pos["y"] if frei else None)
     running = await _run(db, "\n".join([*cal.HEAD, *lowered, f"G1 Y{motion._n(back)} F3000", "M400"]))
     if down and not running:
         autofarm.set_hand_plate(False)
@@ -146,8 +150,8 @@ async def _leave_first(db: Session, g: dict, pos: dict, empty: bool = False) -> 
 
 
 async def _run(db: Session, script: str, kind: str | None = None, slot: str | None = None,
-               stores: bool = False) -> bool:
-    _script, running = await control._send_script(db, script, kind, slot, stores)
+               stores: bool = False, touches: bool = False) -> bool:
+    _script, running = await control._send_script(db, script, kind, slot, stores, touches)
     return running
 
 
@@ -173,7 +177,8 @@ async def goto(request: dict, db: Session = Depends(get_db)):
     pos = await _arm_position(db)
     empty = magnet and autofarm.gripper_empty_known()
     try:
-        script = cal.goto_script(g, key, inside=inside, empty_y=pos["y"] if empty else None, **w)
+        frei = empty and not motion.beside_door(g, pos["x"])
+        script = cal.goto_script(g, key, inside=inside, empty_y=pos["y"] if frei else None, **w)
     except cal.CalibrationError as e:
         raise _refuse(e.problem)
     _check_script(g, script, "approach" if key in cal.RACK_POINTS else "move_to_printer", w)
@@ -190,10 +195,8 @@ async def goto(request: dict, db: Session = Depends(get_db)):
     if empty or (magnet and key != "move" and not down):
         autofarm.refuse_forward_with_plate()       # auch, wenn sich der Stand inzwischen geändert hat
     await _leave_first(db, g, pos, empty)
-    running = await _run(db, script)
+    running = await _run(db, script, touches=inside and magnet)     # dort berührt der Greifer die Platte
     script = "\n".join([*cal.HEAD, *lowered, script])
-    if inside and magnet:
-        autofarm.set_hand_plate(True)              # der Greifer berührt dort die Platte
     return {"success": True, "script": script, "running": running}
 
 

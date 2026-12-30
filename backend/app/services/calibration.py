@@ -524,9 +524,11 @@ def goto_script(g: dict, key: str, rack: int = 1, slot: int = 1, printer: str = 
     if pos is None:
         # Noch kein eigener Punkt: vor die Auswurf-Position, von dort aus justieren.
         pos, inside = target(g, "eject", printer=printer), False
-    # Vor der Tür geht es ganz zurück: Sie kann offen stehen, der Arm führe von der Seite dagegen.
+    # Am Drucker mit Tür geht es ganz zurück: Sie kann halb offen stehen, der Arm führe von der
+    # Seite dagegen. In der Farm bewegt nur der Arm die Tür, dort gilt das nicht.
     front = max(0, target(g, "eject", printer=printer)["y"] - motion.MAGNET_EJECT_APPROACH_Y_MM)
-    if key.startswith("door_") or not motion.printer_block(g, printer or None).get("enclosed"):
+    block = motion.printer_block(g, printer or None)
+    if key.startswith("door_") or not block.get("enclosed") or block.get("door"):
         empty_y = None
     lines = [*HEAD, *motion.safe_travel(g, pos["x"], pos["z"], empty_y, front)]
     if key == "move":
@@ -562,6 +564,7 @@ def step_script(g: dict, op: str, rack: int, slot: int, index: int, pos: dict,
                                        "Erst den Einlege-Punkt einmessen, dann geht es weiter"))
     w = points[index]
     if index == 0:
+        empty = empty and not motion.beside_door(g, pos["x"])
         z = w["z"] if w["z"] is not None else points[1]["z"]
         return "\n".join([*HEAD, *leave_slot(g, pos), *motion.safe_travel(g, w["x"], z, pos["y"] if empty and op == "grab" else None, w["y"]),
                           f"G1 Y{motion._n(w['y'])} F3000", "M400"]), w

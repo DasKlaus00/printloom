@@ -207,7 +207,9 @@ async def _check(run: Optional[dry.Run], device_id: Optional[int]) -> tuple:
 
     arm = autofarm._farm.get("arm") or {}
     if step == 1:
-        if arm.get("holding", "none") != "none" or autofarm._hand_plate_on_magnet():
+        if arm.get("holding", "none") == "none" and autofarm._hand_plate_on_magnet():
+            reasons.append(reason("gripper_by_hand", autofarm.GRIPPER_BY_HAND))
+        elif arm.get("holding", "none") != "none":
             reasons.append(reason("gripper_not_empty", "Der Greifer ist nicht sicher leer — "
                                                        "nachsehen und im Hinweis bestätigen"))
     else:

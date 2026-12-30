@@ -3135,6 +3135,7 @@ const EN_STRINGS = {
   "Leere Platten nicht erreichbar: darunter ist zu wenig Platz": "Empty plates out of reach: not enough room underneath",
   "Der Arm hebt beim Holen zu hoch an": "The arm lifts too high when picking up",
   "In der Kalibrierung „Platte aufnehmen“ niedriger einlernen, dann fortsetzen.": "Teach “Pick up plate” lower in the calibration, then resume.",
+  "Fach {0}: Das Fach darunter ist belegt oder gesperrt, der Greifer passt nicht dazwischen — ein höheres Fach nehmen": "Slot {0}: the slot below is occupied or locked and the gripper does not fit in between — use a higher slot",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

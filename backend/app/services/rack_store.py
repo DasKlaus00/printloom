@@ -571,7 +571,8 @@ def place_empty_plates(data: dict, count: int) -> list:
             break
         slot = slots.get(f"{r}-{s}")
         if not isinstance(slot, dict) or slot.get("status", "free") not in ("free", "ready") \
-                or slot.get("object_height_mm") or f"{r}-{s}" in covered:
+                or slot.get("object_height_mm") or f"{r}-{s}" in covered \
+                or rack_logic.compact_below_taken(data, r, s):
             continue
         slot["empty_plate"] = True
         marked.append(f"{r}-{s}")

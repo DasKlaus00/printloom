@@ -353,6 +353,9 @@ def update_slot(slot_id: str, body: dict):
                              else f"der {below[1]:g} mm hoch ist")
                     raise HTTPException(400, f"Fach {slot_id}: Darunter liegt in Fach {below[0]} "
                                              f"ein Druck, {grund} — dort liegt keine leere Platte")
+                if rack_logic.compact_below_taken(data, rack, int(slot_id.split("-")[1])):
+                    raise HTTPException(400, f"Fach {slot_id}: Das Fach darunter ist belegt oder gesperrt, der "
+                                             "Greifer passt nicht dazwischen — ein höheres Fach nehmen")
             slot["empty_plate"] = want
         # Eine Platte aus dem Regal nehmen räumt das Fach ganz — sonst bleibt die alte
         # Objekthöhe stehen und erzeugt eine „Geister"-Platte über dem leeren Fach.

@@ -294,3 +294,44 @@ def test_stapel_ueber_einer_eingeklemmten_platte_bleibt_liegen():
     d["slots"]["1-4"].update(status="done", object_height_mm=5)
     assert sorted(rack_logic.compact_pickable(d)) == [(2, 1), (2, 2)] and rack_logic.plate_source(d)[:2] == (2, 2)
     assert sorted(rack_logic.compact_tight(d)) == [(1, 1), (1, 2), (1, 3)]
+
+
+def test_anhaengen_unter_leeren_platten_erst_wenn_sonst_nirgends_platz_ist():
+    """Ein Druck liegt schon unter den leeren Platten von Regal 1. Wird Regal 2 frei, geht der
+    nächste dorthin; ist es voll, kommt er unter den ersten, aber nur mit bekannter Höhe."""
+    d = leeres(2)
+    for f in range(1, 6):
+        d["slots"][f"1-{f}"]["empty_plate"] = True
+    d["slots"]["1-8"].update(status="done", object_height_mm=20)
+    assert rack_logic.store_slot(d, 20) == "2-1"
+    d["slots"]["2-22"].update(status="done", object_height_mm=20)
+    assert rack_logic.store_slot(d, 20) == "1-10"
+    assert not rack_logic.store_slot(d, None)
+
+
+def test_leere_platte_nicht_ueber_ein_gesperrtes_fach(farm):
+    aufbau(farm, 1, {})
+    d = rack_store.load()
+    d["slots"]["1-10"]["status"] = "locked"
+    assert rack_store.place_empty_plates(d, 9)[-1] == "1-11"        # 9 bleibt frei
+    assert not d["slots"]["1-9"]["empty_plate"] and len(rack_logic.compact_pickable(d)) == 9
+    d = rack_store.load()
+    d["slots"]["1-10"]["status"] = "locked"
+    rack_store.save(d)
+
+    async def ablauf():
+        async with api() as c:
+            r = await c.put("/api/rack-manager/slots/1-9", json={"empty_plate": True})
+            assert r.status_code == 400 and "belegt oder gesperrt" in r.text
+            assert (await c.put("/api/rack-manager/slots/1-8", json={"empty_plate": True})).status_code == 200
+    asyncio.run(ablauf())
+
+
+def test_platz_unter_der_untersten_leeren_platte_bleibt_trotz_gesperrtem_fach():
+    """Gesperrtes Fach zwischen leeren Platten: Anhängen darunter geht nicht (dort liegt eine
+    leere Platte), unter der untersten ist aber Platz."""
+    d = leeres(1)
+    for f in (*range(1, 9), 11):
+        d["slots"][f"1-{f}"]["empty_plate"] = True
+    d["slots"]["1-10"]["status"] = "locked"
+    assert rack_logic.store_slot(d, 20) == "1-14"

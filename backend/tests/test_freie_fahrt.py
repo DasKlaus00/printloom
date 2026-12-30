@@ -387,9 +387,10 @@ async def test_sperre_laesst_den_weg_zurueck_und_zum_ziel(anlage):
 
 @run
 async def test_freie_einzelaktion_ohne_platte(anlage):
+    anlage["geo"](eingemessen())
     anlage["pos"] = [500.0, 200.0, 100.0, 0]
-    r = await control.run_ottoeject_op({"op": "move_to_printer"}, anlage["db"])
-    assert "G1 Y200 F3000" in r["script"] and y_bei_quer_und_hoch(r["script"], 200)[1:] == [200]
+    r = await control.run_ottoeject_op({"op": "approach", "rack": 1, "slot": 3}, anlage["db"])
+    assert "G1 Y200 F3000" in r["script"] and set(y_bei_quer_und_hoch(r["script"], 200)) == {200}
 
 
 @run
@@ -686,3 +687,102 @@ def test_offener_drucker_und_vorstehendes_regal_begrenzen_die_freie_fahrt():
     assert motion.travel_y(vorn, 280) == 300 - motion._magnet_y(vorn)[1]
     g["enclosed"] = False
     assert motion.travel_y(g, 280) == motion.travel_y(g, None) < 100
+
+
+# ── Zweites Gegenlesen ───────────────────────────────────────────────────────
+@run
+async def test_von_hand_am_drucker_mit_tuer_ganz_zurueck(anlage):
+    """Von Hand kann die Tür halb offen stehen. Hin zum Drucker und von ihm weg geht es ganz zurück,
+    zwischen den Regalen bleibt der leere Arm vorn."""
+    anlage["geo"](eingemessen())
+    drucker = motion.printer_block(control._load_geometry())["eject"]["x"]
+    anlage["pos"] = [50.0, 200.0, 100.0, 0]
+    for script in ((await api.goto({"key": "eject"}, anlage["db"]))["script"],
+                   (await control.run_ottoeject_op({"op": "move_to_printer"}, anlage["db"]))["script"]):
+        assert re.search(r"\bY25\b", script) and "Y200" not in script
+    assert "Y200" in (await control.run_ottoeject_op({"op": "approach", "rack": 1, "slot": 3}, anlage["db"]))["script"]
+    af._farm["_hand_plate"] = False
+    anlage["pos"] = [drucker, 200.0, 100.0, 0]
+    r = await api.goto({"key": "rack", "rack": 1, "slot": 3}, anlage["db"])
+    assert "G1 Y25 F3000" in r["script"] and "Y200" not in r["script"]
+
+
+@run
+async def test_moegliche_platte_ist_vor_der_fahrt_vermerkt(anlage, monkeypatch):
+    """Bricht die Verbindung ab, fährt der Arm trotzdem ins Fach."""
+    async def weg(_url, _script):
+        raise HTTPException(502, "Verbindung weg")
+    anlage["geo"](eingemessen())
+    anlage["pos"] = [50.0, 200.0, 100.0, 0]
+    monkeypatch.setattr(control, "_fire_moonraker_script", weg)
+    for aufruf in (lambda: api.goto({"key": "rack", "rack": 1, "slot": 1, "inside": True}, anlage["db"]),
+                   lambda: control.send_klipper_gcode({"gcode": "G1 Y340"}, anlage["db"])):
+        af._farm["_hand_plate"] = False
+        with pytest.raises(HTTPException) as e:
+            await aufruf()
+        assert e.value.status_code == 502 and not af.gripper_empty_known()
+
+
+@pytest.mark.parametrize("gcode, beruehrt", [
+    ("G1 Y340", True), ("G1 Y280", False), ("G1 Y280.1", True), ("G1 X10 Z5", False),
+    ("G1 Y340 ; hinein\nSTORE_TO_RACK RACK=1 SLOT=1", False), ("STORE_TO_RACK RACK=1 SLOT=1\nG1 Y340", True),
+    ("MOVE_TO_PRINTER\nG1 Y340", True), ("G91\nG1 Y60", True), ("G91\nG1 Y-60", False),
+    ("G91\nSTORE_TO_RACK RACK=1 SLOT=1\nG1 Y60", True), ("G91\nG90\nG1 Y60", False),
+    ("G92 Y0\nG1 Y60", True), ("; G1 Y340", False), ("G92 Y0\nG90\nG1 Y60", True),
+])
+def test_eigener_gcode_kann_eine_platte_beruehren(gcode, beruehrt):
+    assert control._ends_touching(gcode, 100.0) is beruehrt
+
+
+@pytest.mark.parametrize("gcode, y, beruehrt", [
+    ("G1 Z110", 340.0, True), ("G1 Z110", None, True), ("G1 Z110", 280.0, False), ("G1 Y100", 340.0, False),
+    ("G1 Y100\nG1 Z110", 340.0, False), ("G91\nG1 Y-20\nG1 Z5", 340.0, True), ("G91\nG1 Y-80\nG1 Z5", 340.0, False),
+    ("OTTOEJECT_HOME\nG1 X100", 340.0, False), ("G91\nG1 Y-80\nG1 Z5", None, True),
+])
+def test_eigener_gcode_wenn_der_arm_schon_im_fach_steht(gcode, y, beruehrt):
+    assert control._ends_touching(gcode, y) is beruehrt
+
+
+@run
+async def test_ablegen_und_wieder_hinein_bucht_nicht_leer(anlage):
+    storage.write_json(rack_store.SLOTS_PATH, {})          # Geräte-Macros gibt es nur am Original-Regal
+    with rack_store.edit() as d:
+        rack_store.apply_config(d, {"num_racks": 1, "slots_per_rack": 6})
+    await control.send_klipper_gcode({"gcode": "STORE_TO_RACK RACK=1 SLOT=1\nG1 Y340"}, anlage["db"])
+    assert anlage["sent"] and not af.gripper_empty_known()
+
+
+@run
+async def test_tuer_tor_nach_handfahrt_in_der_pause(stand, monkeypatch):
+    """Ausgeworfen, pausiert, Pfeiltaste: Der Greifer steht auf „unbekannt“, der Druck wird
+    abgenommen. Dann darf kein leeres Fach als fertig gebucht werden."""
+    async def halt(*a, **k):
+        pass
+    monkeypatch.setattr(af, "_hold_until_resumed", halt)
+    monkeypatch.setattr(af, "_load_farm_geometry", magnet)
+    for k, v in (("_restart_job", False), ("stopping", False), ("running", True)):
+        monkeypatch.setitem(af._farm, k, v)
+    af._farm["arm"] = {"holding": "printed", "from": "", "job_id": 1}
+    af.note_pause_move()
+    assert af._farm["arm"]["holding"] == "unknown"
+    with pytest.raises(af._TakenByHand):
+        await af._door_gate("open_door", magnet())
+
+
+@pytest.mark.parametrize("lage, unklar", [
+    ({"arm": {"holding": "unknown"}}, True), ({"arm": {"holding": "unknown"}, "_arm_was_empty": True}, False),
+    ({"arm": {"holding": "none"}}, False), ({"arm": {"holding": "printed"}}, False)])
+@run
+async def test_uebersicht_nennt_den_unklaren_greifer(anlage, lage, unklar):
+    mit(lage)
+    assert (await api.get_calibration())["gripper_unclear"] is unklar
+    if unklar:
+        await api.gripper_empty()
+        assert (await api.get_calibration())["gripper_unclear"] is False
+
+
+@run
+async def test_stopp_holt_keine_platte_mehr(stand, monkeypatch):
+    monkeypatch.setitem(af._farm, "stopping", True)
+    with pytest.raises(RuntimeError, match="Gestoppt"):
+        await af._magazine_gate()

@@ -283,6 +283,46 @@ _LOADED_LINE = re.compile(r"G[0-4]|G2[18]|G9[01]|M\d+|OTTOEJECT_HOME|FIRMWARE_RE
                           r"SET_(?!KINEMATIC_POSITION)\w+")
 
 
+def _ends_touching(script: str, y=None) -> bool:
+    """Kann der Magnet nach diesem G-code eine Platte berührt haben? Im Fach oder Drucker genügt
+    das (wie beim Jog), auch wenn der Arm dort schon steht (`y`, None = unbekannt) und nur hoch
+    oder quer fährt. Ein Ablegen macht den Greifer leer, danach zählen nur die Zeilen dahinter.
+    Wohin eine relative Fahrt oder eine mit verschobenem Nullpunkt führt, ist unbekannt: Jede
+    nach vorn zählt."""
+    from app.routers import autofarm
+    check = _geometry_check
+    touched = relative = shifted = False
+    for line in str(script or "").splitlines():
+        code, names = line.split(";", 1)[0], _command_names(line)
+        if any(autofarm._macro_kind(n) in ("store", "place") for n in names):
+            touched, y = False, JOG_FREE_Y_MM
+        elif any(n in ("OTTOEJECT_HOME", "PARK_OTTOEJECT", "G28") for n in names):
+            y = 0.0
+        elif check._SETPOS_RE.match(code):
+            shifted, y = True, None              # G90 hebt das nicht auf
+        elif check._REL_RE.match(code):
+            relative = True
+        elif check._ABS_RE.match(code):
+            relative = False
+        elif check._MOVE_RE.match(code):
+            ziel = [(a.lower(), float(v)) for a, v in check._COORD_RE.findall(code)]
+            for v in (v for a, v in ziel if a == "y"):
+                touched = touched or v > (0 if relative or shifted else JOG_FREE_Y_MM)
+                y = None if shifted or (relative and y is None) else y + v if relative else v
+            if any(a != "y" for a, _v in ziel) and (y is None or y > JOG_FREE_Y_MM):
+                touched = True
+    return touched
+
+
+async def _arm_y(db: Session):
+    """Y des Arms oder None (nicht lesbar, nicht referenziert)."""
+    try:
+        th = await _toolhead(_klipper(db))
+        return float(th["position"][1]) if "y" in str(th.get("homed_axes") or "").lower() else None
+    except (HTTPException, KeyError, IndexError, TypeError, ValueError):
+        return None
+
+
 def _assert_free_way(kinds, script: str = "") -> None:
     """Hält der Magnet-Greifer (vielleicht) eine Platte, fährt er von Hand nur zum Ablegen, zum
     Einlegen oder zurück. `script`: eigener G-code oder Macro. Dort zählt jede Zeile, auch Y nach
@@ -300,19 +340,23 @@ def _assert_free_way(kinds, script: str = "") -> None:
 
 
 async def _send_script(db: Session, script: str, kind: Optional[str] = None,
-                       slot: Optional[str] = None, stores: bool = False) -> tuple:
+                       slot: Optional[str] = None, stores: bool = False, touches: bool = False) -> tuple:
     """Script an den OTTOeject (Notaus-Sperre, RACK=-Spiegelung) → (gesendet, läuft).
     `kind`, `slot`: Operation und Fach dahinter, wenn der G-code sie nicht selbst nennt.
-    `stores`: Die Platte ragt schon ins Fach, ist aber noch nicht abgelegt (Einzelschritt)."""
+    `stores`: Die Platte ragt schon ins Fach, ist aber noch nicht abgelegt (Einzelschritt).
+    `touches`: Der Magnet kann am Ende eine Platte berühren. Vermerkt wird das vor dem Senden:
+    Bricht die Verbindung ab, fährt der Arm trotzdem."""
     from app.routers import autofarm
     klipper = _klipper(db, bewegt=True, greift=not _only_xz(script), faehrt=_moves(script))
     kinds = [kind, *(autofarm._macro_kind(name) for name in _command_names(script))]
     autofarm.hand_plate(kinds)
+    if touches:
+        autofarm.set_hand_plate(True)
     if stores or "store" in kinds:
         autofarm.hand_store([slot] if slot else _store_slots(script))
     script = _mirror_for_device(script)
     running = await _fire_moonraker_script(f"{_base(klipper)}/printer/gcode/script", script)
-    if not running:             # fährt er noch, kann das Ablegen noch scheitern
+    if not running and not touches:      # fährt er noch, kann das Ablegen noch scheitern
         autofarm.hand_plate(kinds, done=True)
     # Support-Log: was der Arm von Hand bekam (G-code enthält keine Geheimnisse).
     lines = [ln.strip() for ln in script.splitlines() if ln.strip()]
@@ -621,10 +665,8 @@ async def send_klipper_gcode(request: dict, db: Session = Depends(get_db)):
     from app.routers import autofarm
     names = _command_names(gcode)
     _assert_free_way([autofarm._macro_kind(n) for n in names], gcode)
-    gcode, running = await _send_script(db, gcode)
-    if _is_magnet() and any(a == "y" and v > JOG_FREE_Y_MM for a, v in _geometry_check.script_coords(gcode)) \
-            and not any(autofarm._macro_kind(n) for n in names):
-        autofarm.set_hand_plate(True)          # im Fach oder Drucker genügt eine Berührung (wie beim Jog)
+    touches = _is_magnet() and _moves(gcode) and _ends_touching(gcode, await _arm_y(db))
+    gcode, running = await _send_script(db, gcode, touches=touches)
     return {"success": True, "gcode": gcode, "running": running}
 
 
@@ -919,7 +961,7 @@ def _in_front(pos: list, homed: str, target_y) -> bool:
     return "y" in homed and y <= JOG_FREE_Y_MM and (target_y is None or target_y <= JOG_FREE_Y_MM)
 
 
-async def _empty_y(db: Session, op: str, geom: dict):
+async def _empty_y(db: Session, op: str, geom: dict, printer=None):
     """Y des Arms für „Vor Drucker fahren“ und „Fach anfahren“, wenn er sicher leer ist, sonst
     None: Dann zieht er sich erst ganz zurück."""
     from app.routers import autofarm
@@ -928,7 +970,15 @@ async def _empty_y(db: Session, op: str, geom: dict):
         return None
     try:
         th = await _toolhead(_klipper(db))
-        return float(th["position"][1]) if "y" in str(th.get("homed_axes") or "").lower() else None
+        homed = str(th.get("homed_axes") or "").lower()
+        x, y = (float(v) for v in th["position"][:2])
+        g = _motion.merge_defaults(geom)
+        if "x" not in homed or "y" not in homed or _motion.beside_door(g, x):
+            return None
+        # Zum Drucker mit Tür: Sie kann von Hand halb geöffnet sein.
+        if _motion.canon_op(op) == "move_to_printer" and _motion.printer_block(g, printer).get("door"):
+            return None
+        return y
     except (HTTPException, KeyError, IndexError, TypeError, ValueError):
         return None
 
@@ -961,7 +1011,7 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
             nolift=request.get("nolift"),
             check=not request.get("force"),
             printer=request.get("printer"),
-            empty_y=await _empty_y(db, op, geom),
+            empty_y=await _empty_y(db, op, geom, request.get("printer")),
         )
     except (_geometry_check.GeometryError, ValueError) as e:
         # Bewegung würde die Achse verlassen → NICHT senden. Klipper würde sie mitten
