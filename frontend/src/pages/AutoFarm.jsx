@@ -26,6 +26,9 @@ import { AmsPreview, AmsMapper } from '../components/farm/Ams'
 import { CameraPanel } from '../components/farm/Camera'
 import QueuePlanner from '../components/farm/QueuePlanner'
 import DayNightPlan from '../components/farm/DayNightPlan'
+import QuickPrint from '../components/farm/QuickPrint'
+import NightPreview from '../components/farm/NightPreview'
+import NightReport from '../components/farm/NightReport'
 import { pickFarmPrinter } from '../services/farmPrinter'
 import { farmLogFor } from '../services/farmLog'
 import Icon from '../components/Icon'
@@ -1205,6 +1208,8 @@ function AutoFarm({ setCurrentPage } = {}) {
         </div>
       )}
 
+      <NightReport />
+
       {/* Mehrere Drucker + Arm-Status — nur mit eingerichtetem Farm-Layout */}
       <PrinterOverview />
 
@@ -1336,11 +1341,11 @@ function AutoFarm({ setCurrentPage } = {}) {
                   document.body,
                 )}
               </div>
-              <span className="text-[11px] text-surface-500 italic px-1 min-w-0 truncate">
-                {tr('Jobs in der')} <span className="text-surface-300">{tr('Datei-Bibliothek')}</span> {tr('hinzufügen →')}
-              </span>
             </div>
           </div>
+
+          <QuickPrint running={running} />
+          <NightPreview jobs={jobs} numbers={numbers} changeKey={forecastKey} />
 
           {/* B.3 Planer-Panel */}
           {plannerOpen && (

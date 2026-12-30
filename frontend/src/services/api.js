@@ -350,6 +350,8 @@ export const autofarmService = {
   getStats:          ()      => api.get('/autofarm/stats'),
   resetStats:        ()      => api.delete('/autofarm/stats'),
   getCompleted:      (limit = 500) => api.get('/autofarm/completed', { params: { limit } }),
+  nightPlan:         ()      => api.get('/autofarm/night-plan'),
+  nightReport:       (since) => api.get('/autofarm/night-report', since ? { params: { since } } : undefined),
   clearCompleted:    ()      => api.delete('/autofarm/completed'),
   getHistory:        ()      => api.get('/autofarm/history'),
   getTimeline:       (hours = 24) => api.get('/autofarm/timeline', { params: { hours } }),
