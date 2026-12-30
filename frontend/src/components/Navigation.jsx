@@ -6,6 +6,11 @@ import { useLanguage, setLanguage, availableLanguages } from '../services/i18n'
 import { fileService } from '../services/api'
 
 const icons = {
+  rack: (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M5 2v20M19 2v20M5 7h14M5 13h14M5 19h14"/>
+    </svg>
+  ),
   autofarm: (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       <path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>

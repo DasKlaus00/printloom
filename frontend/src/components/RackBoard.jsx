@@ -7,6 +7,7 @@ import React, { useState } from 'react'
 import HoldButton from './HoldButton'
 import { TakenControl, TakenUndoList } from './Taken'
 import PlateTarget from './PlateTarget'
+import RackTest from './RackTest'
 import Icon from './Icon'
 import { useLanguage } from '../services/i18n'
 import { rackBoard, slotRange, slotActions } from '../services/rackBoard'
@@ -98,7 +99,7 @@ function Rows({ block, rack, slots, sel, target, onPick, tr }) {
 
 /* Was man mit dem gewählten Fach tun kann. Gehört es zu einem Druck, gilt die Aktion dem Fach,
    in dem dessen Platte liegt. */
-function Details({ block, rack, slots, picked, onClose, onClear, onLock, onPlate, tr }) {
+function Details({ block, rack, slots, picked, onClose, onClear, onLock, onPlate, onMeasure, tr }) {
   const key = block.base || picked
   const hasPlate = !!slots?.[key]?.empty_plate
   const can = slotActions(block.kind, rack, hasPlate)
@@ -151,7 +152,12 @@ function Details({ block, rack, slots, picked, onClose, onClear, onLock, onPlate
             </button>
           ))}
           {block.kind === 'active' && <p className="text-xs text-surface-400">{tr('Hierhin kommt der laufende Druck.')}</p>}
+          {onMeasure && (
+            <button type="button" className={PLAIN} onClick={() => onMeasure(rack.nr, +key.split('-')[1])}>{tr('Fach einmessen')}</button>
+          )}
         </div>
+      {/* Magazin-Regale tragen keine Leerplatten-Marken: Dort gäbe es nie etwas zu greifen. */}
+      {rack.marks && <RackTest rack={rack.nr} slot={+key.split('-')[1]} />}
       {(can.lock || can.occupy) && (
         <div className="space-y-1 text-xs text-surface-400">
           {can.lock && (can.lockBlocked
@@ -164,7 +170,7 @@ function Details({ block, rack, slots, picked, onClose, onClear, onLock, onPlate
   )
 }
 
-export default function RackBoard({ rackData, jobs, forecast, running, numbers, onClear, onLock, onPlate, onMagazine }) {
+export default function RackBoard({ rackData, jobs, forecast, running, numbers, onClear, onLock, onPlate, onMagazine, onMeasure }) {
   const { tr } = useLanguage()
   const [sel, setSel] = useState(null)          // Fach-ID, nicht der Block: Blöcke wechseln mit jedem Druck
   const racks = rackBoard(rackData, { jobs, forecast, running, numbers })
@@ -228,7 +234,7 @@ export default function RackBoard({ rackData, jobs, forecast, running, numbers, 
         </div>
       </div>
       {block && <Details key={sel} block={block} rack={rack} slots={rackData.slots} picked={sel} onClose={() => setSel(null)}
-        onClear={onClear} onLock={onLock} onPlate={onPlate} tr={tr} />}
+        onClear={onClear} onLock={onLock} onPlate={onPlate} onMeasure={onMeasure} tr={tr} />}
       {!readOnly && <TakenUndoList />}
       {forecast?.no_slot > 0 && (
         <p className="mt-2 px-2 py-1.5 rounded bg-amber-950 border border-amber-800 text-xs text-amber-300">

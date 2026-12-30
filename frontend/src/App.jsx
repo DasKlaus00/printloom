@@ -379,6 +379,8 @@ function App() {
   // Seiten mit eigenen Props; alle anderen bekommen keine.
   const pageProps = {
     autofarm: { setCurrentPage },
+    rack:     { setCurrentPage },
+    configuration: { setCurrentPage },
     dashboard: { setCurrentPage },
     drucker:  { setCurrentPage },
     kalibrierung: { setCurrentPage },

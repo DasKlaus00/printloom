@@ -1582,7 +1582,7 @@ function Drucker({ setCurrentPage, onReload } = {}) {
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 pt-1">
         <p className="section-label">{tr('Regale')}</p>
         <span className="text-[11px] text-surface-600">
-          {rackCfg.mixed ? tr('Verschieden gebaut, Aufbau im Setup-Assistenten, Schritt „Regal“') : <>{tr('{0} Regale · {1} Fächer · Magazin-Fach {2} — Anzahl in Konfiguration → Allgemein → Regal-Konfiguration',
+          {rackCfg.mixed ? tr('Verschieden gebaut, Aufbau im Setup-Assistenten, Schritt „Regal“') : <>{tr('{0} Regale · {1} Fächer · Magazin-Fach {2} — Anzahl auf der Seite „Regal“, Reiter „Einstellungen“',
               numRacks, rackCfg.slots_per_rack, magazineSlot || tr('keins'))}</>}
         </span>
       </div>

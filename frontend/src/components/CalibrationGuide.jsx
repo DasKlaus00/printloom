@@ -17,7 +17,7 @@ import { compactRacks, DOOR_POINTS, FLOW, PRINTER_POINTS, farSlot, farmOps, fixJ
 import { MAX_DELTA, addTip, draftFor, draftState, loadDrafts, payload, preview, rebase, reconcile, shown,
          storeDrafts } from '../services/fineDraft'
 import { useLanguage, trProblem } from '../services/i18n'
-import { askSection } from '../services/pageTarget'
+import { askSection, CALIBRATION_EVENT, takeCalibration } from '../services/pageTarget'
 import { usePageActive } from '../services/useAutoRefresh'
 import { CompactRackMeasure } from './CompactRack'
 import FirstCalibration from './FirstCalibration'
@@ -188,6 +188,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
   const [msg, setMsg] = useState(null)                      // { text, err }
   const [classic, setClassic] = useState(false)
   const [tour, setTour] = useState(null)                    // Schnelltest: { n, of, stop, moving, ended }
+  const [wanted, setWanted] = useState(null)                // von der Seite „Regal“: { stage, rack, slot }
   const [drafts, setDrafts] = useState(loadDrafts)          // Feinjustierung, noch nicht gespeichert
   const [loading, setLoading] = useState(false)
   const [loadedAt, setLoadedAt] = useState(null)
@@ -347,6 +348,24 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
 
   const reload = <button type="button" disabled={loading} className="btn btn-ghost btn-sm min-h-[44px] min-w-[7.5rem]" onClick={() => load()}>{loading ? tr('Lade…') : tr('Neu laden')}</button>
   const loadError = failed && <p className="text-red-300">{tr('Laden fehlgeschlagen, neuer Versuch folgt: {0}', failed.text)}</p>
+  // Von der Seite „Regal“ gewählt: dorthin, sobald die Daten da sind und der Arm nicht fährt.
+  useEffect(() => {
+    const on = () => { const w = takeCalibration(); if (w) setWanted(w) }
+    on()
+    window.addEventListener(CALIBRATION_EVENT, on)
+    return () => window.removeEventListener(CALIBRATION_EVENT, on)
+  }, [])
+  useEffect(() => {
+    if (!wanted || !data || busy) return
+    const { stage: to = 'racks', rack: r, slot: s } = wanted
+    setStage(to); setMsg(null); setAt({ grab: -1, store: -1 })
+    if (r) setRack(r)
+    if (s) setSlot(s)
+    setOpen(to === 'racks' && r ? `rack:${r}` : '')
+    setJumped({ row: null })
+    setWanted(null)
+  }, [wanted, data, busy])
+
   if (!data) {
     return (
       <div role="status" className="space-y-2 text-sm text-surface-500">

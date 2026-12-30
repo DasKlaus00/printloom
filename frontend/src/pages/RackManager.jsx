@@ -2,17 +2,18 @@ import React, { useState, useEffect, useCallback } from 'react'
 import { pushToast } from '../services/toast'
 import { autofarmService, rackManagerService } from '../services/api'
 import { apiError } from '../services/apiError'
-import { parseNumber, parseRackForm, rackSaveError } from '../services/rackForm'
-import { isCompact } from '../services/rackUtils'
+import { parseNumber, rackSaveError } from '../services/rackForm'
+import { racksOf } from '../services/rackUtils'
 import { endSlots, slotChange } from '../services/rackBoard'
+import { askCalibration, RACK_TAB_EVENT, takeRackTab } from '../services/pageTarget'
 import { useAutoRefresh } from '../services/useAutoRefresh'
 import { useLanguage } from '../services/i18n'
 import HoldButton from '../components/HoldButton'
 import PageHeader from '../components/PageHeader'
 import RackBoard from '../components/RackBoard'
 import { useRackChanged } from '../components/Taken'
-import RackPreview from '../components/RackPreview'
-import BusyButton from '../components/BusyButton'
+import RackSettings from '../components/RackSettings'
+import GlideTabs from '../components/GlideTabs'
 
 /* Erstes und letztes Fach je Regal sperren. Kein eigener Speicher: Der Schalter zeigt und
    setzt den Fachstatus 'off', auch beim Kompakt-Regal. */
@@ -58,14 +59,12 @@ function EndSlots({ rackData, jobs, running, onStatus, tr }) {
 }
 
 /* ── Main Component ───────────────────────────────────────────────── */
-function RackManager() {
+const TABS = [['board', 'Belegung'], ['lock', 'Sperren'], ['measure', 'Einmessen'], ['test', 'Testen'], ['settings', 'Einstellungen']]
+
+function RackManager({ setCurrentPage }) {
   const { tr } = useLanguage()
   const [data, setData]             = useState(null)
-  const [numRacks,    setNumRacks]    = useState(3)
-  const [slotsPerRack, setSlotsPerRack] = useState(6)
-  const [slotH, setSlotH]           = useState(50)
-  const [slotTol, setSlotTol]       = useState(20)   // Fächer-Toleranz (mm)
-  const [saving, setSaving]         = useState(false)
+  const [tab, setTab]               = useState('board')
   // Ohne Auskunft gilt die Farm als laufend: Ein Fach, in das gedruckt wird, bleibt gesperrt.
   const [farm, setFarm]             = useState({ running: true, jobs: [] })
 
@@ -75,10 +74,6 @@ function RackManager() {
     try {
       const r = await rackManagerService.getAll()
       setData(r.data)
-      setNumRacks(r.data.num_racks      ?? 3)
-      setSlotsPerRack(r.data.slots_per_rack ?? 6)
-      setSlotH(r.data.slot_height_mm ?? 50)
-      setSlotTol(r.data.slot_tolerance_mm ?? 20)
     } catch {
       showFeedback(tr('Laden fehlgeschlagen'), false)
     }
@@ -86,9 +81,14 @@ function RackManager() {
 
   useEffect(() => { load() }, [load])
 
-  /* Keep the rack visualization current without clobbering the config
-     input fields (num racks / slots / height) that `load` also seeds.
-     Refreshes on interval and when the tab/PWA regains focus. */
+  // Ein anderer Verweis (Konfiguration) nennt den Reiter, den er meint.
+  useEffect(() => {
+    const on = () => { const t = takeRackTab(); if (t) setTab(t) }
+    on()
+    window.addEventListener(RACK_TAB_EVENT, on)
+    return () => window.removeEventListener(RACK_TAB_EVENT, on)
+  }, [])
+
   const refreshData = useCallback(async () => {
     try {
       const r = await rackManagerService.getAll()
@@ -167,125 +167,33 @@ function RackManager() {
     }
   }
 
-  const handleSave = async () => {
-    // Geprüft statt Number(): Ein geleertes Feld wurde bis v1.1.49 still 0.
-    const { body, errors } = parseRackForm({
-      num_racks: numRacks, slots_per_rack: slotsPerRack, slot_height_mm: slotH, slot_tolerance_mm: slotTol,
-    }, data?.limits || {})
-    const bad = Object.entries(errors)
-    if (bad.length) return showFeedback(bad.map(([k, v]) => `${k}: ${v}`).join(' · '), false)
-    setSaving(true)
-    try {
-      await rackManagerService.updateConfig(body)
-      await load()
-      showFeedback(tr('Gespeichert'))
-    } catch (e) {
-      showFeedback(rackSaveError(e), false)
-    } finally {
-      setSaving(false)
-    }
+  const measure = (rack, slot) => {
+    askCalibration({ stage: 'racks', rack, slot })
+    setCurrentPage?.('kalibrierung')
+  }
+  const goTest = () => {
+    askCalibration({ stage: 'test' })
+    setCurrentPage?.('kalibrierung')
   }
 
   const slots = data?.slots ?? {}
   // Ohne Magazin füllt sich nichts von selbst auf.
   const refills = !data?.mixed && (data?.magazine_slot ?? 0) > 0
   const doneIds = Object.keys(slots).filter(k => slots[k].status === 'done')
-  // Kompakt-Regal: Fachabstand und Armbewegung hängen zusammen (CompactRackPlan
-  // speichert beides). Hier geändert, liefen sie auseinander — deshalb nur lesen.
-  const compact = isCompact(data)
-  const locked = compact || !!data?.mixed       // verschieden gebaut: nur im Setup
-
   const counts = Object.values(slots).reduce((acc, s) => {
     acc[s.status] = (acc[s.status] ?? 0) + 1
     return acc
   }, {})
 
-  const hasChanges = data
-    && (Number(numRacks)     !== data.num_racks
-      || Number(slotsPerRack) !== data.slots_per_rack
-      || Number(slotH)        !== data.slot_height_mm
-      || Number(slotTol)      !== data.slot_tolerance_mm)
-
   return (
     <div className="space-y-6">
       <PageHeader title={tr('Regal')} />
+      <GlideTabs label={tr('Regal')} value={tab} onChange={setTab}
+        options={TABS.map(([id, label]) => ({ id, label: tr(label) }))} />
 
-      {/* ── Config ───────────────────────────────────────── */}
-      <div className="card">
-        <p className="section-label">{tr('Regal-Konfiguration')}</p>
-        {data?.mixed && (
-          <p className="text-xs text-surface-500 mb-3">
-            {tr('Die Regale sind verschieden gebaut. Bauart, Fächer und Inhalt änderst du im Setup-Assistenten, Schritt „Regal“.')}
-          </p>
-        )}
-        {compact && !data?.mixed && (
-          <p className="text-xs text-surface-500 mb-3">
-            {tr('Kompakt-Regal: Regale, Fächer, Fachabstand und leere Platten änderst du im Setup-Assistenten (Schritt „Regal“) — dort werden Regal und Armbewegung zusammen gespeichert.')}
-          </p>
-        )}
-        {!data?.mixed && <>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
-          <div>
-            <label className="text-xs text-surface-500 block mb-1">
-              {tr('Anzahl Racks')}
-              <span className="text-surface-700 ml-1">{tr('(nebeneinander)')}</span>
-            </label>
-            <input aria-label={tr('Anzahl Racks')}
-              type="number" min="1" max={data?.limits?.num_racks?.[1]} value={numRacks} disabled={locked}
-              onChange={e => setNumRacks(e.target.value)}
-              className="font-mono w-full"
-            />
-          </div>
-          <div>
-            <label className="text-xs text-surface-500 block mb-1">
-              {tr('Fächer pro Rack')}
-              <span className="text-surface-700 ml-1">{tr('(übereinander)')}</span>
-            </label>
-            <input aria-label={tr('Fächer pro Rack')}
-              type="number" min="1" max={data?.limits?.slots_per_rack?.[1]} value={slotsPerRack} disabled={locked}
-              onChange={e => setSlotsPerRack(e.target.value)}
-              className="font-mono w-full"
-            />
-          </div>
-          <div>
-            <label className="text-xs text-surface-500 block mb-1">{tr('Fachhöhe (mm)')}</label>
-            <input aria-label={tr('Fachhöhe (mm)')}
-              type="number" min="10" max="500" step="1" value={slotH} disabled={locked}
-              onChange={e => setSlotH(e.target.value)}
-              className="font-mono w-full"
-            />
-          </div>
-          {!compact && <div>
-            <label className="text-xs text-surface-500 block mb-1">
-              {tr('Fächer-Toleranz (mm)')}
-              <span className="text-surface-700 ml-1">{tr('(Überstand nach oben)')}</span>
-            </label>
-            <input aria-label={tr('Fächer-Toleranz (mm)')}
-              type="number" min="0" max="100" step="1" value={slotTol}
-              onChange={e => setSlotTol(e.target.value)}
-              className="font-mono w-full"
-            />
-            <p className="text-[11px] text-surface-600 mt-1">
-              {tr('Wie weit ein Objekt über sein oberstes Fach ragen darf, bevor ein weiteres reserviert wird. Höher = weniger Fächer, aber Kollisionsgefahr.')}
-            </p>
-          </div>}
-        </div>
+      {tab === 'settings' && <RackSettings setCurrentPage={setCurrentPage} />}
 
-        {/* 2.4 — Live-Vorschau: aktualisiert sich beim Tippen */}
-        <RackPreview numRacks={numRacks} slotsPerRack={slotsPerRack} slotHeightMm={slotH}
-          topDown={compact} limits={data?.limits} />
-
-        <div className="flex items-center gap-4">
-          <BusyButton busy={saving} busyLabel={tr('Speichert...')} onClick={handleSave} disabled={saving || !hasChanges || locked} className="btn btn-primary">{tr('Speichern')}</BusyButton>
-          {data && (
-            <span className="text-xs text-surface-600 font-mono">
-              {tr('Aktuell: {0} Racks × {1} Fächer = {2} gesamt · {3} mm', data.num_racks, data.slots_per_rack, data.num_racks * data.slots_per_rack, data.slot_height_mm)}
-            </span>
-          )}
-        </div>
-        </>}
-      </div>
-
+      {tab === 'board' && <>
       {/* ── Stats ────────────────────────────────────────── */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         {[
@@ -301,8 +209,6 @@ function RackManager() {
           </div>
         ))}
       </div>
-
-      <EndSlots rackData={data} jobs={farm.jobs} running={farm.running} onStatus={handleSlotStatus} tr={tr} />
 
       {/* ── Rack Visual ──────────────────────────────────── */}
       <div className="card">
@@ -322,10 +228,41 @@ function RackManager() {
         </div>
 
         <RackBoard rackData={data} jobs={farm.jobs} running={farm.running}
-          onClear={handleResetSlot} onLock={handleSlotStatus} onPlate={togglePlate} onMagazine={saveMagazine} />
+          onClear={handleResetSlot} onLock={handleSlotStatus} onPlate={togglePlate} onMagazine={saveMagazine}
+          onMeasure={measure} />
         <p className="mt-4 pt-3 border-t border-surface-700 text-xs text-surface-500">{tr('Status wird von Auto Farm verwaltet')}</p>
       </div>
+      </>}
 
+      {tab === 'lock' && <EndSlots rackData={data} jobs={farm.jobs} running={farm.running} onStatus={handleSlotStatus} tr={tr} />}
+      {tab === 'lock' && (
+        <p className="text-xs text-surface-400">{tr('Jedes andere Fach sperrst du unter „Belegung“: Fach antippen.')}</p>
+      )}
+
+      {tab === 'measure' && (
+        <div className="card space-y-3">
+          <p className="text-sm text-surface-400">{tr('Eingemessen wird in der Kalibrierung, mit dem gewählten Regal schon eingestellt. Für ein bestimmtes Fach: unter „Belegung“ das Fach antippen.')}</p>
+          <div className="flex flex-wrap gap-2">
+            {racksOf(data).filter(r => r.content !== 'none').map(r => (
+              <button key={r.nr} type="button" className="btn btn-secondary btn-sm min-h-[var(--hit)]"
+                onClick={() => measure(r.nr, 1)}>{tr('Regal {0} einmessen', r.nr)}</button>
+            ))}
+          </div>
+          <button type="button" className="btn btn-ghost btn-sm min-h-[var(--hit)]" onClick={() => setCurrentPage?.('drucker')}>
+            {tr('Alle Werte als Zahlen: Drucker & Regale →')}
+          </button>
+        </div>
+      )}
+
+      {tab === 'test' && (
+        <div className="card space-y-3">
+          <p className="text-sm text-surface-400">{tr('Greifen testen: unter „Belegung“ ein Fach mit leerer Platte antippen. Das geht nur bei stehender Farm.')}</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn btn-secondary btn-sm min-h-[var(--hit)]" onClick={() => setTab('board')}>{tr('Zur Belegung')}</button>
+            <button type="button" className="btn btn-secondary btn-sm min-h-[var(--hit)]" onClick={goTest}>{tr('Alle Tests in der Kalibrierung')}</button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

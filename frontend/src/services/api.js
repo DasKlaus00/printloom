@@ -120,6 +120,9 @@ export const controlService = {
                                                 revision ? { headers: { 'If-Match': revision } } : undefined),
   runOp:               (body)  => api.post('/control/ottoeject/op', body),
   previewOp:           (body)  => api.post('/control/ottoeject/preview', body),
+  // „Greifen testen“ direkt am Fach: eigener Weg, nur bei stehender Farm (control.py)
+  rackTestState:       (rack, slot) => api.get('/control/ottoeject/rack-test', { params: { rack, slot } }),
+  rackTest:            (body)  => api.post('/control/ottoeject/rack-test', body),
   // Plausibilitätsprüfung der Geometrie (Achsgrenzen) — prüft ohne zu speichern
   checkGeometry:       (g)     => api.post('/control/ottoeject/geometry/check', { geometry: g }),
   getAxisLimits:       ()      => api.get('/control/ottoeject/limits'),
