@@ -1,5 +1,6 @@
 /* Kompakt-Regal im Frontend (seit v1.1.80). Die Fachwahl rechnet nur das Backend
    (test_compact_rack.py, test_forecast.py). */
+import { measuresFrom, measuresBody } from '../components/CompactRack'
 import { describe, it, expect } from 'vitest'
 import { compactPlateSource, isCompact, slotForRow, compactBottomZ, compactReach, compactLowestZ,
          compactPlatesOutOfReach } from './rackUtils'
@@ -119,5 +120,14 @@ describe('Kompakt-Regal: nicht erreichbar und Absenkweg', () => {
     expect(compactLowestZ(g, 353, 23, 16)).toBe(-2)          // Fach 23 auf Z 1, Lösen 3 mm tiefer
     expect(compactLowestZ(g, 356, 23, 16)).toBe(1)
     expect(compactLowestZ({}, 353, 23, 16)).toBe(1)          // Z-Grenze unbekannt: nur die Fachhöhe
+  })
+})
+
+describe('gemessene Maße für freie Fächer', () => {
+  it('bleiben leer, solange nichts eingetragen ist, und werden nie 0', () => {
+    expect(measuresFrom({})).toEqual({ gripper: '', headroom: '' })
+    expect(measuresBody(measuresFrom({}))).toEqual({ compact_gripper_mm: null, compact_headroom_mm: null })
+    expect(measuresBody(measuresFrom({ compact_gripper_mm: 12.5, compact_headroom_mm: 0 })))
+      .toEqual({ compact_gripper_mm: 12.5, compact_headroom_mm: 0 })
   })
 })

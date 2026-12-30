@@ -7,7 +7,7 @@ gespeichert. Ohne FastAPI, liest und schreibt nichts.
 """
 import logging
 
-from app.services import geometry_check, rack_logic
+from app.services import forecast, geometry_check, rack_logic
 from app.services import ottoeject_motion as motion
 
 logger = logging.getLogger(__name__)
@@ -57,7 +57,8 @@ def _free_run(data: dict, rack: int, taken: set) -> list:
     """Die längste Folge freier Fächer eines Regals (Fachnummern aufsteigend)."""
     view = rack_logic.rack_cfg(data, rack)
     slots = data.get("slots") or {}
-    reserved = rack_logic.reserved_source_slots(data)
+    # Wohin ein liegender Druck ragt, ist nicht frei.
+    reserved = rack_logic.reserved_source_slots(data) | set(forecast.covered(data))
     best, run = [], []
     for s in range(1, rack_logic.slots_of(view, rack) + 1):
         key = f"{rack}-{s}"

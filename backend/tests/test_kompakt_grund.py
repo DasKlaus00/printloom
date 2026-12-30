@@ -26,6 +26,12 @@ def test_braucht_und_frei_sind():
     assert saetze(planen(voll_bis_auf()), 4) == ["Regal 1: Braucht 2 Fächer am Stück, frei ist keines"]
 
 
+def test_wohin_ein_druck_ragt_ist_nicht_frei():
+    data = voll_bis_auf(8, 9)
+    ablegen(data, "1-10", 30)                             # 30 + 8 mm: ragt in Fach 9 und 8
+    assert saetze(planen(data), 40) == ["Regal 1: Braucht 4 Fächer am Stück, frei ist keines"]
+
+
 def test_frei_aber_nicht_nutzbar():
     data = planen(voll_bis_auf(3, 4, 5, 6))
     assert rack_logic.store_slot(data, 4) is None
