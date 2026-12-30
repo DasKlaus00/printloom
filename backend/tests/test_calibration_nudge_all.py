@@ -118,3 +118,52 @@ def test_abstandsgruppen_nach_dem_stand_davor():
     b = cal.nudge(a, "pitch", "z", 0.1, rack=2, group_of=g)
     assert cal.pitch_of(b, 1) == pytest.approx(16.1)
     assert cal.pitch_of(b, 2) == pytest.approx(16.2)
+
+
+@run
+async def test_antwort_verloren_zweiter_versuch_verschiebt_nicht_nochmal(anlage):
+    r = await setup()
+    body = {"revision": r["revision"], "changes": [c("rack", "z", 2)]}
+    await api.nudge_all(body)
+    d = await refused(body, 409)
+    assert d["problems"][0]["code"] == "stale_revision"
+    assert api._overview()["racks"][0]["pos"]["z"] == 364
+
+
+@pytest.mark.parametrize("zweimal", [
+    [c("rack", "z", 6), c("rack", "z", 6)],
+    [c("grab_lift", "z", 1), c("grab_lift", "z", 1, rack=2, slot=3)],
+    [c("pitch", "z", 0.1), c("pitch", "z", 0.1, rack=2)],
+])
+@run
+async def test_doppelte_werte_werden_abgelehnt(anlage, zweimal):
+    r = await setup()
+    d = await refused({"revision": r["revision"], "changes": zweimal}, 409)
+    assert d["index"] == 1 and d["problems"][0]["code"] == "duplicate_change"
+
+
+@pytest.mark.parametrize("change", [c("pitch", "x", 0.1), c("pitch", "z", 0.1, rack=9), c("pitch", "z", 0.1, slot=99)])
+@run
+async def test_fachabstand_nur_z_und_nur_an_einem_regal(anlage, change):
+    r = await setup()
+    await refused({"revision": r["revision"], "changes": [change]}, 409)
+    with pytest.raises(HTTPException):
+        await api.nudge(change)
+
+
+@run
+async def test_antwort_gilt_fuer_das_gewaehlte_fach(anlage):
+    r = await setup()
+    done = await api.nudge_all({"revision": r["revision"], "changes": [c("rack", "z", 1)], "rack": 1, "slot": 5})
+    assert done["path"]["rest"]["z"] == 363 - 4 * 16
+
+
+@run
+async def test_ganze_und_kommazahl_sind_derselbe_stand(anlage):
+    await setup()
+    g = raw()
+    g["compact_entry_mm"] = 190
+    storage.write_json(control.GEOMETRY_PATH, g)
+    first = api._overview()["revision"]
+    storage.write_json(control.GEOMETRY_PATH, {**g, "compact_entry_mm": 190.0})
+    assert api._overview()["revision"] == first

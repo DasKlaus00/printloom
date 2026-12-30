@@ -373,6 +373,10 @@ def nudge(g: dict, key: str, axis: str, delta: float, rack: int = 1, slot: int =
     """Feinjustierung: gespeicherten Punkt um `delta` verschieben, ohne dass der Arm dort
     steht. Rechnet über denselben Weg wie `teach`."""
     if key == "pitch":
+        check_slot(g, rack, slot)
+        if axis != "z":
+            raise CalibrationError(problem("axis_no_effect", "error",
+                                           "In dieser Richtung gibt es an diesem Punkt nichts zu verstellen"))
         g = deepcopy(g)
         g["calibrated"] = dict(g.get("calibrated") or {})
         _set_pitch(g, pitch_of(g, rack) + delta, rack, group_of)

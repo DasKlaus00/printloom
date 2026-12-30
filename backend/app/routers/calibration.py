@@ -5,6 +5,7 @@ selbst vom Gerät, rechnet um (services/calibration.py), speichert und antwortet
 Stand, der ab jetzt gefahren wird. Damit gibt es keine zweite Rechenstelle im Browser und
 keine alte Kopie, die einen Wert wieder überschreibt.
 """
+import json
 import logging
 import math
 
@@ -50,7 +51,10 @@ def _revision(g: dict) -> str:
     """Stand, auf dem die Werte der Seite beruhen: Geometrie-Datei UND was die Regal-Datei
     zum Rechnen beiträgt. Die Magazin-Zähler zählt die Farm laufend, sie verschieben
     keinen eingemessenen Wert."""
-    return storage.etag([_file_revision(), {k: v for k, v in g.items() if k != "magazine_counts"}])
+    stand = [geometry_store.load_raw(control.GEOMETRY_PATH),
+             {k: v for k, v in g.items() if k != "magazine_counts"}]
+    # 362 und 362.0 sind derselbe Wert: je nach Schreiber steht das eine oder das andere da.
+    return storage.etag(json.loads(json.dumps(stand), parse_int=float))
 
 
 def _overview(rack: int = 1, slot: int = 1) -> dict:
@@ -296,10 +300,27 @@ def _at(index: int, e: HTTPException) -> HTTPException:
     return HTTPException(e.status_code, detail={**detail, "index": index})
 
 
+def _value_id(g: dict, key: str, axis: str, w: dict) -> tuple:
+    """Welcher gespeicherte Wert wird verschoben? Zweimal derselbe in einer Liste umginge die
+    Grenze je Änderung."""
+    if key == "rack":
+        return key, w["rack"], axis
+    if key == "slot":
+        return key, w["rack"], w["slot"], axis
+    if key == "pitch":
+        cfg = motion.for_rack(g, w["rack"])
+        return key, motion.is_compact(cfg), round(cal.pitch_of(g, w["rack"]), 2)
+    if key in cal.PRINTER_POINTS:
+        return key, motion.printer_block(g, w["printer"] or None)["id"], axis
+    return key, axis
+
+
 @router.post("/nudge-all")
 async def nudge_all(request: dict):
     """Gesammelte Feinjustierung: alles oder nichts.
-    Body: {revision, changes: [{key, axis, delta, rack?, slot?, printer?}]}"""
+    Body: {revision, changes: [{key, axis, delta, rack?, slot?, printer?}], rack?, slot?}
+    `rack`/`slot` oben: was die Seite gerade zeigt, dafür gilt die Antwort."""
+    view = _where(request)
     revision, changes = request.get("revision"), request.get("changes")
     if not isinstance(revision, str) or not revision:
         raise HTTPException(400, "Der Stand (revision) fehlt")
@@ -323,9 +344,14 @@ async def nudge_all(request: dict):
             raise _refuse(problem("stale_revision", "error",
                                   "Der gespeicherte Stand hat sich inzwischen geändert. Die neu geladenen "
                                   "Werte prüfen und noch einmal speichern."))
-        start = g
+        start, seen = g, set()
         for i, (key, axis, delta, w) in enumerate(parsed):
             try:
+                value = _value_id(start, key, axis, w)
+                if value in seen:
+                    raise cal.CalibrationError(problem("duplicate_change", "error",
+                                                       "Derselbe Wert steht zweimal in der Liste"))
+                seen.add(value)
                 g = cal.nudge(g, key, axis, delta, group_of=start, **w)
             except cal.CalibrationError as e:
                 raise _at(i, _refuse(e.problem))
@@ -336,8 +362,7 @@ async def nudge_all(request: dict):
     else:
         _store(change)
     logger.info(f"Calibration: {len(parsed)} collected changes saved")
-    w = parsed[-1][3]
-    return _overview(w["rack"], w["slot"])
+    return _overview(view["rack"], view["slot"])
 
 
 def _store_pitch(change) -> None:

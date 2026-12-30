@@ -131,7 +131,7 @@ export const controlService = {
 // antwortet mit dem Stand, der ab jetzt gefahren wird (backend/app/routers/calibration.py).
 const CAL = '/control/ottoeject/calibration'
 export const calibrationService = {
-  get:   (params) => api.get(CAL, { params }),
+  get:   (params) => api.get(CAL, { params, timeout: 10000 }),
   goto:  (body)   => api.post(`${CAL}/goto`, body),
   step:  (body)   => api.post(`${CAL}/step`, body),
   retract: ()     => api.post(`${CAL}/retract`),

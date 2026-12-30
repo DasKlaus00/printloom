@@ -14,7 +14,8 @@ import { calibrationService, controlService } from '../services/api'
 import { untilStill } from '../services/armStill'
 import { compactRacks, DOOR_POINTS, FLOW, PRINTER_POINTS, farSlot, farmOps, nextStep, pitchGroups, quickStops, rackSlots, realRacks,
          signed, stagesOf, stepPoint } from '../services/calibrationFlow'
-import { MAX_DELTA, addTip, draftDelta, payload, shown } from '../services/fineDraft'
+import { MAX_DELTA, addTip, draftFor, draftState, isFlipped, loadDrafts, payload, rebase, reconcile, shown,
+         storeDrafts } from '../services/fineDraft'
 import { useLanguage, trProblem } from '../services/i18n'
 import { usePageActive } from '../services/useAutoRefresh'
 import { CompactRackMeasure } from './CompactRack'
@@ -137,7 +138,7 @@ function SlotPicker({ data, rack, slot, onRack, onSlot, busy, tr, racks = realRa
    axes: [Achse, Name, Wert, flip, mitVorzeichen]. flip = die Zahl ist ein Abstand zum Fach und
    wird kleiner, wenn der Arm weiter vorfährt; „+“ soll trotzdem die Zahl erhöhen.
    `draft(achse)` = gesammelte, noch nicht gespeicherte Tipps. */
-function FineRow({ label, value, axes, onNudge, draft, busy, note }) {
+function FineRow({ label, errorLabel = label, value, axes, onNudge, draft, busy, note }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 border-b border-surface-700 last:border-0">
       <div className="flex-1 min-w-[11rem]">
@@ -146,17 +147,18 @@ function FineRow({ label, value, axes, onNudge, draft, busy, note }) {
       </div>
       <div className="flex flex-wrap gap-3">
         {axes.map(([axis, name, val, flip, sign]) => {
-          const d = draft(axis)
+          const { delta: d, conflict } = draft(axis)
           const v = shown(val, d, flip)
-          const tip = (dir) => onNudge(axis, dir, `${label}, ${name}`)
+          const tip = (dir) => onNudge(axis, dir, `${errorLabel}, ${name}`)
+          const locked = busy || value === null || val == null || conflict
           return (
             <div key={axis} className="flex items-center gap-1">
-              <button type="button" disabled={busy || value === null} onClick={() => tip(flip ? 1 : -1)}
+              <button type="button" disabled={locked} onClick={() => tip(flip ? 1 : -1)}
                 aria-label={`${label}, ${name} −`} className="btn btn-secondary btn-sm w-11 min-h-[44px]">−</button>
-              <span className={`font-mono text-sm text-center w-20 ${d ? 'text-amber-300 font-semibold' : 'text-surface-100'}`}>
+              <span className={`font-mono text-sm text-center w-20 ${conflict ? 'text-red-300 font-semibold' : d ? 'text-amber-300 font-semibold' : 'text-surface-100'}`}>
                 <span className="block text-[11px] font-normal text-surface-500">{name}</span>{v == null ? '—' : sign ? signed(v) : v}
               </span>
-              <button type="button" disabled={busy || value === null} onClick={() => tip(flip ? -1 : 1)}
+              <button type="button" disabled={locked} onClick={() => tip(flip ? -1 : 1)}
                 aria-label={`${label}, ${name} +`} className="btn btn-secondary btn-sm w-11 min-h-[44px]">+</button>
             </div>
           )
@@ -183,7 +185,8 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
   const [msg, setMsg] = useState(null)                      // { text, err }
   const [classic, setClassic] = useState(false)
   const [tour, setTour] = useState(null)                    // Schnelltest: { n, of, stop, moving, ended }
-  const [drafts, setDrafts] = useState([])                  // Feinjustierung, noch nicht gespeichert
+  const [drafts, setDrafts] = useState(loadDrafts)          // Feinjustierung, noch nicht gespeichert
+  const [loading, setLoading] = useState(false)
   const [loadedAt, setLoadedAt] = useState(null)
   const [failed, setFailed] = useState(null)                // { n, text } nach einem Ladefehler
   const loadNr = useRef(0)                                  // überholte Antworten verwerfen
@@ -213,6 +216,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
   }, [tr])
   const load = useCallback(async () => {
     const nr = ++loadNr.current
+    setLoading(true)
     try {
       const r = await calibrationService.get({ rack, slot })
       if (!alive.current || nr !== loadNr.current) return
@@ -221,7 +225,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
       if (alive.current && nr === loadNr.current) {
         setFailed(f => ({ n: (f?.n || 0) + 1, text: apiError(e, tr('Geometrie nicht lesbar')) }))
       }
-    }
+    } finally { if (alive.current && nr === loadNr.current) setLoading(false) }
   }, [rack, slot, tr])
   useEffect(() => { if (active) load() }, [active, load])
   useEffect(() => { if (active) readPos() }, [active, readPos])
@@ -239,6 +243,15 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
     return () => window.removeEventListener('printloom:geometrySaved', on)
   }, [active, load])
   const dirty = drafts.length > 0
+  useEffect(() => { storeDrafts(drafts) }, [drafts])
+  // Nach jedem Laden: Was schon so gespeichert ist, war kein Entwurf mehr.
+  useEffect(() => {
+    if (!data) return
+    const res = reconcile(drafts, data)
+    if (!res.done.length) return
+    setDrafts(res.drafts)
+    say(tr('War schon gespeichert, Entwurf entfernt: {0}', res.done.map(d => d.label).join(' · ')))
+  }, [data])   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!dirty) return
     const on = (e) => { e.preventDefault(); e.returnValue = '' }
@@ -304,18 +317,24 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
     if (busy || !drafts.length) return
     setBusy(true); setMsg(null)
     try {
-      const r = await calibrationService.nudgeAll({ revision: data.revision, changes: payload(drafts) })
+      const r = await calibrationService.nudgeAll({ revision: data.revision, changes: payload(drafts), rack, slot })
       if (!alive.current) return
       setDrafts([]); saved(r.data)
-      say(tr('✓ Änderungen gespeichert. Dorthin fährt der Arm ab jetzt.'))
+      say(tr('✓ Änderungen gespeichert.'))
     } catch (e) {
+      // Ohne Antwort kann der Server trotzdem gespeichert haben: nachsehen statt raten.
+      if (!e?.response || e.response.status >= 500) {
+        say(tr('Unklar, ob gespeichert wurde. Die Werte werden neu geladen. {0}', apiError(e)), true)
+        load()
+        return
+      }
       const at = drafts[apiDetail(e)?.index]
       say(at ? tr('Nichts gespeichert. {0}: {1}', at.label, apiError(e)) : apiError(e, tr('Speichern fehlgeschlagen')), true)
       if (e?.response?.status === 409) load()      // meist ein neuer Stand: zeigen, Entwürfe bleiben
     } finally { if (alive.current) setBusy(false) }
   }
 
-  const reload = <button type="button" className="btn btn-ghost btn-sm min-h-[44px]" onClick={() => load()}>{tr('Neu laden')}</button>
+  const reload = <button type="button" disabled={loading} className="btn btn-ghost btn-sm min-h-[44px]" onClick={() => load()}>{loading ? tr('Lade…') : tr('Neu laden')}</button>
   const loadError = failed && <p className="text-red-300">{tr('Laden fehlgeschlagen, neuer Versuch folgt: {0}', failed.text)}</p>
   if (!data) {
     return (
@@ -326,6 +345,8 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
     )
   }
 
+  const states = drafts.map(d => draftState(drafts, data, d))
+  const conflicted = states.some(s => s.state !== 'ok')
   const pid = data.printers.find(p => p.id === printer)?.id || data.printers[0]?.id || ''
   const p = data.printers.find(x => x.id === pid)
   const stages = stagesOf(data, pid)
@@ -381,6 +402,13 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
     </div>
   )
 
+  const classicNotice = data.path && !data.path.on && (
+    <div role="status" className="rounded border border-amber-700 bg-amber-950 px-3 py-2 flex flex-wrap items-center gap-3">
+      <p className="flex-1 min-w-[14rem] text-[13px] text-amber-300">{tr('Die Farm fährt noch den klassischen Ablauf. Die Höhen von hier gelten erst nach dem Umschalten, Regaltiefe und Einlege-Punkt sofort.')}</p>
+      <button type="button" className="btn btn-primary btn-sm min-h-[44px]" disabled={busy} onClick={() => switchPath(true)}>{tr('Neuen Ablauf verwenden')}</button>
+    </div>
+  )
+
   const flow = (op) => {
     const i = at[op]
     const run = async (index) => {
@@ -398,12 +426,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
     const mustTeach = pending
     return (
       <div className="space-y-3">
-        {!data.path.on && (
-          <div role="status" className="rounded border border-amber-700 bg-amber-950 px-3 py-2 flex flex-wrap items-center gap-3">
-            <p className="flex-1 min-w-[14rem] text-[13px] text-amber-300">{tr('Die Farm fährt noch den klassischen Ablauf. Die Höhen von hier gelten erst nach dem Umschalten, Regaltiefe und Einlege-Punkt sofort.')}</p>
-            <button type="button" className="btn btn-primary btn-sm min-h-[44px]" disabled={busy} onClick={() => switchPath(true)}>{tr('Neuen Ablauf verwenden')}</button>
-          </div>
-        )}
+        {classicNotice}
         <p className="text-[13px] text-surface-400">
           {op === 'grab'
             ? tr('Lege eine leere Platte in das gewählte Fach. Dann Schritt für Schritt fahren; was du übernimmst, gilt für alle Kompakt-Regale und Fächer.')
@@ -610,9 +633,19 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
       const pathRack = own.some(x => x.nr === rack) ? rack : own[0]?.nr ?? rack
       const at = (key, extra) => ({ key, rack, slot, printer: '', ...extra })
       const onPath = { rack: pathRack, slot: Math.min(slot, rackSlots(data, pathRack).slots) }
+      const macros = farmOps(data, pid).filter(o => !o.on)
+      const entry = (key, extra, axis) => {
+        const d = draftFor(drafts, data, { ...at(key, extra), axis })
+        return { delta: d?.delta ?? 0, conflict: !!d && states[drafts.indexOf(d)].state !== 'ok' }
+      }
       const fineProps = (key, extra) => ({
         busy,
-        draft: (axis) => draftDelta(drafts, data, { ...at(key, extra), axis }),
+        draft: (axis) => {
+          const own = entry(key, extra, axis)
+          if (key !== 'rack' || axis === 'x') return own
+          // Die Regalzeile zeigt das Messfach: Dessen eigene Abweichung gehört mit in die Vorschau.
+          return { ...own, delta: own.delta + entry('slot', { slot: r.slot }, axis).delta }
+        },
         onNudge: (axis, dir, label) => {
           const res = addTip(drafts, data, { ...at(key, extra), axis, delta: dir * fine, label })
           if (res.tooBig) { say(tr('Höchstens {0} mm je Wert auf einmal. Erst speichern.', MAX_DELTA), true); return }
@@ -622,6 +655,12 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
       return (
         <div className="space-y-4">
           <p className="text-[13px] text-surface-400">{tr('Tipps werden gesammelt und erst mit „Speichern“ übernommen, der Arm bewegt sich dabei nicht. Danach unter „Testen“ prüfen.')}</p>
+          {classicNotice}
+          {macros.length > 0 && (
+            <p role="status" className="rounded border border-amber-700 bg-amber-950 px-3 py-2 text-[13px] text-amber-300">
+              {tr('Hier fährt die Farm noch mit den Makros der OTTOeject: {0}. Die Werte von hier gelten dort erst nach dem Umschalten unter „Testen“.', macros.map(o => tr(o.title)).join(', '))}
+            </p>
+          )}
           <GlideTabs label={tr('Schrittweite in mm')} value={fine} onChange={setFine} options={FINE_MM.map(s => ({ id: s, label: `${s} mm` }))} />
           <SlotPicker data={data} rack={rack} slot={slot} onRack={setRack} onSlot={setSlot} busy={busy} tr={tr} />
           <div>
@@ -629,7 +668,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
               axes={[['x', 'X', r.pos.x], ['y', tr('Tiefe Y'), r.pos.y], ['z', tr('Höhe Z'), r.pos.z]]} />
             <FineRow label={tr('Nur Regal {0}, Fach {1}', rack, slot)} {...fineProps('slot')} note={tr('Abweichung nur für dieses eine Fach')}
               axes={[['y', tr('Tiefe Y'), trim.y, false, true], ['z', tr('Höhe Z'), trim.z, false, true]]} />
-            <FineRow label={tr('Fachabstand')} {...fineProps('pitch', { slot: 1 })} note={data.pitch_mixed || data.mixed ? tr('gilt für Regal {0} und Regale mit demselben Abstand', rack) : tr('gilt für alle Regale')} axes={[['z', 'mm', data.pitch]]} />
+            <FineRow label={tr('Fachabstand')} {...fineProps('pitch', { slot: 1 })} note={data.pitch_mixed || data.mixed ? tr('gilt für Regal {0} und Regale mit demselben Abstand', rack) : tr('gilt für alle Regale')} axes={[['z', 'mm', r.pitch]]} />
           </div>
           {v && (
             <div>
@@ -649,7 +688,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
             {printerPicker}
             {[...PRINTER_POINTS, ...(p?.enclosed && p?.door ? DOOR_POINTS : [])].map(pt => {
               const q = p?.points?.[pt.key]?.pos
-              return q && <FineRow key={pt.key} label={tr(pt.title)} {...fineProps(pt.key, { printer: pid })}
+              return q && <FineRow key={pt.key} label={tr(pt.title)} errorLabel={`${p.name}: ${tr(pt.title)}`} {...fineProps(pt.key, { printer: pid })}
                 axes={['x', 'y', 'z'].map(a => [a, a.toUpperCase(), q[a]])} />
             })}
           </div>
@@ -682,17 +721,43 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
                 : tr('{0} Änderungen nicht gespeichert – der Arm fährt noch die gespeicherten Werte', drafts.length)}</p>
             )}
             {loadError}
+            {loading && <p className="text-surface-300">{tr('Lade…')}</p>}
             {/* 24-Stunden-Zeit, in jeder Sprache gleich lesbar */}
             {loadedAt && <p className="text-surface-500">{tr('Geladen {0}', loadedAt.toLocaleTimeString('de-DE'))}</p>}
           </div>
           {reload}
           {dirty && (
             <div className="flex flex-wrap gap-2">
-              <HoldButton short disabled={busy} targetKey="speichern" onConfirm={save} className="btn btn-primary btn-sm min-h-[44px]"
+              <HoldButton short disabled={busy || conflicted} targetKey="speichern" onConfirm={save} className="btn btn-primary btn-sm min-h-[44px]"
                 hint={tr('Überschreibt die gespeicherten Werte. Der Arm bewegt sich dabei nicht.')}>{tr('Speichern')}</HoldButton>
-              <HoldButton short disabled={busy} targetKey="verwerfen" onConfirm={() => { setDrafts([]); setMsg(null) }}
+              <HoldButton disabled={busy} targetKey="verwerfen" onConfirm={() => { setDrafts([]); setMsg(null) }}
                 hint={tr('Die nicht gespeicherten Änderungen gehen verloren.')}>{tr('Verwerfen')}</HoldButton>
             </div>
+          )}
+          {dirty && (
+            <ul className="basis-full max-h-32 overflow-y-auto divide-y divide-surface-700">
+              {drafts.map((d, n) => {
+                const { state, now } = states[n]
+                const flip = isFlipped(d)
+                return (
+                  <li key={`${n}:${d.label}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1">
+                    <span className="flex-1 min-w-[10rem] text-surface-200">
+                      {d.label}: <span className="font-mono">{now ?? '—'} → {shown(now, d.delta, flip) ?? '—'}</span>
+                      {state === 'conflict' && <span className="block text-red-300">{tr('Inzwischen geändert: war {0}, jetzt {1}', d.base, now ?? '—')}</span>}
+                      {state === 'dup' && <span className="block text-red-300">{tr('Zwei Änderungen meinen jetzt denselben Fachabstand. Eine verwerfen.')}</span>}
+                    </span>
+                    {state === 'conflict' && now != null && (
+                      <button type="button" disabled={busy} className="btn btn-secondary btn-sm min-h-[44px]"
+                        onClick={() => setDrafts(rebase(drafts, data, d))}>{tr('Behalten')}</button>
+                    )}
+                    {state !== 'ok' && (
+                      <HoldButton disabled={busy} targetKey={`weg:${n}:${d.label}`} onConfirm={() => setDrafts(drafts.filter(o => o !== d))}
+                        hint={tr('Die nicht gespeicherten Änderungen gehen verloren.')}>{tr('Verwerfen')}</HoldButton>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
           )}
         </div>
       </div>
@@ -736,9 +801,13 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
                 <p className="text-[13px] text-surface-500">{tr('Beide bleiben gespeichert, du kannst jederzeit wechseln.')}</p>
               </div>
             )}
+            {dirty && <p role="status" className="text-[13px] text-amber-300">{tr('Gesperrt, solange Änderungen aus „Feinjustieren“ nicht gespeichert sind.')}</p>}
+            {/* sperrt alle Tasten darin, ohne angefangene Schritte zu verlieren */}
+            <fieldset disabled={dirty} className={`space-y-3 min-w-0 ${dirty ? 'opacity-50' : ''}`}>
             {data.compact && !data.mixed && <CompactRackMeasure onMoved={load} />}
             {data.mixed && <p className="text-[13px] text-surface-400">{tr('Verschieden gebaute Regale misst du oben unter „Regale“ ein. Das frühere Einmessen kennt nur gleiche Regale.')}</p>}
             <FirstCalibration numRacks={data.racks.length} magazineSlot={data.magazine_slot} withRacks={!data.compact && !data.mixed} />
+            </fieldset>
           </>}
           {setCurrentPage && (
             <button type="button" className="hit text-sm text-blue-400" onClick={() => setCurrentPage('drucker')}>{tr('Alle Werte als Zahlen: Drucker & Regale →')}</button>
