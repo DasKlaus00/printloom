@@ -1781,6 +1781,8 @@ async def lang_delete(code: str):
 # Inhalt: { "layout": [ {i,x,y,w,h,…} ], "layouts": {bp: [...]}, "hidden": [ids] }.
 # "layout" ist das feste Raster der Farm-Ansicht, "layouts" die Fassungen JE
 # Bildschirmbreite der Startseite. Global (gilt für alle Geräte), Teil des Backups.
+# "views": { "ipad": {layouts, hidden, grid_v} } = weitere Ansichten der Auto Farm. Die
+# Felder oben bleiben die Ansicht „Eigene“; beide Teile werden getrennt gespeichert.
 
 _DASHBOARD_VIEWS = {
     "farm": "dashboard_layout.json",
@@ -1816,18 +1818,17 @@ def _layout_items(items) -> list:
     return out
 
 
-@router.put("/dashboard-layout")
-async def save_dashboard_layout(body: dict, view: str = "farm"):
-    """Layout (Positionen/Größen) + ausgeblendete Panels speichern."""
-    if not isinstance(body, dict):
-        raise HTTPException(400, "Ungültiges Layout")
-    # Nur verwertbare Formen speichern; Ungültiges fällt still weg. Bis v1.1.66 landete
-    # jeder Inhalt in der Datei, und ein kaputter Eintrag (Zahl als Text, ein String
-    # statt einer Liste) brachte beim nächsten Laden das Raster durcheinander.
+_DASHBOARD_EXTRA_VIEWS = ("ipad",)
+
+
+def _layout_part(body: dict) -> dict:
+    """Nur verwertbare Formen; Ungültiges fällt still weg. Bis v1.1.66 landete jeder
+    Inhalt in der Datei, und ein kaputter Eintrag (Zahl als Text, ein String statt einer
+    Liste) brachte beim nächsten Laden das Raster durcheinander."""
     grid_v = body.get("grid_v")
-    payload = {
+    return {
         "layout": _layout_items(body.get("layout")),
-        # Fassungen je Bildschirmbreite (Startseite) — nur ein dict von Listen.
+        # Fassungen je Bildschirmbreite — nur ein dict von Listen.
         "layouts": {k: _layout_items(v) for k, v in body.get("layouts").items() if isinstance(k, str)}
                    if isinstance(body.get("layouts"), dict) else {},
         "hidden": [h for h in body.get("hidden") if isinstance(h, str)]
@@ -1835,5 +1836,35 @@ async def save_dashboard_layout(body: dict, view: str = "farm"):
         # Raster-Version (für die Migration des feineren Rasters)
         "grid_v": grid_v if isinstance(grid_v, int) and not isinstance(grid_v, bool) and grid_v > 0 else 1,
     }
+
+
+@router.put("/dashboard-layout")
+async def save_dashboard_layout(body: dict, view: str = "farm"):
+    """Layout (Positionen/Größen) + ausgeblendete Panels speichern."""
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Ungültiges Layout")
+    path = _dashboard_file(view)
+    # Lesen und Schreiben ohne await dazwischen: Zwei Geräte kommen nacheinander dran.
+    try:
+        old = storage.read_json_checked(path, {})
+    except storage.BrokenFile as e:
+        # Die kaputte Fassung aufheben, bevor sie ersetzt wird.
+        logger.warning(f"Dashboard layout unreadable, keeping a copy: {e}")
+        storage.backup_broken(path)
+        old = {}
+    views = body.get("views")
+    only_views = "views" in body and not any(k in body for k in ("layout", "layouts", "hidden", "grid_v"))
+    payload = dict(old) if only_views else _layout_part(body)
+    keep = dict(old["views"]) if isinstance(old.get("views"), dict) else {}
+    for name in _DASHBOARD_EXTRA_VIEWS:
+        if not isinstance(views, dict) or name not in views:
+            continue
+        if views[name] is None:                     # „↺ Standard" dieser Ansicht
+            keep.pop(name, None)
+        elif isinstance(views[name], dict):
+            keep[name] = _layout_part(views[name])
+    payload.pop("views", None)
+    if keep:
+        payload["views"] = keep
     storage.write_json(_dashboard_file(view), payload)
     return {"success": True}

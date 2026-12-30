@@ -1802,8 +1802,6 @@ const EN_STRINGS = {
   '{0} Jobs laden': 'Load {0} jobs',
   '{0} Datei(en) · {1} Jobs': '{0} file(s) · {1} jobs',
   'Vorlage löschen': 'Delete template',
-  'Jobs in der': 'Add jobs in the',
-  'hinzufügen →': '→',
   'Platte {0}/{1}': 'Plate {0}/{1}',
   'Platte {0} von {1}': 'Plate {0} of {1}',
   'P{0}/{1}': 'P{0}/{1}',
@@ -3246,6 +3244,11 @@ const EN_STRINGS = {
   "So tief kann der Arm beim Lösen nicht absenken (Fach {0})": "The arm cannot lower that far to release (slot {0})",
   "Fach {0} darunter reicht zu weit herauf, der Greifer käme beim Lösen in Fach {1} dagegen": "Slot {0} below reaches too far up; the gripper would hit it while releasing in slot {1}",
   "Was in Fach {0} liegt, hat keine bekannte Höhe — nicht in Fach {1} gelegt": "What lies in slot {0} has no known height — not put into slot {1}",
+  "Arm unbekannt": "Arm unknown",
+  "Ansicht": "View",
+  "Eigene": "Custom",
+  "Bearbeitet wird „Eigene“. „Standard“ bleibt, wie es ist.": "You are editing “Custom”. “Default” stays as it is.",
+  "iPad": "iPad",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import { apiError } from '../services/apiError'
 import { autofarmService } from '../services/api'
 import { useLanguage } from '../services/i18n'
@@ -7,7 +7,7 @@ import Icon from './Icon'
 
 /* Drucker-Übersicht + Arm-Status (Phase 4.7)
    ──────────────────────────────────────────
-   Erscheint NUR, wenn ein Farm-Layout mit Druckern eingerichtet ist. Bei einer
+   Die Kachel erscheint NUR, wenn ein Farm-Layout mit Druckern eingerichtet ist. Bei einer
    klassischen Ein-Drucker-Installation gibt es nichts zu vergleichen, dann bleibt
    die Ansicht wie bisher.
 
@@ -16,23 +16,45 @@ import Icon from './Icon'
    wer wartet — sonst wirkt die Farm „hängend", obwohl sie nur der Reihe nach
    arbeitet. */
 
-export default function PrinterOverview() {
-  const { tr } = useLanguage()
+/* Drucker und Arm-Stand: EINMAL geladen für die Kopfzeile und das Panel.
+   `data` = null heißt unbekannt (noch nicht oder nicht mehr geladen). */
+export function useFarmPrinters() {
   const active = usePageActive()
   const [data, setData] = useState(null)
-  const [plan, setPlan] = useState(null)
-  const [busy, setBusy] = useState(false)
 
-  const load = () => autofarmService.farmPrinters()
+  const reload = useCallback(() => autofarmService.farmPrinters()
     .then(r => setData(r.data))
-    .catch(() => setData(null))
+    .catch(e => { setData(null); console.warn('Drucker-Stand nicht geladen:', e?.message || e) }), [])
 
   useEffect(() => {
-    if (!active) return
-    load()
-    const t = setInterval(load, 5000)
+    if (!active) return undefined
+    reload()
+    const t = setInterval(reload, 5000)
     return () => clearInterval(t)
-  }, [active])
+  }, [active, reload])
+
+  return { data, reload }
+}
+
+/* Arm-Stand für die Kopfzeile der Seite, immer sichtbar. */
+export function ArmBadge({ data }) {
+  const { tr } = useLanguage()
+  const arm = data?.arm
+  return (
+    <span className={`text-[11px] font-mono px-1.5 py-0.5 rounded border ${
+      arm?.busy ? 'border-blue-800/60 bg-blue-950/30 text-blue-300'
+                : 'border-surface-700/50 bg-surface-800/30 text-surface-500'}`}
+      title={tr('Der OTTOeject kann immer nur an EINER Station sein')}>
+      <Icon name="arm" size={12} /> {!arm ? tr('Arm unbekannt') : arm.busy ? tr('Arm: {0}', arm.holder || '—') : tr('Arm frei')}
+      {arm?.waiting?.length ? ` · ${tr('{0} wartet', arm.waiting.length)}` : ''}
+    </span>
+  )
+}
+
+export default function PrinterOverview({ data, reload }) {
+  const { tr } = useLanguage()
+  const [plan, setPlan] = useState(null)
+  const [busy, setBusy] = useState(false)
 
   const printers = data?.printers ?? []
   if (printers.length < 1) return null      // kein Layout → nichts anzeigen
@@ -44,7 +66,7 @@ export default function PrinterOverview() {
     try {
       const r = await autofarmService.dispatch(apply)
       setPlan(r.data)
-      if (apply) { setTimeout(() => setPlan(null), 4000); load() }
+      if (apply) { setTimeout(() => setPlan(null), 4000); reload() }
     } catch (e) {
       setPlan({ error: apiError(e) })
     } finally { setBusy(false) }
@@ -52,16 +74,7 @@ export default function PrinterOverview() {
 
   return (
     <div className="card p-3 space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <p className="section-label">{tr('Drucker')}</p>
-        <span className={`text-[11px] font-mono px-1.5 py-0.5 rounded border ${
-          arm.busy ? 'border-blue-800/60 bg-blue-950/30 text-blue-300'
-                   : 'border-surface-700/50 bg-surface-800/30 text-surface-500'}`}
-          title={tr('Der OTTOeject kann immer nur an EINER Station sein')}>
-          <Icon name="arm" size={12} /> {arm.busy ? tr('Arm: {0}', arm.holder || '—') : tr('Arm frei')}
-          {arm.waiting?.length ? ` · ${tr('{0} wartet', arm.waiting.length)}` : ''}
-        </span>
-      </div>
+      <p className="section-label">{tr('Drucker')}</p>
 
       <div className="grid gap-2 sm:grid-cols-2">
         {printers.map(p => (

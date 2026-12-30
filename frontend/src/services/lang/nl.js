@@ -1571,8 +1571,6 @@ export default {
   "{0} Jobs laden": "{0} opdrachten laden",
   "{0} Datei(en) · {1} Jobs": "{0} bestand(en) · {1} opdrachten",
   "Vorlage löschen": "Sjabloon verwijderen",
-  "Jobs in der": "Voeg opdrachten toe in de",
-  "hinzufügen →": "→",
   "Platte {0}/{1}": "Plaat {0}/{1}",
   "Platte {0} von {1}": "Plaat {0} van {1}",
   "P{0}/{1}": "P{0}/{1}",
@@ -2883,4 +2881,9 @@ export default {
   "So tief kann der Arm beim Lösen nicht absenken (Fach {0})": "Zo diep kan de arm niet zakken om los te laten (vak {0})",
   "Fach {0} darunter reicht zu weit herauf, der Greifer käme beim Lösen in Fach {1} dagegen": "Vak {0} eronder komt te ver omhoog, de grijper zou ertegen komen bij het loslaten in vak {1}",
   "Was in Fach {0} liegt, hat keine bekannte Höhe — nicht in Fach {1} gelegt": "Wat in vak {0} ligt, heeft geen bekende hoogte — niet in vak {1} gelegd",
+  "Arm unbekannt": "Arm onbekend",
+  "Ansicht": "Weergave",
+  "Eigene": "Eigen",
+  "Bearbeitet wird „Eigene“. „Standard“ bleibt, wie es ist.": "Je bewerkt “Eigen”. “Standaard” blijft zoals het is.",
+  "iPad": "iPad",
 }

@@ -1532,8 +1532,6 @@ export default {
   "{0} Jobs laden": "加载 {0} 个任务",
   "{0} Datei(en) · {1} Jobs": "{0} 个文件 · {1} 个任务",
   "Vorlage löschen": "删除模板",
-  "Jobs in der": "添加任务到",
-  "hinzufügen →": "→",
   "Platte {0}/{1}": "打印板 {0}/{1}",
   "Platte {0} von {1}": "第 {0} 块，共 {1} 块",
   "P{0}/{1}": "P{0}/{1}",
@@ -2883,4 +2881,9 @@ export default {
   "So tief kann der Arm beim Lösen nicht absenken (Fach {0})": "机械臂无法下降到释放所需的深度（格位 {0}）",
   "Fach {0} darunter reicht zu weit herauf, der Greifer käme beim Lösen in Fach {1} dagegen": "下方格位 {0} 的物体过高，夹爪在格位 {1} 释放时会碰到它",
   "Was in Fach {0} liegt, hat keine bekannte Höhe — nicht in Fach {1} gelegt": "格位 {0} 中的物体高度未知——未放入格位 {1}",
+  "Arm unbekannt": "机械臂状态未知",
+  "Ansicht": "视图",
+  "Eigene": "自定义",
+  "Bearbeitet wird „Eigene“. „Standard“ bleibt, wie es ist.": "正在编辑“自定义”。“默认”保持不变。",
+  "iPad": "iPad",
 }

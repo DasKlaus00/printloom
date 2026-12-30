@@ -499,8 +499,10 @@ function App() {
 
         {/* Das Papier: eine Fläche auf dem Rahmen, ohne Schatten. */}
         <main className="flex-1 min-w-0 overflow-auto bg-paper border-t border-l border-rule rail:rounded-tl-lg">
-          {/* Eine Breitenregel für alle Seiten (seit v1.1.69): volle Breite bis 1600 px. */}
-          <div className="px-3 py-4 sm:px-6 sm:pt-5 pb-[calc(3.5rem+env(safe-area-inset-bottom))] max-w-[1600px]">
+          {/* Eine Breitenregel für alle Seiten (seit v1.1.69): volle Breite bis 1600 px.
+              Ausnahme Auto Farm: Ihr Raster nutzt auch 21:9 ganz aus. */}
+          <div className={`px-3 py-4 sm:px-6 sm:pt-5 pb-[calc(3.5rem+env(safe-area-inset-bottom))] ${
+            currentPage === 'autofarm' ? '' : 'max-w-[1600px]'}`}>
 {PAGES.map(p => page(p.id, PAGE_COMPONENTS[p.id], pageProps[p.id]))}
           </div>
         </main>
