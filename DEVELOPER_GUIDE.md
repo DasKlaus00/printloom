@@ -33,18 +33,26 @@ backend/                 FastAPI (Python 3.11), SQLite + JSON-Dateien unter db/
     system.py            Version, Update, Backup, Diagnose
     mcp.py               KI-Zugriff: MCP-Protokoll, Schlüssel, Hochlade-Links
     bed_check.py         Druckbett-Prüfung: Sperren, Fahrt, Bild, Bestätigung
+    night.py             Vorschau vor der Nacht, Bericht am Morgen (nur GET)
     rack_manager.py …    Regal, Dateien, Projekte, Profile, Filamente, Push
   app/services/          Logik ohne HTTP — hier gehört Neues hin
     bambu_manager.py     EINE persistente MQTT-Verbindung je Drucker
     ottoeject_motion.py  G-code-Erzeugung, Geometrie
+    arm_owner.py         nur EIN Printloom steuert den Arm
+    arm_accel.py         erhöhte Beschleunigung merken und zurücksetzen
+    step_times.py        Dauer je Schritt eines Plattenwechsels (nur Anzeige)
     calibration.py       Einmessen: Armposition → Geometrie, Anfahren, Einzelschritte (ohne Netz)
+    geometry_fix.py      zu einer roten Geometrie-Meldung: welcher Wert, um wie viel
     start_checks.py      was die Farm fahren würde, geprüft vor dem Start
     print_file.py        .3mf/.gcode lesen (Platten, Höhe, Filament, AMS-Zuordnung)
     ams_match.py         AMS-Abgleich (Material + Farbe)
     rack_store.py        Regal-Datei mit Sperre
     rack_logic.py        Belegung, Plattenquelle, Ablagefach; Bauart und Inhalt je Regal
+    store_room.py        Kompakt-Regal: Fachwahl in Millimetern, warum kein Fach frei ist
+    plate_target.py      wohin nach einer Entnahme die leere Platte gehört
     rack_setup.py        Umbau: Regale je Bauart neu berechnen (auch gemischt)
     forecast.py          Vorhersage: welcher Auftrag kommt in welches Fach (nur lesen)
+    night_plan.py        Uhrzeiten zur Vorhersage, Bericht (reine Funktionen)
     nightly.py           Tägliche Sicherung auf diesem Rechner, Morgenbericht
     maintenance.py       Wartungszähler: Plattenfahrten und Druckstunden
     end_height.py        Höchster Druck, den der Arm holt; Bettfahrt nach dem Druck
@@ -245,6 +253,66 @@ Tests: `backend/tests/test_mcp.py`, `backend/tests/test_bed_check.py`, `frontend
 - `rack_overrides` in der Regal-Datei (Bauart und Inhalt je Regal) kennen Versionen bis 1.1.102 nicht:
   Wer eine gemischte Anlage zurückstuft, muss vorher auf eine Bauart umstellen.
 
+### Nur ein Printloom am Arm
+
+`services/arm_owner.py`. Wer steuert, steht in der Moonraker-Datenbank des OTTOeject (Namensraum
+`printloom`), dort sehen es beide Installationen. Vor jeder Bewegung wird frisch gelesen.
+
+- Ein fremder oder unlesbarer Eintrag und eine nicht antwortende Datenbank sperren die Fahrt. Der
+  Eintrag verfällt nie. Der Notaus geht trotzdem.
+- Hat Moonraker keine Datenbank, gibt es keine Sperre (nur eine Log-Zeile).
+- Gewechselt wird nur bewusst: `POST /api/control/arm-owner/take-over`. Ist zuletzt der andere
+  gefahren, fährt nichts, bis ein Mensch Greifer, Bett und Regal bestätigt
+  (`POST /api/control/arm-owner/check`). `GET /api/control/arm-owner` liest nur.
+- Die Kennung der Installation steht in `db/instance_id.json`. Sie ist nicht im Backup und darf beim
+  Kopieren einer Installation nicht mit: Sonst halten sich beide für den Besitzer.
+- Eine Version ohne diese Sperre beachtet sie nicht.
+
+### Kompakt-Regal: Fachwahl und Entnehmen
+
+- Fachwahl und die Prüfungen vor Auswerfen und Einlagern fragen dieselbe Funktion
+  (`rack_logic.store_blocker`): Was die Wahl nimmt, lehnt kein Tor ab. Die Millimeter hängt
+  `store_room.planning` als `_room` an eine Kopie der Regal-Daten; die wird nie gespeichert.
+- Ein neuer Druck braucht als Zugabe die eingestellte, mindestens aber Hub + 4 mm. Liegendes rechnet
+  mit der eingestellten. Bei eigenem G-code fürs Einlegen ist der Hub unbekannt.
+- Greiferdicke und freie Höhe über Fach 1 (beide gemessen) erlauben es, Lücken zu nutzen; der Griff
+  wird dann in Millimetern geprüft (`compact_grip_problem`, Störung `grip_blocked`).
+- `POST /api/rack-manager/slots/{id}/taken` merkt die Entnahme nur vor (`rack_store.TAKEN`): Bis zum
+  Ende der Frist (10 s + 3 s) bleibt das Fach für jede Fahrt belegt, `…/taken/undo` entfernt die
+  Marke. `release_expired` entscheidet als einzige Stelle über den Ablauf. Nach einem Neustart gilt
+  die Entnahme.
+- Ohne Magazin wird dabei keine Leerplatte eingetragen, sondern `plates_open` hochgezählt. Erst
+  `POST …/plates/placed` trägt sie ins Zielfach ein, `…/plates/skip` verwirft die offenen.
+- „Kein Fach frei“ liefert `full_help`: je Regal den Grund, dazu eine Entnahme oder einen Tausch der
+  Reihenfolge, die helfen.
+
+### Schnellere Fahrten
+
+Alle ab Werk aus: `geometry.fast` (`fetch`, `accel` mit `accel_value`, `door`; Seite Kalibrierung,
+nur Magnet-Greifer) und die Einstellung `door_bed_parallel` (Konfiguration: Bett senkt, während die
+Tür aufgeht, nur nach dem Druck). Backup und Profil schalten `door_bed_parallel` nie ein, ein Backup
+auch `fast` nicht.
+
+Eine erhöhte Beschleunigung steht vor dem Senden in `db/ottoeject_accel.json` (`arm_accel.py`). Solange
+der Merker liegt, wird vor der nächsten Fahrt zurückgesetzt; gelingt das nicht, fährt nichts.
+Reihenfolge in `autofarm._do_macro` und `control._fire_moonraker_script`: Arm-Besitz, zurücksetzen,
+nach dem Warten neu prüfen, dann Notaus und Senden ohne Wartestelle dazwischen. Die Prüfungen nicht
+hinter ein `await` verschieben.
+
+### Bedienung
+
+- Ansichten der Auto Farm (`services/dashboardLayout.js`): „Standard“ ist fest und wird nie
+  gespeichert, „iPad“ liegt in `views.ipad`, „Eigene“ in den bisherigen Feldern. Die Wahl merkt sich
+  jedes Gerät. Ein neues Panel: Anleitung im Kopf der Datei.
+- „Zu tun“ (`services/todo.js`) leitet die Liste aus vorhandenen Daten ab und entscheidet nichts, was
+  das Backend entscheidet.
+- Vorschau und Morgenbericht: `GET /api/autofarm/night-plan` und `…/night-report`. Fachwahl und
+  Spulenlage kommen aus der Vorhersage, nichts davon wird nachgebaut.
+- Schrittdauer: `GET /api/autofarm/step-times`, Schnitt der letzten zehn abgeschlossenen Wechsel ohne
+  Wartezeit. Ein Fehler dort hält die Farm nie auf.
+- „Greifen testen“ am Fach (`/api/control/ottoeject/rack-test`): nur bei stehender Farm. Eine Fahrt,
+  die länger dauert als die Antwort, zählt erst nach `op: confirm` mit belegtem Ende.
+
 ## Regeln im Code
 
 - Jedes Feature bringt Tests mit. Tests nutzen die **echte Datenform** — ein
@@ -279,6 +347,8 @@ Tests: `backend/tests/test_mcp.py`, `backend/tests/test_bed_check.py`, `frontend
   System → Datenspeicher), nie still die Vorgabe. `read_json` mit Vorgabe nur für
   Unkritisches (Statistik, Log). Seiten speichern erst nach erfolgreichem Laden
   (Wächter `loadGuard.test.js`).
+- Regal-Einstellungen mit `config_revision` als `If-Match` speichern (`PUT /api/rack-manager/config`,
+  409 `REGAL_GEAENDERT`). Ohne den Kopf wird für ältere Seiten ungeprüft gespeichert.
 - Windows-Checkout: Dateien mit CRLF (autocrlf), `.sh` immer LF (`.gitattributes`).
 
 ---
@@ -331,6 +401,14 @@ oder Zusagen bricht**, nicht die Menge an Code:
 | `test_farm_gemischt.py`  | Ganzer Farm-Zyklus mit Original- und Kompakt-Regal, Umbau nur bei ruhender Farm |
 | `test_farm_kompakt.py` | Kompakt-Regal in der ganzen Farm: leere Platten von unten holen, Drucke ab Regal 1 von oben, notfalls unter die leeren Platten |
 | `test_platten_von_unten.py` | Kompakt-Regal mit Platten ab dem letzten Fach: Reihenfolge, gesperrte Fächer, Umstellen lässt Marken stehen, Vorschau speichert nichts |
+| `test_kompakt_hoehe.py` / `_luecken.py` / `_planung.py` / `_grund.py` / `_wahl_tor.py` | Kompakt-Regal: Platz in Millimetern, Lücken, gemeinsame Planung, Grund bei vollem Regal; Wahl und Tore sind sich einig |
+| `test_entnommen.py` / `test_entnommen_frist.py` / `test_leerplatte_nachlegen.py` | keine erfundene Leerplatte; während der Frist bleibt das Fach für jede Fahrt belegt |
+| `test_arm_owner.py`      | zwei Printloom bewegen nie denselben Arm |
+| `test_arm_fast.py`       | ausgeschaltet ist der G-code der alte (`fixtures/arm_fast_golden.json`); Beschleunigung wird zurückgesetzt |
+| `test_tuer_bett.py` / `test_tuer_bett_farm.py` | Tür und Bett gleichzeitig nur im erlaubten Fall; begonnene Arm-Fahrt wird abgewartet |
+| `test_rack_test.py`      | „Greifen testen“ nur bei stehender Farm, leerem Greifer und zurück ins selbe Fach |
+| `test_geometry_fix.py`   | der vorgeschlagene Wert beseitigt die Meldung wirklich |
+| `test_night_plan.py` / `test_step_times.py` | Uhrzeiten samt Zeitumstellung und Bericht; Wartezeit zählt nicht in den Schnitt |
 | `test_freie_fahrt.py` | Leerer Arm fährt ohne ganzes Zurückziehen; mit Platte oder unbekanntem Greifer nach vorn nur am Ziel, auf jedem Weg der Handbedienung |
 | `test_calibration_nudge_all.py` (und `fineDraft.test.js`) | Feinjustierung gesammelt speichern: alles oder nichts, nie doppelt nach verlorener Antwort |
 | `test_abnahme_gemischt.py` | Unabhängige Abnahme: Vorhersage gegen zufällige Anlagen und die echte Farm, Umbau, Unsinn als Eingabe |
@@ -376,7 +454,9 @@ oder Zusagen bricht**, nicht die Menge an Code:
 `aria-label`). Trefferflächen kommen aus `.hit` und `.btn-icon`, Schrift ist mindestens 11 px groß.
 
 Vitest liegt in `frontend/` (`npm test` = `vitest run`, `npm run test:watch`).
-Getestet werden vor allem die Rechenteile (`src/services/…`), nicht das Markup.
+Getestet werden vor allem die Rechenteile (`src/services/…`), nicht das Markup. Ausnahme:
+`klickwege.test.js` baut die ganze App (Ersatz-DOM `src/test/fakeDom.js`, nur die Server-Aufrufe
+ersetzt) und verlangt, dass die zehn häufigsten Aufgaben höchstens drei Klicks brauchen.
 
 `src/services/i18n.test.js` ist ein Wächter, kein Logik-Test: er liest die
 Quelldateien und schlägt fehl, sobald ein übersetzbarer Text ohne englische

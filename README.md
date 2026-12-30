@@ -33,6 +33,10 @@ one unattended, with live status, cameras and ETA in a clean web UI.
 - **Editable eject sequences** — visual sequence editor; every step (OTTOeject macros,
   Bambu moves, waits) is configurable.
 - **Rack & magazine manager** — track plate slots, capacity and refill; live status.
+  Everything about the rack is on the **Rack** page. Hold **Removed** on a finished print to free
+  its slot (10 seconds to undo); without a magazine Printloom names the slot for the next empty
+  plate. On racks without a magazine, **Test grab** tries the arm on a stored empty plate while the farm
+  is stopped.
 - **File library** — folders, per-file print time & filament estimate (parsed from the
   `.3mf`/`.gcode`), bulk queueing with a calculated total.
 - **Cameras** — external webcam (WebRTC / HLS / MJPEG) and the printer's own camera:
@@ -50,7 +54,11 @@ one unattended, with live status, cameras and ETA in a clean web UI.
   and camera, upload and queue prints, start and stop the farm. Off by default (see
   [AI access](#ai-access-mcp)).
 - **Preview before the start** — which job goes into which slot, where its plate
-  comes from and roughly when everything is done.
+  comes from, roughly when everything is done and where it gets stuck first. After the night, a
+  report on the Auto Farm page lists what finished, where it is and what failed.
+- **At a glance** — a **To do** list of everything waiting for you, **+ Print** to upload and
+  queue from the Auto Farm page, the duration of each plate change step, and three views
+  (Standard, iPad, your own).
 - **Daily backup, morning report, maintenance counter** — one backup a day on the same
   machine (without credentials) that you can restore, an optional push message about the
   last 24 hours, and a reminder after as many plate moves or print hours as you choose.
@@ -77,6 +85,9 @@ one unattended, with live status, cameras and ETA in a clean web UI.
   (55 mm per slot, magazine on top) or the **compact rack** (16 mm per slot, 23 slots,
   no magazine, magnet gripper — set up in the setup wizard).
   Both types can be mixed, chosen per rack; this needs the magnet gripper.
+  Optional faster arm moves (on the Calibration page, magnet gripper only) and lowering the bed
+  while the door opens (Configuration) are new and **off by default**:
+  stand next to the machine for the first run.
 - A host for Printloom: anything that runs Docker (a small x86/ARM box, NUC, Pi 4/5, a
   Proxmox LXC), a Windows PC (native app, see below) or a Linux box without Docker
   ([docs/INSTALL-NATIVE.md](docs/INSTALL-NATIVE.md)).
@@ -192,6 +203,10 @@ cors_domains:
 ```
 
 Do not forward Moonraker's port (7125) to the internet.
+
+If two Printloom installations reach the same OTTOeject, only one can move the arm (noted in
+Moonraker's database). The other one can watch until you choose **Take over the arm here**.
+Both need a version with this lock. Do not copy `db/instance_id.json` to another installation.
 
 ### Cameras
 
