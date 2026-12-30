@@ -4794,21 +4794,36 @@ async def _empty_arm(op: Optional[str], geom: dict) -> Optional[dict]:
 
 async def _empty_arm_y(op: Optional[str], geom: dict) -> Optional[float]:
     """Y des sicher leeren Arms vor „Vor Drucker fahren“, sonst None (dann ganz zurück). Eine
-    nicht lesbare, nicht referenzierte oder nicht sicher stehende Lage ist unbekannt."""
+    nicht lesbare oder nicht referenzierte Lage ist unbekannt. Mit schnelleren Armfahrten
+    muss der Arm außerdem sicher stehen (_standing_toolhead)."""
     def clear() -> bool:
         return not (_farm.get("needs_home") or _farm.get("bed") == "printing"
                     or not gripper_empty_known())
 
     if op not in ("move_to_printer", "move") or _motion.gripper_motion(geom) != "magnet" or not clear():
         return None
-    th = await _standing_toolhead()
-    if not th or not clear() or "y" not in str(th.get("homed_axes") or "").lower():
-        return None
+    from app.routers import control
+    db = None
     try:
+        if _motion.reads_arm_strictly(geom):
+            th = await _standing_toolhead()
+            if not th or not clear():
+                return None
+        else:
+            db = SessionLocal()
+            klipper = db.query(Device).filter(Device.device_type == PrinterType.KLIPPER).first()
+            if not klipper:
+                return None
+            th = await control._toolhead(klipper)
+        if "y" not in str(th.get("homed_axes") or "").lower():
+            return None
         return float(th["position"][1])
-    except (KeyError, IndexError, TypeError, ValueError) as e:
+    except (HTTPException, KeyError, IndexError, TypeError, ValueError) as e:
         logger.info(f"Arm position not readable, full pullback: {e}")
         return None
+    finally:
+        if db is not None:
+            db.close()
 
 
 def _has_door() -> bool:

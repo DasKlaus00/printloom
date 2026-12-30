@@ -920,6 +920,13 @@ def grab_from_rack(g: dict, rack: int, slot: int, nolift=None, empty_arm=None) -
 _APPROACH_IDS = {"xy": "travel", "z": "height", "y": "back", "x": "clear", "xyz": "travel"}
 
 
+def reads_arm_strictly(g: dict) -> bool:
+    """Holen in einem Zug oder stärkere Beschleunigung an? Nur dann wird vor dem Lesen der
+    Armlage geprüft, ob der Arm sicher steht. Sind beide aus, bleibt das Lesen wie vorher."""
+    f = clean_fast((g or {}).get("fast"))
+    return f["fetch"] or f["accel"]
+
+
 def arm_from_toolhead(toolhead: dict) -> dict | None:
     """Lage des Arms aus Klippers `toolhead`: {x, y, accel}. None = unbekannt (nicht alle
     Achsen referenziert oder nicht lesbar). `accel` (max_accel) None = unbekannt."""

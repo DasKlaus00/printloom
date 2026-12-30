@@ -231,6 +231,7 @@ def _force_absolute(script: str) -> str:
 
 
 _STILL_TIMEOUT_S = 5.0
+_STILL_RECHECK_S = 0.3         # motion_report kann aus einem Zwischenspeicher kommen
 ARM_MOVED = "Der Arm wurde inzwischen von Hand bewegt — es wurde nichts gesendet, bitte noch einmal"
 
 
@@ -244,8 +245,13 @@ async def _arm_still(klipper: Device) -> bool:
             r = await client.post(f"{_base(klipper)}/printer/gcode/script", json={"script": "M400"})
         if r.status_code != 200:
             return False
-        v = (await _arm_objects(klipper, "motion_report"))["motion_report"]["live_velocity"]
-        return abs(float(v)) < 0.001
+        for again in (True, False):
+            v = (await _arm_objects(klipper, "motion_report"))["motion_report"]["live_velocity"]
+            if abs(float(v)) < 0.001:
+                return True
+            if again:           # genau einmal nachlesen
+                await asyncio.sleep(_STILL_RECHECK_S)
+        return False
     except (HTTPException, httpx.HTTPError, AttributeError, KeyError, TypeError, ValueError):
         return False
 
@@ -1068,7 +1074,8 @@ async def _empty_y(db: Session, op: str, geom: dict, printer=None):
         return None
     try:
         klipper = _klipper(db)
-        if not klipper.is_active or not await _arm_still(klipper):
+        # Nur mit schnelleren Armfahrten: erst sicher stehen. Sonst das Lesen wie vorher.
+        if _motion.reads_arm_strictly(geom) and (not klipper.is_active or not await _arm_still(klipper)):
             return None
         th = await _toolhead(klipper)
         homed = str(th.get("homed_axes") or "").lower()
@@ -1132,7 +1139,8 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
     # Falls ein gcode_override ein Geräte-Macro mit RACK=… aufruft: Nummer spiegeln.
     from app.routers import autofarm
     _assert_free_way([_motion.canon_op(op)])           # während der Abfragen kann sich das geändert haben
-    if (empty_y is not None or empty_arm is not None) and autofarm.hand_moves() != moves:
+    used = empty_arm is not None or (empty_y is not None and _motion.reads_arm_strictly(geom))
+    if used and autofarm.hand_moves() != moves:
         raise HTTPException(409, ARM_MOVED)            # das Script rechnet mit der alten Lage
     stand = autofarm.hand_moves() + 1                  # _send_script zählt diese Fahrt mit
     script, running = await _send_script(

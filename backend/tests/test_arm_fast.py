@@ -497,7 +497,7 @@ def test_arm_der_nicht_sicher_steht_hat_keine_lage(lage, aendern):
     for k, v in aendern.items():
         setattr(lage, k, v)
     assert _arm() is None
-    assert asyncio.run(af._empty_arm_y("move_to_printer", m.merge_defaults(magnet()))) is None
+    assert asyncio.run(af._empty_arm_y("move_to_printer", m.merge_defaults(magnet(**ALL_ON)))) is None
 
 
 @pytest.mark.parametrize("was", ["handfahrt", "needs_home", "greifer"])
@@ -584,3 +584,37 @@ def test_handfahrt_waehrend_eine_position_verrechnet_wird_wird_abgelehnt(lage, m
         asyncio.run(control.run_ottoeject_op({"op": "grab", "rack": 1, "slot": 2}, db=None))
     assert e.value.detail == control.ARM_MOVED and not gesendet
 
+
+
+# ── Aus = altes Lesen ───────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("fast", [{}, {"door": True}])
+def test_ohne_holen_und_beschleunigen_wird_wie_vorher_gelesen(lage, monkeypatch, fast):
+    """Kein M400, kein motion_report: auch ein fahrender Arm wird wie bisher gelesen."""
+    lage.tempo = 66.0
+    gefragt = []
+
+    async def toolhead(klipper):
+        gefragt.append(1)
+        return {"homed_axes": "xyz", "position": [293.0, 100.0, 70.0, 0.0]}
+
+    monkeypatch.setattr(control, "_toolhead", toolhead)
+    monkeypatch.setattr(control, "_klipper", lambda *a, **k: SimpleNamespace(is_active=True))
+    g = m.merge_defaults(magnet(**fast))
+    assert asyncio.run(af._empty_arm_y("move_to_printer", g)) == 100.0
+    assert asyncio.run(control._empty_y(None, "approach", g)) == 100.0
+    assert not lage.gesendet and len(gefragt) == 2
+
+
+@pytest.mark.parametrize("tempi,erwartet", [([66.0, 0.0], True), ([66.0, 66.0, 0.0], False)])
+def test_bei_tempo_wird_genau_einmal_nachgelesen(lage, monkeypatch, tempi, erwartet):
+    rest = list(tempi)
+
+    async def objects(klipper, query):
+        if query == "motion_report":
+            return {"motion_report": {"live_velocity": rest.pop(0)}}
+        return {"toolhead": {"homed_axes": "xyz", "position": [293.0, 100.0, 70.0, 0.0], "max_accel": 400.0}}
+
+    monkeypatch.setattr(control, "_arm_objects", objects)
+    assert (_arm() is not None) is erwartet
+    assert len(tempi) - len(rest) == 2
