@@ -7,7 +7,7 @@ import pytest
 pytest.importorskip("fastapi")
 
 from app.routers import autofarm as af  # noqa: E402
-from app.services import forecast, night_plan, rack_store  # noqa: E402
+from app.services import forecast, night_plan, rack_store, storage  # noqa: E402
 
 NOW = datetime(2026, 1, 10, 20, 0, tzinfo=timezone.utc)
 H = 3600
@@ -222,3 +222,32 @@ def test_fehlgeschlagener_druck_steht_nicht_doppelt():
 def test_bericht_bei_notaus_auch_wenn_die_schleife_noch_laeuft():
     r = night_plan.report([], [], {"running": True}, {}, None, NOW, estop=True)
     assert r["farm"]["state"] == "off" and r["farm"]["stop_reason"] == "Notaus"
+
+
+@pytest.mark.parametrize("farm", [
+    {"running": False},
+    {"running": True, "paused": False},
+    {"running": True, "paused": True, "error_help": {"title": "Magazin leer"}},
+])
+def test_ausstehende_bestaetigung_haelt_die_farm(farm):
+    out = night_plan.farm_state({**farm, "arm_check": True}, False)
+    assert out["state"] == "halted" and out["title"] == "Ein anderes Printloom hat den Arm bewegt"
+    assert night_plan.farm_state({**farm, "arm_check": True}, True)["state"] == "estop"
+
+
+def test_bericht_entnommenes_liegt_nicht_mehr_da(monkeypatch, tmp_path):
+    """Auch während der Rückgängig-Frist, und ohne dabei etwas zu schreiben."""
+    from fastapi.testclient import TestClient
+    from app.main import app
+    data = magazine()
+    data["slots"]["1-1"].update(status="done", file_name="a.3mf",
+                                **{rack_store.TAKEN: {"token": "t", "magazine": False}})
+    rack_store.save(data)
+    path = str(tmp_path / "completed.json")
+    storage.write_json(path, [{"status": "done", "fileName": "a.3mf", "slot": "1-1",
+                               "ended_at": datetime.now(timezone.utc).isoformat()}])
+    monkeypatch.setattr(af, "COMPLETED_PATH", path)
+    before = open(rack_store.SLOTS_PATH, "rb").read()
+    out = TestClient(app).get("/api/autofarm/night-report").json()
+    assert [d["there"] for d in out["done"]] == [False]
+    assert open(rack_store.SLOTS_PATH, "rb").read() == before

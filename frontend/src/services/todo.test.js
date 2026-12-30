@@ -148,3 +148,24 @@ describe('Zu tun: nie „Nichts zu tun“, wenn etwas offen oder unbekannt ist',
     expect(todoSignature(status({ needs_home: true }))).not.toBe(todoSignature(status()))
   })
 })
+
+describe('Zu tun: Bestätigung nach Übernahme des Arms', () => {
+  const stand = (over = {}) => ({ ...calm(), status: status({ arm_check: true, needs_home: true, ...over }) })
+
+  it('steht ganz oben mit Weg zum Regal, ohne „wird referenziert“ daneben', () => {
+    const t = buildTodo({ ...stand(), emergency: true })
+    expect(t.items[0]).toMatchObject({ key: 'arm_check', rank: 0, jump: 'rack',
+      head: { title: 'Ein anderes Printloom hat den Arm bewegt' } })
+    expect(keys(t)).not.toContain('needs_home')
+  })
+
+  it('ersetzt den Halt desselben Grundes, andere Gründe bleiben', () => {
+    const halt = (cls) => keys(buildTodo(stand({ running: true, paused: true, error_help: help(cls) })))
+    expect(halt('arm_unchecked')).toEqual(['arm_check'])
+    expect(halt('magazine_empty')).toEqual(['arm_check', 'halt:magazine_empty'])
+  })
+
+  it('löst ein neues Laden aus', () => {
+    expect(todoSignature(status({ arm_check: true }))).not.toBe(todoSignature(status()))
+  })
+})

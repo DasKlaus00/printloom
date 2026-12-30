@@ -210,6 +210,9 @@ def farm_state(farm: dict, estop: bool) -> dict:
         state = "halted" if help_ else "paused"
     else:
         state = "waiting" if help_ or error else "running"
+    # Nach einer Übernahme fährt bis zur Bestätigung nichts, ob die Farm läuft oder nicht.
+    if state != "estop" and farm.get("arm_check"):
+        state, title = "halted", "Ein anderes Printloom hat den Arm bewegt"
     return {"state": state, "title": title, "error": error}
 
 

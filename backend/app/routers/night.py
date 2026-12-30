@@ -62,9 +62,10 @@ async def get_night_plan(db: Session = Depends(get_db)):
 
 
 def _report(status: dict, seen, db: Session) -> dict:
-    rack = storage.read_json(rack_store.SLOTS_PATH, {})
+    # Entnommenes gilt schon als heraus, auch in der Rückgängig-Frist. booked() schreibt nicht.
+    rack = rack_store.booked(storage.read_json(rack_store.SLOTS_PATH, {}) or {})
     return night_plan.report(storage.read_json(autofarm.COMPLETED_PATH, []), list(status.get("jobs") or []),
-                             status, (rack or {}).get("slots"), seen, datetime.now(timezone.utc),
+                             status, rack.get("slots"), seen, datetime.now(timezone.utc),
                              estop=control.notaus_aktiv(db))
 
 

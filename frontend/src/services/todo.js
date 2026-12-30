@@ -21,15 +21,22 @@ const slotOrder = (a, b) => {
 
 function haltRows(status, emergency) {
   const out = []
+  // Nach einer Übernahme fährt bis zur Bestätigung nichts: ganz oben. Bestätigt wird nur im
+  // Hinweisbalken.
+  if (status.arm_check) {
+    out.push({ key: 'arm_check', rank: 0, kind: 'arm_check', head: say('Ein anderes Printloom hat den Arm bewegt'),
+      lines: [say(status.running ? 'Greifer, Druckbett und Regal ansehen und oben bestätigen, dann fortsetzen.'
+        : 'Arm übernommen. Greifer, Druckbett und Regal prüfen und oben bestätigen.')], jump: 'rack' })
+  }
   if (emergency) {
     out.push({ key: 'estop', rank: 0, kind: 'estop', head: say('Notaus aktiv'),
       lines: [say('Alles ansehen, dann oben „Betrieb fortsetzen“.')] })
   }
   const help = status.error_help
-  if (help) {
+  if (help && !(status.arm_check && help.class === 'arm_unchecked')) {
     out.push({ key: `halt:${help.class}`, rank: 0, kind: 'halt', head: say(help.title),
       lines: [say(help.fix)], jump: 'fault' })
-  } else if (status.running && status.paused) {
+  } else if (!help && status.running && status.paused) {
     out.push({ key: 'paused', rank: 0, kind: 'paused', head: say('Die Farm ist pausiert'),
       lines: status.error ? [{ farm: status.error }] : [], jump: 'controls' })
   }
@@ -41,7 +48,7 @@ function haltRows(status, emergency) {
         : 'Der letzte Lauf wurde unterbrochen'),
       lines: [h.armFull && say(h.arm.key, ...h.arm.args), h.bedFull && say(h.bed.key, ...h.bed.args)].filter(Boolean),
       jump: 'recovery' })
-  } else if (!rec && status.needs_home) {
+  } else if (!rec && status.needs_home && !status.arm_check) {   // erst bestätigen, dann referenzieren
     out.push({ key: 'needs_home', rank: status.running ? 0 : 2, kind: 'needs_home',
       head: say('Position des OTTOeject unbekannt'),
       lines: [say('Nachsehen, ob der Arm frei steht. Vor der nächsten Bewegung wird referenziert.')] })
@@ -179,6 +186,7 @@ export function buildTodo({ status = null, rack = null, forecast = null, mainten
 export function todoSignature(status) {
   if (!status) return ''
   return JSON.stringify([status.running, status.paused, status.error_class, status.bed, status.arm?.holding,
-    !!status.recovery, !!status.needs_home, status.current_job_id,
+    !!status.recovery, !!status.needs_home, !!status.arm_check,
+    status.current_job_id,
     (status.jobs ?? []).map(j => [j.id, j.status, j.slot, j.object_height_mm, j.deferred?.class, j.needs_ams])])
 }
