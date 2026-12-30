@@ -3097,6 +3097,7 @@ const EN_STRINGS = {
   "Zuletzt wurde eine Platte gegriffen, und der Schnelltest fährt nur mit leerem Greifer. Sieh nach: Ist er leer, hier bestätigen. Sonst erst ablegen oder abnehmen.": "A plate was picked up last, and the quick test only runs with an empty gripper. Take a look: if it is empty, confirm here. Otherwise store or remove the plate first.",
   "Zuletzt wurde von Hand eine Platte gegriffen. Nachsehen: Ist der Greifer leer, „Greifer ist leer“ tippen, sonst erst ablegen oder abnehmen.": "A plate was last picked up by hand. Take a look: if the gripper is empty, tap “Gripper is empty”, otherwise store or remove the plate first.",
   "Das Zielfach konnte nicht gesperrt werden (Regal nicht gespeichert) — es hat sich nichts bewegt": "The target slot could not be locked (rack not saved) — nothing has moved",
+  "Am Greifer kann ein Druck hängen, und der Befehl nennt kein Fach — bitte RACK= und SLOT= angeben, damit das Fach gesperrt werden kann": "A print may be on the gripper and the command names no slot — please add RACK= and SLOT= so the slot can be locked",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

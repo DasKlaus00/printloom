@@ -30,6 +30,7 @@ def neustart(jobliste=None):
                     _storing=None, _rack_todo=None, bed_print=None, plate_after=None, running=False,
                     paused=False, paused_by=None, stopping=False)
     af._farm.pop("_bed_load", None)
+    af._farm.pop("_bed_job", None)
     if jobliste is not None:
         af._farm["jobs"] = copy.deepcopy(jobliste)
     af._init_recovery()

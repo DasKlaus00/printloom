@@ -253,7 +253,8 @@ async def _fire_moonraker_script(url: str, script: str) -> bool:
 def _store_slots(script: str) -> list:
     """Zielfächer der Ablege-Macros in einem Script, gezählt wie in Printloom (vor dem Spiegeln).
     Ohne RACK= nimmt das Gerät sein Regal 1. Das zählt vom Homing-Punkt, in Printloom ist es das
-    letzte; sicher ist das nicht, darum gelten beide."""
+    letzte; sicher ist das nicht, darum gelten beide. Nennt ein Ablegen kein Fach, ist das Ziel
+    des ganzen Scripts unbekannt: leer."""
     from app.routers import autofarm
     last = int(_rack_config().get("num_racks") or 1)
     out = []
@@ -262,9 +263,10 @@ def _store_slots(script: str) -> list:
         if any(autofarm._macro_kind(n) == "store" for n in _command_names(line)):
             rack, slot = re.search(r"\bRACK\s*=\s*(\d+)", line), re.search(r"\bSLOT\s*=\s*(\d+)", line)
             alt = re.search(r"STORE_TO_SLOT_(\d+)", line)       # altes Makro: nur Regal 1
-            if slot or alt:
-                for r in ([int(rack.group(1))] if rack else sorted({1, last})):
-                    out.append(f"{r}-{int((slot or alt).group(1))}")
+            if not (slot or alt):
+                return []
+            for r in ([int(rack.group(1))] if rack else sorted({1, last})):
+                out.append(f"{r}-{int((slot or alt).group(1))}")
     return out
 
 

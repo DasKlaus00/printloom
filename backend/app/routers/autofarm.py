@@ -496,6 +496,24 @@ def _set_bed(state: str) -> bool:
     return _persist_state()
 
 
+_BED_MARKS = ("bed", "bed_print", "plate_after", "_bed_load", "_bed_job")
+
+
+def bed_marks() -> dict:
+    """Alles, was über das Druckbett gebucht ist, für `restore_bed`."""
+    return {k: _farm.get(k) for k in _BED_MARKS}
+
+
+def restore_bed(marks: dict) -> bool:
+    """Eine Buchung am Bett ganz zurücknehmen. Nur `bed` zurückzusetzen genügt nicht: Der
+    Vermerk, wessen Druck dort liegt, wäre weg, und sein Fach gälte nach dem Ablegen als frei."""
+    global _bed_changes
+    _bed_changes += 1
+    _farm.pop("_bed_release", None)
+    _farm.update(marks)
+    return _persist_state()
+
+
 def _book_print(job: dict) -> None:
     """Auf dem Bett liegt jetzt der Druck dieses Jobs. Höhe und Job stehen getrennt vom
     laufenden Job: Bleibt der Druck liegen (Job übersprungen), misst sonst der nächste Job
@@ -521,13 +539,15 @@ def _note_plate(device_id) -> None:
                             if device_id is not None and bambu_manager.steady(dev) else None)
 
 
-def note_bed_print(device, name: str, height_mm: Optional[float]) -> None:
+def note_bed_print(device, name: str, height_mm: Optional[float], direct: bool = False) -> None:
     """Vor dem Startbefehl: was gleich gedruckt wird. Lag laut Buchung noch ein Druck auf dem
     Bett, zählt der höhere von beiden, und eine unbekannte Höhe bleibt unbekannt.
 
     `clean`: War das Bett davor nachweislich frei? Ein Druck vom Display wird nie gebucht;
     war er der letzte, ist „empty“ kein Beweis, und „plate“ nur, wenn die Platte erst nach
-    seinem Start eingelegt oder gesehen wurde."""
+    seinem Start eingelegt oder gesehen wurde.
+    `direct`: ohne Auftrag der Farm. Der Druck davor zählt dann nicht mehr als der im Drucker."""
+    ohne_auftrag = direct
     # Nur ein Status, der sicher den letzten Druck zeigt (nach einem Abriss sonst den davor).
     alt = _farm.get("bed_print")
     status = bambu_manager.last_status(device) if bambu_manager.steady(device) else None
@@ -536,10 +556,14 @@ def note_bed_print(device, name: str, height_mm: Optional[float]) -> None:
         bed == "plate" and _farm.get("plate_after") is not None
         and bed_check.run_id(device.id, status) == _farm["plate_after"])
     if bed in ("printing", "printed"):
+        # Unbestätigt kann dort noch der Druck der Farm liegen (oder im anderen Drucker).
+        direct = direct and bool((alt or {}).get("direct"))
         vorher = bed_check.last_height(alt, device.id, status)
         height_mm = max(height_mm, vorher) if height_mm and vorher else None
     _farm["bed_print"] = {"name": name, "height_mm": height_mm, "device_id": device.id,
-                          "sent_at": _time.time(), "clean": clean}
+                          "sent_at": _time.time(), "clean": clean, "direct": direct}
+    if ohne_auftrag:
+        _farm["_bed_load"] = _farm["_bed_job"] = None
 
 
 def _set_arm(holding: str, from_slot: str = "", job_id=None):
@@ -1274,10 +1298,10 @@ def confirm_plate_by_ai(device_id, stamp) -> None:
     """Eine KI hat gesehen: leere Platte im Drucker. Gebucht als „plate“, nicht „empty“ —
     sonst legte der Arm beim nächsten Farmstart eine zweite Platte darauf. Frei ist damit
     nur der Direktdruck, und nur solange `stamp()` denselben Zustand liefert."""
-    vorher, seit = _farm.get("bed") or "empty", _farm.get("plate_after")
+    vorher = bed_marks()
     _note_plate(device_id)
     if _set_bed("plate") is False:           # einmal speichern: Danach gilt es, oder es gilt nicht
-        _farm["bed"], _farm["plate_after"] = vorher, seit
+        restore_bed(vorher)
         raise HTTPException(507, STATE_UNSAVED)
     _farm["recovery"] = _load_recovery()
     _farm["_bed_release"] = {"device_id": device_id, "until": _time.monotonic() + AI_BED_RELEASE_S, "stamp": stamp, "was": stamp()}
@@ -4116,18 +4140,24 @@ def hand_plate(kinds, done: bool = False) -> None:
         set_hand_plate(False)
 
 
+STORE_NEEDS_SLOT = ("Am Greifer kann ein Druck hängen, und der Befehl nennt kein Fach — bitte RACK= und SLOT= "
+                    "angeben, damit das Fach gesperrt werden kann")
+
+
 def hand_store(slots) -> None:
     """Vor einem Ablegen von Hand: Kann der Druck eines Farmlaufs am Greifer hängen, wird das
     Zielfach gesperrt. Die Farm weiß nichts von der Ablage und hielte es später für frei, ob
     nach einem Absturz, einem Stopp oder in der Pause. Beim Einmessen mit leeren Platten
-    ändert sich nichts. `slots` leer: Ziel unbekannt, dann die reservierten Fächer."""
+    ändert sich nichts. `slots` leer: Ziel unbekannt, dann fährt der Arm nicht."""
     # Liegt laut Buchung ein Druck der Farm im Drucker, kann er auch mit den Pfeiltasten an den
-    # Greifer gekommen sein. Ein Direktdruck (ohne Auftrag) sperrt nichts: Der Arm holt ihn nie.
-    farmdruck = _farm.get("bed") in ("printing", "printed") and _bed_job()
+    # Greifer gekommen sein. Nur ein ausdrücklich gebuchter Direktdruck sperrt nichts: Der Arm
+    # holt ihn nie. Ist unbekannt, wessen Druck dort liegt (alter Stand), wird gesperrt.
+    farmdruck = (_farm.get("bed") in ("printing", "printed")
+                 and (_bed_job() or not (_farm.get("bed_print") or {}).get("direct")))
     if (_farm.get("arm") or {}).get("holding", "none") not in ("printed", "unknown") and not farmdruck:
         return
     if not slots:
-        _lock_reserved_slots()
+        raise HTTPException(409, STORE_NEEDS_SLOT)
     # Unlesbar heißt hier: gar nicht erst fahren (503), statt ohne Sperre abzulegen.
     faecher = (rack_store.load() if rack_store.exists() else {}).get("slots") or {}
     for slot in slots:
@@ -7830,6 +7860,7 @@ async def dismiss_recovery(body: Optional[dict] = None):
     if body.get("bed_cleared", True):
         _farm["bed"] = "empty"
         _farm.pop("_bed_job", None)
+        _farm.pop("_bed_load", None)      # sonst erbt der nächste Direktdruck diese Höhe
     _note_plates_removed(holding, bed)
     # Position gilt nach einem Abbruch immer als unbekannt → vor der nächsten
     # Bewegung wird referenziert.

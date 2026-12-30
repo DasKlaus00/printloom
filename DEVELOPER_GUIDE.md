@@ -228,7 +228,11 @@ Tests: `backend/tests/test_mcp.py`, `backend/tests/test_bed_check.py`, `frontend
 - Reservierte Fächer („printing“) werden erst frei, wenn Greifer und Drucker als leer bestätigt sind
   (`_end_recovery`). Lief beim Neustart das Einlagern, ist das Fach gesperrt („locked“).
 - Greift jemand von Hand, merkt sich `set_hand_plate` die Platte am Greifer. Der Schnelltest der
-  Kalibrierung fährt dann nicht. Das ändert die Buchhaltung der Farm nicht.
+  Kalibrierung fährt dann nicht. „Auswerfen“ von Hand bucht den Greifer als „unknown“.
+- „Ablegen“ von Hand sperrt das Zielfach (`hand_store`), wenn ein Druck am Greifer hängen kann oder
+  einer im Drucker liegt, der kein gebuchter Direktdruck ist (`bed_print.direct`). Nennt der Befehl
+  dann kein Fach, fährt der Arm nicht. `bed_job_id` im Zustand sagt auch nach einem Neustart, wessen
+  Druck im Drucker liegt. Buchungen am Bett nimmt nur `restore_bed` zurück.
 - Der Tag- und Nachtplan (`dayNightPlan.js`, `dayNightCompute.js`) ist nur ein Vorschlag. Er rechnet
   mit der Vorhersage des Servers (`forecast.py`); sortiert wird erst auf Knopfdruck.
 - `rack_overrides` in der Regal-Datei (Bauart und Inhalt je Regal) kennen Versionen bis 1.1.102 nicht:

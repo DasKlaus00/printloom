@@ -637,18 +637,22 @@ def _book_direct_print(device, name: str = "", height_mm: Optional[float] = None
     farm = autofarm._farm
     if farm.get("running") and farm.get("bambu_id") not in (None, device.id):
         return lambda: None
-    vorher, hinweis, druck = farm.get("bed") or "empty", farm.get("recovery"), farm.get("bed_print")
-    autofarm.note_bed_print(device, name, height_mm)
+    vorher, hinweis = autofarm.bed_marks(), farm.get("recovery")
+    autofarm.note_bed_print(device, name, height_mm, direct=True)
     autofarm._set_bed("printing")
     farm["recovery"] = autofarm._load_recovery()
     if not autofarm._persist_state():
         # Nach einem Neustart wüsste niemand mehr vom Druck auf dem Bett.
-        farm["bed"], farm["recovery"], farm["bed_print"] = vorher, hinweis, druck
+        autofarm.restore_bed(vorher)
+        farm["recovery"] = hinweis
         raise HTTPException(507, autofarm.STATE_UNSAVED)
 
+    stand = autofarm.bed_changes()
+
     def undo():
-        farm["bed_print"] = druck
-        autofarm._set_bed(vorher)
+        if autofarm.bed_changes() != stand:
+            return          # inzwischen neu gebucht, z. B. ein Druck auf dem anderen Drucker
+        autofarm.restore_bed(vorher)
         farm["recovery"] = autofarm._load_recovery()
     return undo
 
