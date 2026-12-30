@@ -6,6 +6,7 @@ New jobs can be enqueued at any time via POST /enqueue.
 The loop idles when the queue is empty and picks up new jobs automatically.
 """
 import asyncio
+import contextvars
 import json
 import logging
 import math
@@ -38,7 +39,7 @@ from app.services import (bed_check, crash_check, end_height, farm_help, forecas
 from app.services import geometry_check as _geometry_check
 from app.services import ottoeject_motion as _motion
 from app.services import rack_logic as _rack_logic
-from app.services import sequence_steps, start_checks, store_room
+from app.services import arm_accel, sequence_steps, start_checks, step_times, store_room
 from app.services import stress_test as _stress_service
 from app.services.bambu_ftp import BambuFTP
 from app.services.rack_logic import (
@@ -200,6 +201,8 @@ def _live_settings(s: dict) -> dict:
         "operating_schedule":      _operating_schedule(s),
         "operating_tz":            str(s.get("timezone", "") or ""),
         "exact_color_only":        bool(s.get("exact_color_only", False)),
+        # Nur ein ausdrückliches Ja: Stände ohne den Schlüssel fahren wie bisher nacheinander.
+        "door_bed_parallel":       s.get("door_bed_parallel") is True,
         # Bis v1.1.33 kamen diese drei nur über den Start-Aufruf herein und blieben
         # für den GANZEN Lauf eingefroren — „AMS verwenden" auszuschalten wirkte erst
         # nach Stopp und Neustart der Farm.
@@ -274,6 +277,7 @@ async def _job_filament_g(job: dict):
 
 
 def _record_failure(error_msg: str = ""):
+    step_times.abort()               # auch ein Fehler zwischen zwei Schritten bricht den Wechsel ab
     s = _read_stats()
     s["total_jobs"]  = s.get("total_jobs", 0) + 1
     s["failed_jobs"] = s.get("failed_jobs", 0) + 1
@@ -1814,6 +1818,10 @@ _arm_holder: Optional[str] = None      # wer den Arm gerade hat (für die Anzeig
 _arm_waiting: list = []                # wer wartet (Reihenfolge = Warteschlange)
 
 
+# Läuft gerade eine Arm-Fahrt der Arm-Kette einer ∥-Gruppe? Nur _run_group setzt das.
+_arm_drive: contextvars.ContextVar = contextvars.ContextVar("arm_drive", default=None)
+
+
 class arm_access:
     """`async with arm_access("printer-1", "Auswerfen"):` — belegt den Arm.
 
@@ -1830,6 +1838,9 @@ class arm_access:
             _arm_waiting.append(self.who)
             _log(f"⏳ {self.who} wartet auf den OTTOeject (belegt von {_arm_holder})", en=f"⏳ {self.who} waits for the OTTOeject (held by {_arm_holder})")
         await _arm_lock.acquire()
+        self._drive = _arm_drive.get()
+        if self._drive is not None:
+            self._drive["busy"] += 1          # ab hier gilt die Fahrt als begonnen
         if self.who in _arm_waiting:
             _arm_waiting.remove(self.who)
         _arm_holder = self.who
@@ -1837,6 +1848,8 @@ class arm_access:
 
     async def __aexit__(self, *exc):
         global _arm_holder
+        if self._drive is not None:
+            self._drive["busy"] -= 1
         _arm_holder = None
         _arm_lock.release()
         return False
@@ -2112,6 +2125,23 @@ class _NotHomed(RuntimeError):
     Gesendet wurde nichts."""
 
 
+ARM_TAKEN = "Der OTTOeject wurde inzwischen anderweitig belegt — es wurde nichts gesendet"
+
+
+def _recheck_before_send(name: str, owner: Optional[str], moves: int) -> None:
+    """Nach dem Warten aufs Zurücksetzen der Beschleunigung: Gilt noch, was vorher geprüft
+    war? Frische Datenbank-Sitzung, kein await bis zum Senden."""
+    db = SessionLocal()
+    try:
+        _stop_on_emergency(name, db)
+    finally:
+        db.close()
+    # Ohne die Farm selbst und ohne die Arm-Sperre: Beide hält der Aufrufer.
+    if motion_owner(ignore_farm=True) not in (None, owner) or hand_moves() != moves:
+        raise RuntimeError(ARM_TAKEN)
+    _check_restart()
+
+
 def _stop_on_emergency(name: str, db) -> None:
     from app.routers import control as _control
     if _control.notaus_aktiv(db):
@@ -2213,16 +2243,35 @@ async def _do_macro(name: str, _recover: bool = True, _home: bool = True,
         # Der Arm ist eine geteilte Ressource: nur EINE Bewegung zur Zeit, egal
         # wie viele Drucker laufen (Phase 4.6).
         async with arm_access(_farm.get("printer_module") or "farm", name[:40]):
+            async def still_ours() -> None:
+                await arm_owner.require(url.rsplit("/printer/gcode/script", 1)[0], claim=True, moves=True,
+                                        farm_running=bool(_farm.get("running")))
+
             # Noch einmal: Während des Wartens auf den Arm kann er gewechselt haben.
-            await arm_owner.require(url.rsplit("/printer/gcode/script", 1)[0], claim=True, moves=True,
-                                    farm_running=bool(_farm.get("running")))
-            async with httpx.AsyncClient(timeout=limit) as client:
-                # Ab hier kein await mehr bis zum Senden: Notaus oder Stopp während der
-                # Prüfungen oben gelten noch.
-                if _control.estop_count() != estops or (
-                        _farm.get("running") and _farm.get("stopping") and not was_stopping):
-                    raise arm_owner.ArmRefused("Gestoppt")
-                r = await client.post(url, json={"script": send})
+            await still_ours()
+            # Schnellere Armfahrten: eine liegengebliebene Beschleunigung zuerst zurück
+            # (sonst keine Fahrt), nach jedem Ausgang dieser Fahrt wieder (arm_accel).
+            waited = arm_accel.pending()
+            if waited:
+                owner, moves = motion_owner(ignore_farm=True), hand_moves()
+                await arm_accel.restore(url)
+                await still_ours()
+            try:
+                async with httpx.AsyncClient(timeout=limit) as client:
+                    # Ab hier kein await mehr bis zum Senden: Notaus oder Stopp während der
+                    # Prüfungen oben gelten noch.
+                    if _control.estop_count() != estops or (
+                            _farm.get("running") and _farm.get("stopping") and not was_stopping):
+                        raise arm_owner.ArmRefused("Gestoppt")
+                    if waited:
+                        _recheck_before_send(name, owner, moves)
+                    send, note = arm_accel.prepare(send)
+                    r = await client.post(url, json={"script": send})
+                if r.status_code == 200:
+                    arm_accel.done(note)
+            finally:
+                if arm_accel.pending() and not _notaus_silent():
+                    await arm_accel.restore_quietly(url)
     except arm_owner.ArmRefused as e:
         raise _arm_refusal(e) from e
     except httpx.ReadTimeout:
@@ -3571,6 +3620,7 @@ async def _wait_operating_window():
     if _now_in_operating_window():
         return
     shown = None
+    _farm["_waits_for_window"] = True
     try:
         while not _farm["stopping"] and not _now_in_operating_window():
             nxt = _next_operating_start()
@@ -3583,6 +3633,7 @@ async def _wait_operating_window():
             await asyncio.sleep(5)
             _refresh_live_settings()     # Zeiten geändert oder ausgeschaltet
     finally:
+        _farm["_waits_for_window"] = False
         if (_farm.get("error") or "").startswith("Außerhalb der Betriebszeit"):
             _clear_error()
     if not _farm["stopping"]:
@@ -3730,13 +3781,16 @@ async def _end_prep(task: Optional[asyncio.Task]) -> None:
 
 async def _run_prep(steps: list, slot: str, device: Device):
     _farm["_prep_stop"] = _farm["_prep_moves"] = False
+    _farm["_prep_incomplete"] = True      # bis alle Schritte ohne Fehler durch sind
     try:
-        await _prep_steps(steps, slot, device)
+        _farm["_prep_incomplete"] = not await _prep_steps(steps, slot, device)
     finally:
         _farm["_prep_moves"] = False
 
 
-async def _prep_steps(steps: list, slot: str, device: Device):
+async def _prep_steps(steps: list, slot: str, device: Device) -> bool:
+    """→ True, wenn jeder Schritt ohne Fehler lief."""
+    complete = True
     rack_num, slot_num = _slot_vars(slot)
     # Vorstart greift nie (prep_allowed): Quelle nur, falls ein Schritt sie nennt.
     stack_rack, stack_slot = _stack_vars_lazy(" ".join(str(st.get("value") or "") for st in steps))
@@ -3746,7 +3800,7 @@ async def _prep_steps(steps: list, slot: str, device: Device):
         _farm["_prep_moves"] = False
         await _sleep_while_paused()
         if _farm["stopping"] or _farm.get("_prep_stop"):
-            return
+            return False
         val = _subst(step.get("value"), rack_num, slot_num, stack_rack, stack_slot)
 
         async def one():
@@ -3772,6 +3826,7 @@ async def _prep_steps(steps: list, slot: str, device: Device):
                     await _do_macro(_motion.build_op(geom, op, rack=rk, slot=sl,
                                                      printer=_farm_printer(geom)))
                 else:
+                    complete = False
                     _log(f"Warnung Vorstart: unbekannte Printloom-Op {op!r}", en=f"Warning pre-start: unknown Printloom op {op!r}")
             elif t == "gcode":
                 await _arm_gate()
@@ -3788,8 +3843,10 @@ async def _prep_steps(steps: list, slot: str, device: Device):
             _log("⏱ Vorstart-Bewegung hängt — keine weiteren Vorstart-Fahrten", en="⏱ Pre-start move hangs — no further pre-start moves")
             raise
         except Exception as e:
+            complete = False
             _log(f"Warnung Vorstart: {e}", en=f'Warning pre-start: "{e}"')
     _log("⚡ Vorstart fertig.", en="⚡ Pre-start done.")
+    return complete
 
 
 async def _stop_print_for_skip() -> None:
@@ -4999,19 +5056,81 @@ async def _door_gate(op: Optional[str], geom: dict) -> None:
         await _gripper_gate("Tür öffnen" if op == "open_door" else "Tür schließen")
 
 
-async def _empty_arm_y(op: Optional[str], geom: dict) -> Optional[float]:
-    """Y des sicher leeren Arms vor „Vor Drucker fahren“, sonst None (dann ganz zurück). Eine
-    nicht lesbare oder nicht referenzierte Lage ist unbekannt."""
-    if (op not in ("move_to_printer", "move") or _farm.get("needs_home") or _farm.get("bed") == "printing"
-            or _motion.gripper_motion(geom) != "magnet" or not gripper_empty_known()):
-        return None
+async def _standing_toolhead(with_config: bool = False) -> Optional[dict]:
+    """Klippers `toolhead` des OTTOeject, aber nur wenn der Arm SICHER steht (kein Script
+    mehr unterwegs, siehe control._arm_still) und währenddessen keine Handfahrt dazukam.
+    Sonst None = unbekannt."""
     from app.routers import control
     db = SessionLocal()
     try:
         klipper = db.query(Device).filter(Device.device_type == PrinterType.KLIPPER).first()
-        if not klipper:
+        if not klipper or not klipper.is_active:      # Notaus: nichts an das Gerät senden
+            return None
+        moves = hand_moves()
+        if not await control._arm_still(klipper):
             return None
         th = await control._toolhead(klipper)
+        if with_config:
+            th = {**th, "configured_accel": await control._configured_accel(klipper)}
+        return th if hand_moves() == moves else None
+    except HTTPException as e:
+        logger.info(f"Arm position not readable, measured path: {e.detail}")
+        return None
+    finally:
+        db.close()
+
+
+async def _empty_arm(op: Optional[str], geom: dict) -> Optional[dict]:
+    """Lage des sicher leeren, referenzierten, stehenden Arms vor dem Holen einer Platte
+    (schnellere Armfahrten), sonst None: Dann fährt er den gemessenen Weg. EINE Funktion für
+    Farm und Handfahrt."""
+    def clear() -> bool:
+        return not _farm.get("needs_home") and gripper_empty_known()
+
+    if not _motion.wants_arm(geom, op) or not clear():
+        return None
+    # Bei offenem Merker liest sich die erhöhte Beschleunigung wie der alte Wert. Vorher UND
+    # nachher fragen: Er kann während des Lesens entstehen oder verschwinden.
+    raised = arm_accel.pending()
+    f = _motion.clean_fast(geom.get("fast"))
+    boost = f["accel"] and f["accel_value"] is not None
+    th = await _standing_toolhead(with_config=boost) or {}
+    arm = _motion.arm_from_toolhead(th)
+    if arm and boost:
+        # Liegt noch eine Erhöhung an und fehlt ihr Merker, gälte sie sonst als alter Wert:
+        # Zurückgesetzt wird nie höher als auf den Wert aus Klippers Konfiguration.
+        limit = th.get("configured_accel")
+        arm["accel"] = min(arm["accel"], limit) if arm["accel"] and limit else None
+    if arm is None or not clear():
+        return None
+    if raised or arm_accel.pending():
+        arm["accel"] = None
+    return arm
+
+
+async def _empty_arm_y(op: Optional[str], geom: dict) -> Optional[float]:
+    """Y des sicher leeren Arms vor „Vor Drucker fahren“, sonst None (dann ganz zurück). Eine
+    nicht lesbare oder nicht referenzierte Lage ist unbekannt. Mit schnelleren Armfahrten
+    muss der Arm außerdem sicher stehen (_standing_toolhead)."""
+    def clear() -> bool:
+        return not (_farm.get("needs_home") or _farm.get("bed") == "printing"
+                    or not gripper_empty_known())
+
+    if op not in ("move_to_printer", "move") or _motion.gripper_motion(geom) != "magnet" or not clear():
+        return None
+    from app.routers import control
+    db = None
+    try:
+        if _motion.reads_arm_strictly(geom):
+            th = await _standing_toolhead()
+            if not th or not clear():
+                return None
+        else:
+            db = SessionLocal()
+            klipper = db.query(Device).filter(Device.device_type == PrinterType.KLIPPER).first()
+            if not klipper:
+                return None
+            th = await control._toolhead(klipper)
         if "y" not in str(th.get("homed_axes") or "").lower():
             return None
         return float(th["position"][1])
@@ -5019,7 +5138,8 @@ async def _empty_arm_y(op: Optional[str], geom: dict) -> Optional[float]:
         logger.info(f"Arm position not readable, full pullback: {e}")
         return None
     finally:
-        db.close()
+        if db is not None:
+            db.close()
 
 
 def _has_door() -> bool:
@@ -5385,7 +5505,8 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
                     op_used = op_map[0]
                     send_val = _motion.build_op(geom, op_used, rack=op_map[1], slot=op_map[2],
                                                 printer=_farm_printer(geom),
-                                                empty_y=await _empty_arm_y(op_used, geom))
+                                                empty_y=await _empty_arm_y(op_used, geom),
+                                                empty_arm=await _empty_arm(op_used, geom))
         except Exception as e:
             # Bis v1.1.48 fuhr dann still das Geräte-Macro: eine ANDERE Bewegung als die
             # eingemessene. Nur wenn diese Op gar keinen Printloom-G-code nutzt, ist das
@@ -5454,7 +5575,8 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
         geom = _farm.get("geometry") or _load_farm_geometry()
         await _door_gate(op, geom)
         script = _motion.build_op(geom, op, rack=rk, slot=sl, printer=_farm_printer(geom),
-                                  empty_y=await _empty_arm_y(op, geom))
+                                  empty_y=await _empty_arm_y(op, geom),
+                                  empty_arm=await _empty_arm(op, geom))
         _log(f"▶ Printloom-Op: {op}" + (f" (Regal {rk} Fach {sl})" if (is_grab or is_store) else ""), en=f"▶ Printloom op: {op}" + (f" (rack {rk} slot {sl})" if (is_grab or is_store) else ""))
         await _require_plate(op)
         _mark_in_motion(op)
@@ -5529,8 +5651,10 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
         if not ok:
             raise RuntimeError("Z-Bewegung (G-Code) fehlgeschlagen")
         _farm["_bed_off"] = False
-        # Settle = worst-case Z travel / feed + buffer (capped). z.B. F3000 → ~8s.
-        wait_s = min(30.0, max(5.0, 256.0 / max(1.0, feed / 60.0) + 3.0))
+        # Wo das Bett steht, ist unbekannt: ganzer Weg durch den Vorschub plus Puffer, z. B.
+        # F3000 → ~8 s. Nach oben nicht gekappt: Bei F300 dauert die Fahrt fast eine Minute,
+        # und danach greift der Arm in den Drucker. Stopp und Notaus brechen das Warten ab.
+        wait_s = max(5.0, max(256.0, abs(z)) / max(1.0, feed / 60.0) + 3.0)
         _log(f"… Z{z}: G-Code gesendet, warte {wait_s:.0f}s bis Position erreicht…", en=f"… Z{z}: G-code sent, waiting {wait_s:.0f}s until the position is reached…")
         waited = 0.0
         while waited < wait_s and not _farm["stopping"]:
@@ -5577,7 +5701,10 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
 
     elif t == "wait_print":
         _log("[⏳] Warte auf Druckende…", en="[⏳] Waiting for the print to finish…")
+        _farm["_prep_incomplete"] = False
         prep_started = await _wait_print(job, device, poll_sec, min_min, prep_steps, fail_steps)
+        if _farm.get("running"):
+            step_times.begin(_waiting_for_people)    # vor dem nachgeholten Vorstart
         if not prep_started and prep_steps:
             _log("Vorstart-Fallback…", en="Pre-start fallback…")
             await _run_prep(prep_steps, job["slot"], device)
@@ -5899,52 +6026,110 @@ async def _run_step_checked(st: dict, job: dict, device: Device, use_ams: bool, 
       Bis v1.1.45 liefen sie als ValueError an der Job-Behandlung vorbei und beendeten
       die ganze Farm."""
     label = st.get("label") or st.get("type") or "?"
-    try:
-        await _redo(lambda: _exec_step(st, job, device, use_ams, poll_sec, min_min, prep_steps, fail_steps))
-    except (_MoveTimeout, _RestartJob, _TakenByHand, _EjectRecovered, _PlateSwapped,
-            asyncio.CancelledError):
-        raise
-    except RuntimeError as e:
-        # Eine Ablehnung am Arm, auch verpackt, ist nie „erledigt“: Gefahren ist nichts.
-        refused = any(isinstance(x, arm_owner.ArmRefused) for x in (e, e.__cause__, e.__context__))
-        if str(e) == "Gestoppt" or refused or not st.get("optional"):
+    done = False
+    with step_times.step(st):
+        try:
+            await _redo(lambda: _exec_step(st, job, device, use_ams, poll_sec, min_min, prep_steps, fail_steps))
+            done = True
+        except (_MoveTimeout, _RestartJob, _TakenByHand, _EjectRecovered, _PlateSwapped,
+                asyncio.CancelledError):
             raise
-        _log(f"⚠ '{label}' fehlgeschlagen (optional) — als fertig gewertet", en=f"⚠ '{label}' failed (optional) — counted as done")
-    except (ValueError, TypeError, KeyError) as e:
-        raise RuntimeError(f"Schritt '{label}': ungültiger Wert ({e})") from e
+        except RuntimeError as e:
+            # Eine Ablehnung am Arm, auch verpackt, ist nie „erledigt“: Gefahren ist nichts.
+            refused = any(isinstance(x, arm_owner.ArmRefused) for x in (e, e.__cause__, e.__context__))
+            if str(e) == "Gestoppt" or refused or not st.get("optional"):
+                raise
+            _log(f"⚠ '{label}' fehlgeschlagen (optional) — als fertig gewertet", en=f"⚠ '{label}' failed (optional) — counted as done")
+        except (ValueError, TypeError, KeyError) as e:
+            raise RuntimeError(f"Schritt '{label}': ungültiger Wert ({e})") from e
+    if done and st.get("type") == "send_file":
+        step_times.print_started()
+
+
+def _waiting_for_people() -> bool:
+    """Pause, leere Warteschlange, zurückgestellte Jobs, Betriebszeit: keine Zeit des Wechsels."""
+    return any(_farm.get(k) for k in ("paused", "idle", "_deferred_waiting", "_waits_for_window"))
 
 
 async def _run_group(group: list, job: dict, device: Device, use_ams: bool, poll_sec: int,
                      min_min: int, prep_steps: list, fail_steps: list) -> None:
     """Eine ∥-Gruppe. Arm-Schritte laufen als EINE Kette in Listenreihenfolge (es gibt
     nur einen Arm), alles andere daneben. Beim ersten Fehler werden die übrigen
-    abgebrochen, bevor der Fehler weitergeht.
+    abgebrochen, bevor der Fehler weitergeht. Eine begonnene Arm-Fahrt aber wird zu Ende
+    abgewartet und gebucht: Der Abbruch hielte nur das Warten an, der Arm führe weiter,
+    und niemand wüsste danach, ob die Tür offen ist. Weitere Arm-Schritte beginnen nicht.
 
     Bis v1.1.45 liefen alle per gather: „Platte einlegen ∥ Tür schließen" kam in
     beliebiger Reihenfolge an den Arm (mit Referenzfahrt auch „Tür zu" vor dem
     Einlegen), und schlug das Einlegen fehl, schloss die Tür trotzdem."""
     arm = [s for s in group if s.get("type") in sequence_steps.ARM_STEP_TYPES]
     rest = [s for s in group if s.get("type") not in sequence_steps.ARM_STEP_TYPES]
+    drive = {"busy": 0, "stop": False}
+
+    def label(s):
+        return s.get("label") or s.get("type") or "?"
 
     async def arm_chain():
+        _arm_drive.set(drive)
         for s in arm:
+            if drive["stop"]:
+                return
+            drive["label"] = label(s)
             await _run_step_checked(s, job, device, use_ams, poll_sec, min_min, prep_steps, fail_steps)
 
-    tasks = ([asyncio.ensure_future(arm_chain())] if arm else []) + [
-        asyncio.ensure_future(_run_step_checked(s, job, device, use_ams, poll_sec, min_min,
-                                                prep_steps, fail_steps)) for s in rest]
+    arm_task = asyncio.ensure_future(arm_chain()) if arm else None
+    names = {asyncio.ensure_future(_run_step_checked(s, job, device, use_ams, poll_sec, min_min,
+                                                     prep_steps, fail_steps)): label(s) for s in rest}
+    tasks = ([arm_task] if arm else []) + list(names)
     try:
         done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+        failed = next((t for t in done if not t.cancelled() and t.exception() is not None), None)
+        if failed is None:
+            return
+        drive["stop"] = True
+        for t in pending:
+            if t is not arm_task:
+                t.cancel()
+        if arm_task in pending and drive["busy"]:
+            _log(f"⚠ „{names.get(failed, drive.get('label'))}“ abgebrochen: {failed.exception()} — die begonnene "
+                 "Fahrt des OTTOeject wird noch abgewartet",
+                 en=f'⚠ "{names.get(failed, drive.get("label"))}" aborted: "{failed.exception()}" — waiting '
+                    'for the OTTOeject move that already started')
+            # Nach dem Notaus fährt nichts mehr: nicht warten. Eine hängende Fahrt
+            # endet an ihrem Zeitlimit.
+            while not arm_task.done() and drive["busy"] and _farm.get("stop_reason") != "Notaus":
+                await asyncio.wait([arm_task], timeout=0.2)
+        if arm_task is not None and not arm_task.done():
+            arm_task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
     except asyncio.CancelledError:
         for t in tasks:
             t.cancel()
         raise
-    failed = next((t for t in done if not t.cancelled() and t.exception() is not None), None)
-    if failed is not None:
-        for t in pending:
-            t.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
-        raise failed.exception()
+    # Scheitern beide, zählt der Fehler des Arms (er sagt, wo Arm und Platte stehen).
+    errors = [t for t in tasks if not t.cancelled() and t.exception() is not None]
+    main = arm_task if arm_task in errors else failed
+    for t in errors:
+        if t is not main:
+            name = names.get(t, drive.get("label"))
+            _log(f"⚠ Auch „{name}“ ist fehlgeschlagen: {t.exception()}",
+                 en=f'⚠ "{name}" failed as well: "{t.exception()}"')
+    raise main.exception()
+
+
+def _door_bed_pair(first: list, second: list) -> bool:
+    """Dürfen diese zwei aufeinanderfolgenden Gruppen zusammen laufen? Nur je EIN Schritt:
+    „Tür öffnen“ und eine Fahrt, die das Bett sicher senkt. Ein Schritt mit Bedingung bleibt
+    für sich, sie wird am Stand VOR ihm ausgewertet."""
+    if len(first) != 1 or len(second) != 1:
+        return False
+    a, b = first[0], second[0]
+    if any((s.get("condition") or {}).get("check") for s in (a, b)):
+        return False
+    for door, bed in ((a, b), (b, a)):
+        if start_checks.step_op(door, _macro_kind) == "open_door" and end_height.only_lowers_bed(bed):
+            return True
+    return False
 
 
 async def _exec_sequence(steps: list, job: dict, device: Device, use_ams: bool,
@@ -5959,8 +6144,8 @@ async def _exec_sequence(steps: list, job: dict, device: Device, use_ams: bool,
     groups = _group_steps(steps)
 
     gi = 0
+    after_print = False
     while gi < len(groups):
-        group = groups[gi]
         if _farm["stopping"]:
             raise RuntimeError("Gestoppt")
         while _farm["paused"] and not _farm["stopping"]:
@@ -5985,6 +6170,16 @@ async def _exec_sequence(steps: list, job: dict, device: Device, use_ams: bool,
             logger.warning(f"Geometry not loaded: {e}")
             _farm["geometry"] = None
 
+        # Erst hier, mit frischen Einstellungen: Gruppiert wird nur zur Laufzeit, die
+        # gespeicherte Sequenz bleibt wie sie ist.
+        # Die Gruppen enthalten nur noch, was wirklich ansteht (Vorgezogenes hat _split_prep
+        # herausgenommen). Lief der Vorstart nicht fehlerfrei, bleibt es nacheinander.
+        if after_print and _farm.get("door_bed_parallel") and not _farm.get("_prep_incomplete") \
+                and gi + 1 < len(groups) and _door_bed_pair(groups[gi], groups[gi + 1]):
+            groups[gi:gi + 2] = [groups[gi] + groups[gi + 1]]
+            _log("⇉ Tür öffnen und Bett senken laufen gleichzeitig",
+                 en="⇉ Opening the door and lowering the bed at the same time")
+        group = groups[gi]
         label = " + ".join(s.get("label", s.get("type", "?")) for s in group)
         total = len(groups)
         _farm["seq_step_idx"] = gi
@@ -6003,6 +6198,9 @@ async def _exec_sequence(steps: list, job: dict, device: Device, use_ams: bool,
                                     prep_steps, fail_steps)
         else:
             await _run_group(group, job, device, use_ams, poll_sec, min_min, prep_steps, fail_steps)
+
+        step_times.close()
+        after_print = after_print or any(s.get("type") == "wait_print" for s in group)
 
         # Druck ist durch → wurde die Sequenz in der Zwischenzeit geändert, läuft der
         # Rest dieses Zyklus schon nach der neuen Fassung.
@@ -6258,6 +6456,7 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
         job.pop("deferred", None)     # dieser Lauf prüft neu
 
     _farm["_run_device"], _farm["_own_files"] = device, []
+    step_times.reset()
     # Bis der Drucker den letzten Druck sicher nennt, ist jeder unbekannt: lieber einmal nachfragen.
     _farm["_known_run"] = (None, None)
     try:
@@ -6637,6 +6836,7 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
             _release_reserved(job["slot"])      # vor dem Auswerfen kann umgebucht worden sein
 
     finally:
+        step_times.abort()      # ohne folgenden Druck zählt der Wechsel nicht in den Schnitt
         # Zuerst: Ein offener Neustart-Vermerk würde sonst auch das Parken verhindern.
         _farm.pop("_restart_job", None)
         # Nie abgeholten Homing-Monitor (nowait ohne wait_homing / Abbruch) beenden.
@@ -6783,6 +6983,7 @@ class SettingsPayload(BaseModel):
     operating_hours_enabled: bool = False
     operating_schedule:      List[dict] = []   # 7 Einträge [{enabled,start,end}], Index 0=Mo
     exact_color_only:        bool = False      # nur exakte Farbe drucken, sonst pausieren
+    door_bed_parallel:       bool = False      # Bett senken, während die Tür aufgeht
     # Legacy (vor v1.0.59) — weiterhin akzeptiert für alte Clients/Backups:
     operating_start:         str  = "22:00"
     operating_end:           str  = "06:00"
@@ -8983,6 +9184,12 @@ async def dry_run(payload: Optional[dict] = None):
             "no_plates", "warning",
             "Keine leeren Platten gemeldet — der Griff würde ins Magazin-Gate laufen "
             "(parken + pausieren)."))
+    # Die Vorschau kennt die Lage des Arms nicht und baut darum immer den gemessenen Weg.
+    if _motion.reads_arm_strictly(geom):
+        warnings.append(_geometry_check.problem(
+            "fast_path", "warning",
+            "Schnellere Armfahrten sind an: Diese Vorschau zeigt den gemessenen Weg. Beim Fahren "
+            "kann er je nach Lage des Arms abweichen."))
     if not steps:
         warnings.append(_geometry_check.problem(
             "no_steps", "warning", "Keine aktiven Schritte in der Sequenz."))
@@ -9055,6 +9262,11 @@ async def save_sequences(payload: SequencesPayload, request: Request):
     data["schema_version"] = SEQ_SCHEMA_VERSION
     _write_config(SEQ_PATH, data)
     return {"success": True, "revision": storage.etag(data)}
+
+@router.get("/step-times")
+async def get_step_times():
+    """Dauer je Schritt des letzten Plattenwechsels und der Schnitt der letzten zehn."""
+    return step_times.summary()
 
 @router.get("/settings")
 async def get_settings():

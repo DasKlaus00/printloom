@@ -5,6 +5,7 @@ import GlideTabs from '../components/GlideTabs'
 import { apiError } from '../services/apiError'
 import { onlineService, systemService, profileService, autofarmService } from '../services/api'
 import { useLanguage } from '../services/i18n'
+import { trNote } from '../services/restoreNotes'
 import { timeAgo } from '../services/timeAgo'
 import LanguageStore from '../components/LanguageStore'
 import Icon from '../components/Icon'
@@ -117,8 +118,9 @@ export default function Library({ setCurrentPage }) {
         })
         setMsg({ text: tr('Sprachpaket „{0}" installiert — Sprache in Konfiguration → Allgemein umstellen.', content.code), err: false })
       } else if (item.kind === 'profile') {
-        await profileService.import(content)
-        setMsg({ text: tr('Profil „{0}" importiert.', item.name), err: false })
+        const r = await profileService.import(content)
+        const notes = (r?.data?.notes || []).map(n => ` ${trNote(n)}.`).join('')
+        setMsg({ text: tr('Profil „{0}" importiert.', item.name) + notes, err: false })
       } else if (item.kind === 'sequence') {
         // Eine Sequenz bewegt Hardware: nie automatisch anwenden. Bis v1.1.58 landete
         // sie in einem Feld, das der Server gar nicht kannte, und trotzdem hieß es

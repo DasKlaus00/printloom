@@ -1319,6 +1319,9 @@ def _prepare_section(key: str, value):
             dropped += sum(1 for s in steps if s is None)
             out[name] = [s for s in steps if s is not None]
         return out, (f"{dropped} unbekannte Schritt(e) nicht übernommen" if dropped else None)
+    if key == "settings" and value.get("door_bed_parallel"):
+        from app.services import profiles
+        return {**value, "door_bed_parallel": False}, profiles.DOOR_BED_OFF
     if key == "geometry":
         wrong = [k for k, d in ottoeject_motion.DEFAULT_GEOMETRY.items()
                  if isinstance(d, (dict, list)) and value.get(k) is not None and not isinstance(value[k], type(d))]
@@ -1332,8 +1335,14 @@ def _prepare_section(key: str, value):
             raise HTTPException(400, f"Backup-Geometrie ungültig: {e}")
         if bad:
             raise HTTPException(400, "Backup-Geometrie: Positionsfelder ohne Zahl: " + ", ".join(bad[:8]))
-        return value, (f"Geometrie: {len(errs)} Fehler laut Prüfung — im Drucker-Tab ansehen"
-                       if errs else None)
+        hints = [f"Geometrie: {len(errs)} Fehler laut Prüfung — im Drucker-Tab ansehen"] if errs else []
+        # Schnellere Armfahrten schaltet nur ein Mensch an dieser Anlage ein, nie eine
+        # Sicherung: Sie kann von einer anderen stammen.
+        fast = ottoeject_motion.clean_fast(value.get("fast"))
+        if fast["fetch"] or fast["accel"] or fast["door"]:
+            value = {**value, "fast": {**fast, "fetch": False, "accel": False, "door": False}}
+            hints.append("Schnellere Armfahrten sind ausgeschaltet — auf der Seite Kalibrierung einschalten")
+        return value, (" · ".join(hints) or None)
     if key == "rack_slots":
         _dry_run_rack(value)
     if key == "maintenance":

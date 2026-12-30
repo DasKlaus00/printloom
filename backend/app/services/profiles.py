@@ -26,6 +26,8 @@ from app.services.sequence_steps import sanitize_step as _sanitize_step
 
 SCHEMA = "om4d-profile/1"
 
+DOOR_BED_OFF = "„Bett senken, während die Tür aufgeht“ ist ausgeschaltet — in der Konfiguration einschalten"
+
 # Regal-AUFBAU (nicht die Belegung). magazine_slot sagt, ob es überhaupt ein Magazin
 # gibt — fehlte bis v1.1.34, ein Profil ließ also offen, wie gegriffen wird.
 _RACK_CONFIG_KEYS = ("num_racks", "slots_per_rack", "slot_height_mm", "slot_tolerance_mm",
@@ -115,7 +117,7 @@ def _apply_sequences(incoming) -> bool:
     return True
 
 
-def _apply_settings(incoming) -> bool:
+def _apply_settings(incoming, hints: Optional[list] = None) -> bool:
     if not isinstance(incoming, dict):
         return False
     from app.routers.autofarm import SettingsPayload
@@ -127,6 +129,10 @@ def _apply_settings(incoming) -> bool:
         return False
     if not validated:
         return False
+    # Gleichzeitiges Fahren schaltet nur ein Mensch an dieser Anlage ein, nie ein Profil.
+    door_bed = bool(validated.get("door_bed_parallel"))
+    if door_bed:
+        validated["door_bed_parallel"] = False
     # Zusammenführen: Was das Profil nicht nennt (z. B. weil es aus einer älteren
     # Version stammt), bleibt, wie es ist — statt auf die Vorgabe zurückzufallen.
     # Streng: Eine kaputte Einstellungs-Datei nicht mit dem Profil zusammenmischen.
@@ -135,6 +141,8 @@ def _apply_settings(incoming) -> bool:
         return False
     current.update(validated)
     storage.write_json(farm_settings.PATH, current)
+    if door_bed and hints is not None:
+        hints.append(DOOR_BED_OFF)
     return True
 
 
@@ -260,15 +268,19 @@ def _apply_rack_config(incoming, *, from_backup: bool = False):
 
 def apply_profile(profile: dict) -> dict:
     """Profil prüfen und einspielen. → welche Abschnitte übernommen wurden (True/False);
-    unter "_errors" der Grund je Abschnitt, der abgelehnt wurde."""
+    unter "_errors" der Grund je Abschnitt, der abgelehnt wurde, unter "_hints", was
+    bewusst ausgeschaltet blieb."""
+    hints: list = []
     rack = _apply_rack_config(profile.get("rack_config"))
     out = {
         "sequences":   _apply_sequences(profile.get("sequences")),
         "rack_config": rack is True,
-        "settings":    _apply_settings(profile.get("settings")),
+        "settings":    _apply_settings(profile.get("settings"), hints),
     }
     if isinstance(rack, str):
         out["_errors"] = {"rack_config": rack}
+    if hints:
+        out["_hints"] = hints
     return out
 
 

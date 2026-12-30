@@ -328,6 +328,7 @@ export const autofarmService = {
   // Nur auf den gelesenen Stand (revision aus getSequences), sonst 409 (seit v1.1.59).
   saveSequences: (data, revision) => api.put('/autofarm/sequences', data,
     { headers: revision ? { 'If-Match': revision } : {} }),
+  stepTimes:     ()      => api.get('/autofarm/step-times'),
   // Voraussichtliches Fach und Herkunft der leeren Platte je Job der Warteschlange
   forecast:      (order, spools) => api.get('/autofarm/forecast', { params: {
     ...(order?.length ? { order: order.join(',') } : {}), ...(spools ? { spools: true } : {}) } }),   // liest nur

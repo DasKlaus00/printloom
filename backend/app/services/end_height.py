@@ -57,6 +57,20 @@ def bed_target(step: dict) -> Optional[float]:
     return None
 
 
+def only_lowers_bed(step: dict) -> bool:
+    """Senkt dieser Schritt eindeutig nur das Bett UND wartet darauf? Das tut nur
+    „Bambu Position Z“. Eine Bettfahrt als G-code gilt nach dem Senden als fertig, während das
+    Bett noch fährt. Verlangt wird mindestens die übliche Übergabehöhe (DEFAULT_MM): Wo das Bett
+    nach dem Druck steht, weiß niemand, ein kleineres Ziel kann es heben."""
+    if step.get("type") != "bambu_move":
+        return False
+    try:
+        target = bed_target(step)
+    except (TypeError, ValueError):
+        return False             # der Schritt selbst meldet den ungültigen Wert
+    return target is not None and target >= DEFAULT_MM
+
+
 def risky_after_print(cycle: list) -> bool:
     """Fährt der Zyklus das Bett, solange der Druck noch darauf steht, auf eine Art, deren Höhe
     niemand prüfen kann? Referenzieren hebt es bis zur Düse, relative Fahrten (G91) nennen kein Ziel."""

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { rackMeasured } from './geometryDraft'
-import { restoreNotes } from './restoreNotes'
+import { restoreNotes, trNote } from './restoreNotes'
 
 describe('Hinweise nach dem Zurückholen', () => {
   it('ohne offene Punkte leer', () => expect([restoreNotes({}), restoreNotes(null)]).toEqual([[], []]))
@@ -16,5 +16,12 @@ describe('Regal gemessen', () => {
   it('nimmt nur dieses Regal aus der Sperre', () => {
     expect(rackMeasured({ remeasure: [1, 3], racks: 3 }, 3)).toEqual({ remeasure: [1], racks: 3 })
     expect(rackMeasured({}, 1).remeasure).toEqual([])
+  })
+})
+
+describe('Hinweise des Servers übersetzen', () => {
+  it('lässt mehrere, mit „ · “ verbundene Hinweise auf Deutsch unverändert', () => {
+    const note = 'Geometrie: 3 Fehler laut Prüfung — im Drucker-Tab ansehen · Schnellere Armfahrten sind ausgeschaltet — auf der Seite Kalibrierung einschalten'
+    expect(trNote(note)).toBe(note)
   })
 })

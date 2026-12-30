@@ -27,6 +27,7 @@ import { AmsPreview, AmsMapper } from '../components/farm/Ams'
 import { CameraPanel } from '../components/farm/Camera'
 import QueuePlanner from '../components/farm/QueuePlanner'
 import DayNightPlan from '../components/farm/DayNightPlan'
+import StepTimes from '../components/farm/StepTimes'
 import { pickFarmPrinter } from '../services/farmPrinter'
 import { farmLogFor } from '../services/farmLog'
 import Icon from '../components/Icon'
@@ -1686,6 +1687,11 @@ function AutoFarm({ setCurrentPage } = {}) {
               )
             })()}
           </div>
+            </div>
+          ),
+          !dashHidden.includes('times') && (
+            <div key="times" className="panel-fill">
+              <StepTimes />
             </div>
           ),
         ].filter(Boolean)}
