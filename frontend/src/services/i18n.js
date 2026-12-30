@@ -3079,8 +3079,6 @@ const EN_STRINGS = {
   "Kein Vorschlag: Mindestens eine Druckzeit ist unbekannt, damit lässt sich nicht vergleichen.": "No suggestion: at least one print time is unknown, so there is nothing to compare.",
   "Kein besserer Vorschlag gefunden. Deine Reihenfolge kann so bleiben.": "No better order found. Your order can stay as it is.",
   "Unbekannte Druckzeit: {0}": "Unknown print time: {0}",
-  "Zuletzt wurde eine Platte gegriffen. Mit Platte am Greifer fährt der Schnelltest nicht: erst ablegen oder abnehmen.": "A plate was gripped last. The quick test does not run with a plate in the gripper: put it down or take it off first.",
-  "Zuletzt wurde von Hand eine Platte gegriffen. Erst ablegen oder abnehmen und „Greifer ist leer“ tippen.": "A plate was last gripped by hand control. Put it down or take it off first, then tap “Gripper is empty”.",
   "AMS-Fach für {0}": "AMS slot for {0}",
   "{0} aus der Warteschlange nehmen": "Remove {0} from the queue",
   "Aus der Warteschlange nehmen": "Remove from the queue",
@@ -3096,6 +3094,8 @@ const EN_STRINGS = {
   "Fach {0} ist wieder frei. Liegt dort doch eine Platte, bitte im Regal eintragen.": "Slot {0} is free again. If there is a plate in it after all, please enter it in the rack.",
   "Menge verringern": "Decrease quantity",
   "Menge erhöhen": "Increase quantity",
+  "Zuletzt wurde eine Platte gegriffen, und der Schnelltest fährt nur mit leerem Greifer. Sieh nach: Ist er leer, hier bestätigen. Sonst erst ablegen oder abnehmen.": "A plate was picked up last, and the quick test only runs with an empty gripper. Take a look: if it is empty, confirm here. Otherwise store or remove the plate first.",
+  "Zuletzt wurde von Hand eine Platte gegriffen. Nachsehen: Ist der Greifer leer, „Greifer ist leer“ tippen, sonst erst ablegen oder abnehmen.": "A plate was last picked up by hand. Take a look: if the gripper is empty, tap “Gripper is empty”, otherwise store or remove the plate first.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

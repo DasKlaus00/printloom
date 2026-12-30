@@ -487,7 +487,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
           )}
           {data.hand_plate && !busy && (
             <div role="status" className="rounded border border-amber-700 bg-amber-950 px-3 py-2 flex flex-wrap items-center gap-3">
-              <p className="flex-1 min-w-[14rem] text-[13px] text-amber-300">{tr('Zuletzt wurde eine Platte gegriffen. Mit Platte am Greifer fährt der Schnelltest nicht: erst ablegen oder abnehmen.')}</p>
+              <p className="flex-1 min-w-[14rem] text-[13px] text-amber-300">{tr('Zuletzt wurde eine Platte gegriffen, und der Schnelltest fährt nur mit leerem Greifer. Sieh nach: Ist er leer, hier bestätigen. Sonst erst ablegen oder abnehmen.')}</p>
               <button type="button" className="btn btn-secondary btn-sm min-h-[44px]"
                 onClick={async () => { if (await act(() => calibrationService.gripperEmpty(), tr('✓ Gespeichert'))) load() }}>{tr('Greifer ist leer')}</button>
             </div>

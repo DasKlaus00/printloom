@@ -7,7 +7,7 @@ import pytest
 pytest.importorskip("fastapi")
 
 from app.routers import autofarm as af  # noqa: E402
-from farm_simulator import api as http, bis, ende, farm, jobs, regal, start  # noqa: E402,F401
+from farm_simulator import SCHLAF, api as http, bis, ende, farm, jobs, regal, start  # noqa: E402,F401
 
 
 def test_eine_meldung_je_pause(farm, monkeypatch, tmp_path):
@@ -41,6 +41,13 @@ def test_eine_meldung_je_pause(farm, monkeypatch, tmp_path):
             assert await bis(lambda: lage["polls"] > stand + 3)
             lage["state"] = "PAUSE"                                     # neue Pause, neue Meldung
             assert await bis(lambda: gemeldet() == 2)
+            await c.post("/api/autofarm/pause", json={"paused": True})
+            stand = lage["polls"]
+            for _ in range(60):                                         # die Schleife muss die Pause sehen
+                await SCHLAF(0.003)
+            assert lage["polls"] <= stand + 1
+            await c.post("/api/autofarm/pause", json={"paused": False})
+            assert await bis(lambda: gemeldet() == 3)                   # Fortsetzen half nicht
             farm.status_hook = None                                     # druckt fertig
             farm.drucker["state"] = "RUNNING"
             assert await bis(lambda: af._farm["completed_jobs"] >= 1 if "completed_jobs" in af._farm

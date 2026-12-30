@@ -112,12 +112,12 @@ def _assert_gripper_empty() -> None:
         raise HTTPException(409, "Am Greifer hängt eine Platte oder es ist unklar, ob er leer ist. "
                                  "Erst auf der Auto-Farm-Seite klären, dann testen.")
     if autofarm._farm.get("_hand_plate"):
-        raise HTTPException(409, "Zuletzt wurde von Hand eine Platte gegriffen. Erst ablegen oder abnehmen "
-                                 "und „Greifer ist leer“ tippen.")
+        raise HTTPException(409, "Zuletzt wurde von Hand eine Platte gegriffen. Nachsehen: Ist der Greifer "
+                                 "leer, „Greifer ist leer“ tippen, sonst erst ablegen oder abnehmen.")
 
 
-async def _run(db: Session, script: str, kind: str | None = None) -> bool:
-    _script, running = await control._send_script(db, script, kind)
+async def _run(db: Session, script: str, kind: str | None = None, slot: str | None = None) -> bool:
+    _script, running = await control._send_script(db, script, kind, slot)
     return running
 
 
@@ -185,7 +185,8 @@ async def step(request: dict, db: Session = Depends(get_db)):
     _check_script(g, script, op, w)
     # Beim Ablegen ist die Platte erst nach dem Herausfahren vom Greifer. Der letzte Schritt
     # allein genügt nicht: Vor dem Einlernen des Einlege-Punkts endet der Ablauf vor dem Regal.
-    running = await _run(db, script, op if op == "grab" or point["id"] == "leave" else None)
+    running = await _run(db, script, op if op == "grab" or point["id"] == "leave" else None,
+                         f"{w['rack']}-{w['slot']}")
     return {"success": True, "script": script, "running": running, "step": point["id"]}
 
 

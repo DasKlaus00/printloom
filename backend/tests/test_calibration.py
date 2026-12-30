@@ -437,7 +437,7 @@ def anlage(tmp_path, monkeypatch):
         return {"toolhead": {"position": st["pos"], "homed_axes": st["homed"]},
                 "idle_timeout": {"state": st["state"]}}
 
-    async def send(_db, script, _kind=None):
+    async def send(_db, script, _kind=None, *_rest):
         st["sent"].append(script)
         return script, False
 
@@ -587,7 +587,7 @@ async def test_ablegen_in_schritten_gilt_erst_nach_dem_letzten(anlage, monkeypat
     ids = ["carry", "drop", "leave"]
     monkeypatch.setattr(cal, "step_script", lambda *a: ("G1 Y10", {"id": ids[a[4]]}))
 
-    async def senden(db, script, kind=None):
+    async def senden(db, script, kind=None, *_rest):
         kinds.append(kind)
         return script, False
     monkeypatch.setattr(control, "_send_script", senden)

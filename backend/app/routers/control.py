@@ -250,13 +250,30 @@ async def _fire_moonraker_script(url: str, script: str) -> bool:
         raise HTTPException(502, f"Verbindung zu Moonraker fehlgeschlagen: {e}")
 
 
-async def _send_script(db: Session, script: str, kind: Optional[str] = None) -> tuple:
+def _store_slots(script: str) -> list:
+    """Zielfächer der Ablege-Macros in einem Script, gezählt wie in Printloom (vor dem Spiegeln)."""
+    from app.routers import autofarm
+    out = []
+    for line in str(script or "").upper().splitlines():
+        line = line.split(";", 1)[0]
+        if any(autofarm._macro_kind(n) == "store" for n in _command_names(line)):
+            rack, slot = re.search(r"\bRACK\s*=\s*(\d+)", line), re.search(r"\bSLOT\s*=\s*(\d+)", line)
+            alt = re.search(r"STORE_TO_SLOT_(\d+)", line)       # altes Makro: nur Regal 1
+            if slot or alt:
+                out.append(f"{int(rack.group(1)) if rack else 1}-{int((slot or alt).group(1))}")
+    return out
+
+
+async def _send_script(db: Session, script: str, kind: Optional[str] = None,
+                       slot: Optional[str] = None) -> tuple:
     """Script an den OTTOeject (Notaus-Sperre, RACK=-Spiegelung) → (gesendet, läuft).
-    `kind`: die Operation dahinter, wenn der G-code sie nicht selbst nennt."""
+    `kind`, `slot`: Operation und Fach dahinter, wenn der G-code sie nicht selbst nennt."""
     from app.routers import autofarm
     klipper = _klipper(db, bewegt=True, greift=not _only_xz(script), faehrt=_moves(script))
     kinds = [kind, *(autofarm._macro_kind(name) for name in _command_names(script))]
     autofarm.hand_plate(kinds)
+    if "store" in kinds:
+        autofarm.hand_store([slot] if slot else _store_slots(script))
     script = _mirror_for_device(script)
     running = await _fire_moonraker_script(f"{_base(klipper)}/printer/gcode/script", script)
     if not running:             # fährt er noch, kann das Ablegen noch scheitern
@@ -287,6 +304,8 @@ async def execute_macro(request: MacroExecutionRequest, db: Session = Depends(ge
     stand = autofarm.hand_moves()
     kinds = [autofarm._macro_kind(request.macro_name)]
     autofarm.hand_plate(kinds)
+    if "store" in kinds:
+        autofarm.hand_store(_store_slots(request.macro_name))
     # Wie jedes Script absolut (G90), und mit dem globalen Vorschub: Das Makro setzt
     # beides nicht selbst und führe sonst relativ bzw. im Tempo der letzten Operation.
     script = _force_absolute(f"{_motion.speed_line(_load_geometry())}\n{request.macro_name}")
@@ -859,7 +878,9 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
     # Falls ein gcode_override ein Geräte-Macro mit RACK=… aufruft: Nummer spiegeln.
     from app.routers import autofarm
     stand = autofarm.hand_moves() + 1                  # _send_script zählt diese Fahrt mit
-    script, running = await _send_script(db, script, _motion.canon_op(op))
+    script, running = await _send_script(
+        db, script, _motion.canon_op(op),
+        f"{int(request.get('rack', 1) or 1)}-{int(request.get('slot', 1) or 1)}")
     # Eine selbst geschriebene Referenzfahrt darf danach weiterfahren, auch in den Drucker.
     if not running and [z.upper() for z in _move_lines(script)] == ["OTTOEJECT_HOME"]:
         autofarm.homed_by_hand(stand)

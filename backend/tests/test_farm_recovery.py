@@ -434,3 +434,49 @@ def test_karte_bestaetigt_beides_leer(reserviert):
     autofarm._farm["bed"] = "empty"
     assert autofarm._after_handgriff() == ["1-1"]
     assert reserviert() == ["free", "done", "locked"]
+
+
+def test_leere_platte_im_drucker_sperrt_nichts(reserviert):
+    """Absturz beim Einlegen: Am Greifer hing sicher kein Druck."""
+    autofarm._farm.update(arm={"holding": "unknown", "from": "", "job_id": 1}, bed="plate")
+    asyncio.run(autofarm.dismiss_recovery({"arm_cleared": True, "bed_cleared": True}))
+    assert reserviert() == ["free", "done", "locked"]
+
+
+@pytest.mark.parametrize("fach, marke, danach", [("1-4", False, "locked"), ("1-4", True, "free")])
+def test_unterbrochenes_zuruecklegen_wird_nachtraeglich_gesperrt(reserviert, fach, marke, danach):
+    with autofarm.rack_store.edit() as d:
+        d["slots"][fach].update(status="free", empty_plate=marke)
+    autofarm._farm["_storing"] = fach
+    autofarm._end_recovery()
+    assert autofarm.rack_store.load()["slots"][fach]["status"] == danach
+    assert not autofarm._farm.get("_storing")
+
+
+@pytest.mark.parametrize("greifer, bett, laeuft, danach", [
+    ("printed", "empty", False, "locked"),      # nach Stopp
+    ("printed", "empty", True, "locked"),       # in der Pause
+    ("unknown", "empty", True, "locked"),
+    ("none", "printed", False, "locked"),       # Druck lag im Drucker, von Hand ausgeworfen
+    ("none", "empty", False, "free"),           # Einmessen mit leerer Platte
+    ("empty", "empty", False, "free")])
+@pytest.mark.parametrize("script, kind, slot", [("G1 Y10", "store", "1-4"),
+                                                ("STORE_TO_RACK RACK=1 SLOT=4", None, None),
+                                                ("STORE_TO_SLOT_4", None, None)])
+def test_von_hand_abgelegter_druck_sperrt_das_zielfach(reserviert, monkeypatch, greifer, bett, laeuft, danach,
+                                                       script, kind, slot):
+    from app.routers import control
+
+    class Arm:
+        ip_address, port, is_active = "arm.invalid", 7125, True
+
+    async def feuer(_url, _script):
+        return False
+    monkeypatch.setattr(control, "_klipper", lambda *a, **k: Arm())
+    monkeypatch.setattr(control, "_fire_moonraker_script", feuer)
+    monkeypatch.setattr(control, "_mirror_for_device", lambda s: s)
+    autofarm._farm.update(arm={"holding": greifer, "from": "", "job_id": 1}, bed=bett,
+                          running=laeuft, paused=laeuft, recovery=None)
+    asyncio.run(control._send_script(None, script, kind, slot))
+    assert autofarm.rack_store.load()["slots"]["1-4"]["status"] == danach
+    assert reserviert() == ["printing", "done", "locked"]

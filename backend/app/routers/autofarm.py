@@ -3266,8 +3266,8 @@ async def _stop_print_for_skip() -> None:
 
 # So lange muss ein FINISH ohne gesehenen Druckstart stehen bleiben, bevor die Farm
 # darüber urteilt (der Drucker braucht nach dem Startbefehl einen Moment).
-SELF_PAUSE_S = 120.0      # so lange darf der Drucker selbst pausieren, bevor die Farm sich meldet
 FINISH_GRACE_S = 60.0
+SELF_PAUSE_S = 120.0      # so lange darf der Drucker selbst pausieren, bevor die Farm sich meldet
 
 
 def _note_sent_print(job: dict, device, name: str, height_mm: Optional[float] = None) -> None:
@@ -3426,7 +3426,7 @@ async def _wait_print(job: dict, device: Device, poll_sec: int, min_min: int,
                 # Nach manuellem Fortsetzen den Fortschritts-Watchdog neu scharf stellen.
                 last_progress_t = loop.time()
                 stall_notified = False
-                self_paused_at = None
+                self_paused_at, self_pause_told = None, False
             if _farm["stopping"]:
                 break
 
@@ -4095,12 +4095,35 @@ def hand_plate(kinds, done: bool = False) -> None:
     Schritten der Tasten geschieht, weiß Printloom nicht."""
     greift, legt = {"grab", "grab_magazine", "eject"}, {"store", "place"}
     kinds = [k for k in kinds if k in greift | legt]
-    if "store" in kinds and _farm.get("recovery") and not _farm.get("running"):
-        _lock_reserved_slots()          # dort liegt jetzt vielleicht der Druck des alten Laufs
     if not done and greift & set(kinds):
         set_hand_plate(True)
     elif done and kinds and kinds[-1] in legt:       # die Reihenfolge im G-code entscheidet
         set_hand_plate(False)
+
+
+def hand_store(slots) -> None:
+    """Vor einem Ablegen von Hand: Kann der Druck eines Farmlaufs am Greifer hängen, wird das
+    Zielfach gesperrt. Die Farm weiß nichts von der Ablage und hielte es später für frei, ob
+    nach einem Absturz, einem Stopp oder in der Pause. Beim Einmessen mit leeren Platten
+    ändert sich nichts. `slots` leer: Ziel unbekannt, dann die reservierten Fächer."""
+    if ((_farm.get("arm") or {}).get("holding", "none") not in ("printed", "unknown")
+            and _farm.get("bed") not in ("printing", "printed")):
+        return
+    if not slots:
+        return _lock_reserved_slots()
+    faecher = (_rack_data() or {}).get("slots") or {}
+    for slot in slots:
+        fach = faecher.get(slot)
+        if fach and fach.get("status") not in ("done", "locked", "occupied"):
+            _lock_hand_slot(slot, fach.get("object_height_mm"))
+
+
+def _lock_hand_slot(slot: str, height_mm=None) -> None:
+    _rack_update(slot, "locked", object_height_mm=height_mm)
+    _log(f"🔒 Fach {slot} gesperrt — dort kann ein von Hand abgelegter Druck liegen. Fach prüfen und im "
+         "Rack Manager freigeben",
+         en=f"🔒 Slot {slot} locked — a print stored by hand may be in it. Check the slot and release it in "
+            "the Rack Manager")
 
 
 def set_hand_plate(holds: bool) -> None:
@@ -6746,24 +6769,33 @@ def _free_reserved_slots() -> list:
     return freed
 
 
+def _print_off_gripper(holding: str) -> None:
+    """Jemand bestätigt den Greifer als leer. Hing dort ein fertiger Druck, kann er im
+    reservierten Fach liegen. Mit einer leeren Platte im Drucker war es sicher keiner."""
+    if holding in ("printed", "unknown") and _farm.get("bed") != "plate" and not _farm.get("running"):
+        _lock_reserved_slots()
+
+
 def _lock_reserved_slots() -> None:
     """Ein fertiger Druck des unterbrochenen Laufs ist von Hand vom Greifer gekommen. Wohin,
     weiß Printloom nicht; am ehesten ins reservierte Fach. Es bleibt gesperrt, bis jemand
     nachgesehen hat."""
     for slot, data in ((_rack_data() or {}).get("slots") or {}).items():
         if data.get("status") == "printing":
-            _lock_store_slot(slot, data.get("object_height_mm"))
+            _lock_hand_slot(slot, data.get("object_height_mm"))
 
 
 def _lock_open_storing() -> None:
     """Lief beim Neustart das Einlagern und ließ sich das Fach da nicht sperren: nachholen.
     Erst die vorgemerkten Buchungen, sie können sagen, dass die Platte schon liegt."""
     _flush_rack()
-    slot = str(_farm.get("_storing") or (_farm.get("recovery") or {}).get("storing") or "")
+    slot = str(_farm.get("_storing") or "")
     fach = (rack_store.load().get("slots") or {}).get(slot) if slot and rack_store.exists() else None
-    if fach and fach.get("status") == "printing":
-        _farm["_storing"] = slot
+    # Auch „free": So steht das Fach beim Zurücklegen und im Stresstest da. Mit Marke ist das
+    # Zurücklegen schon fertig gebucht.
+    if fach and fach.get("status") not in ("done", "locked") and not fach.get("empty_plate"):
         _lock_store_slot(slot, fach.get("object_height_mm"))
+        _flush_rack()                    # scheitert das Schreiben, bleibt der Vermerk
     _clear_storing()
 
 
@@ -6896,8 +6928,7 @@ async def recovery_action(body: RecoveryActionBody):
     elif action.startswith("confirm_"):
         holding, bed = (_farm.get("arm") or {}).get("holding", "none"), _farm.get("bed")
         if action in ("confirm_gripper_empty", "confirm_both_empty"):
-            if holding in ("printed", "unknown") and not _farm.get("running"):
-                _lock_reserved_slots()
+            _print_off_gripper(holding)
             _set_arm("none")
             _log("✓ Bestätigt — der Greifer ist leer", en="✓ Confirmed — the gripper is empty")
         if action in ("confirm_bed_empty", "confirm_both_empty"):
@@ -7757,8 +7788,7 @@ async def dismiss_recovery(body: Optional[dict] = None):
     body = body or {}
     holding, bed = (_farm.get("arm") or {}).get("holding", "none"), _farm.get("bed")
     if body.get("arm_cleared", True):
-        if holding in ("printed", "unknown") and not _farm.get("running"):
-            _lock_reserved_slots()
+        _print_off_gripper(holding)
         _farm["arm"] = dict(_ARM_EMPTY)
         _farm.pop("_moving_plate", None)
         _farm.pop("_hand_plate", None)

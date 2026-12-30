@@ -2716,8 +2716,6 @@ export default {
   "Kein Vorschlag: Mindestens eine Druckzeit ist unbekannt, damit lässt sich nicht vergleichen.": "Geen voorstel: minstens één printtijd is onbekend, dus vergelijken kan niet.",
   "Kein besserer Vorschlag gefunden. Deine Reihenfolge kann so bleiben.": "Geen betere volgorde gevonden. Je volgorde kan zo blijven.",
   "Unbekannte Druckzeit: {0}": "Onbekende printtijd: {0}",
-  "Zuletzt wurde eine Platte gegriffen. Mit Platte am Greifer fährt der Schnelltest nicht: erst ablegen oder abnehmen.": "Er is als laatste een plaat gegrepen. Met een plaat in de grijper start de sneltest niet: eerst neerleggen of wegnemen.",
-  "Zuletzt wurde von Hand eine Platte gegriffen. Erst ablegen oder abnehmen und „Greifer ist leer“ tippen.": "Er is als laatste met de hand een plaat gegrepen. Eerst neerleggen of wegnemen en op “Grijper is leeg” tikken.",
   "AMS-Fach für {0}": "AMS-vak voor {0}",
   "{0} aus der Warteschlange nehmen": "{0} uit de wachtrij halen",
   "Aus der Warteschlange nehmen": "Uit de wachtrij halen",
@@ -2733,4 +2731,6 @@ export default {
   "Fach {0} ist wieder frei. Liegt dort doch eine Platte, bitte im Regal eintragen.": "Vak {0} is weer vrij. Ligt daar toch een plaat, voer die dan in bij het rek.",
   "Menge verringern": "Aantal verlagen",
   "Menge erhöhen": "Aantal verhogen",
+  "Zuletzt wurde eine Platte gegriffen, und der Schnelltest fährt nur mit leerem Greifer. Sieh nach: Ist er leer, hier bestätigen. Sonst erst ablegen oder abnehmen.": "Er is net een plaat gepakt en de sneltest rijdt alleen met een lege grijper. Kijk even: is hij leeg, bevestig dat hier. Leg de plaat anders eerst weg of haal hem eraf.",
+  "Zuletzt wurde von Hand eine Platte gegriffen. Nachsehen: Ist der Greifer leer, „Greifer ist leer“ tippen, sonst erst ablegen oder abnehmen.": "Er is net met de hand een plaat gepakt. Kijk even: is de grijper leeg, tik op “Grijper is leeg”, leg de plaat anders eerst weg of haal hem eraf.",
 }

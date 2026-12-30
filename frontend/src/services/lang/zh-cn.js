@@ -2716,8 +2716,6 @@ export default {
   "Kein Vorschlag: Mindestens eine Druckzeit ist unbekannt, damit lässt sich nicht vergleichen.": "没有建议：至少有一个打印时间未知，因此无法比较。",
   "Kein besserer Vorschlag gefunden. Deine Reihenfolge kann so bleiben.": "没有找到更好的顺序。您的顺序可以保持不变。",
   "Unbekannte Druckzeit: {0}": "打印时间未知：{0}",
-  "Zuletzt wurde eine Platte gegriffen. Mit Platte am Greifer fährt der Schnelltest nicht: erst ablegen oder abnehmen.": "上次抓取了一块板。夹爪上有板时不会运行快速测试：请先放下或取下。",
-  "Zuletzt wurde von Hand eine Platte gegriffen. Erst ablegen oder abnehmen und „Greifer ist leer“ tippen.": "上次通过手动控制抓取了一块板。请先放下或取下，然后点按“夹爪为空”。",
   "AMS-Fach für {0}": "{0} 的 AMS 料槽",
   "{0} aus der Warteschlange nehmen": "将 {0} 从队列中移除",
   "Aus der Warteschlange nehmen": "从队列中移除",
@@ -2733,4 +2731,6 @@ export default {
   "Fach {0} ist wieder frei. Liegt dort doch eine Platte, bitte im Regal eintragen.": "格位 {0} 已重新空闲。如果那里其实有打印板，请在货架中登记。",
   "Menge verringern": "减少数量",
   "Menge erhöhen": "增加数量",
+  "Zuletzt wurde eine Platte gegriffen, und der Schnelltest fährt nur mit leerem Greifer. Sieh nach: Ist er leer, hier bestätigen. Sonst erst ablegen oder abnehmen.": "上次抓取了一块打印板，而快速测试只能在夹爪为空时运行。请查看：如果夹爪为空，请在此确认；否则请先放回或取下打印板。",
+  "Zuletzt wurde von Hand eine Platte gegriffen. Nachsehen: Ist der Greifer leer, „Greifer ist leer“ tippen, sonst erst ablegen oder abnehmen.": "上次手动抓取了一块打印板。请查看：如果夹爪为空，请点击“夹爪为空”，否则请先放回或取下打印板。",
 }
