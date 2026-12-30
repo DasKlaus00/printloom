@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { crashState, enqueueOnce, farmState, printable, recentPrints } from './quickPrint'
+import { crashState, enqueueOnce, farmState, plateCount, printable, recentPrints } from './quickPrint'
 
 // Antworten in der Form der echten Endpunkte.
 const job = (id, fileId, plate = null) => ({ id, fileId, plate, status: 'pending', fileName: 'teil.gcode.3mf' })
@@ -71,5 +71,24 @@ describe('vor dem Einreihen', () => {
     const history = [{ fileId: 1, plate: 2 }, { fileId: 1, plate: 2 }, { fileId: 9 }, { fileId: 2 }, { fileId: 1, plate: 1 }]
     expect(recentPrints(history, files).map(r => r.key)).toEqual(['1:2', '2:', '1:1'])
     expect(recentPrints(history, files, 1)).toHaveLength(1)
+  })
+})
+
+describe('Serverfehler und Platten', () => {
+  const crashed = { response: { status: 500, data: {} } }
+  it('5xx: nachsehen statt „nicht in der Warteschlange“ behaupten', async () => {
+    const api = server()
+    api.addJobs.mockRejectedValueOnce(crashed)
+    expect(await enqueueOnce(api, { fileId: 7 })).toEqual({ state: 'unknown', before: [] })
+    api.addJobs.mockImplementationOnce(async () => { api.jobs.push(job(11, 7)); throw crashed })
+    expect(await enqueueOnce(api, { fileId: 7 })).toEqual({ state: 'added' })
+  })
+  it('nennt die Zahl der Platten, unbekannt bleibt unbekannt', async () => {
+    const of = (data) => ({ getQuickMeta: async () => ({ data }) })
+    expect(await plateCount(of({ plate_count: 3 }), { fileId: 1, fileName: 'a.3mf', plate: null })).toBe(3)
+    expect(await plateCount(of({ plate_count: 0 }), { fileId: 1, fileName: 'a.3mf', plate: null })).toBe(null)
+    expect(await plateCount(of({}), { fileId: 1, fileName: 'a.gcode', plate: null })).toBe(1)
+    expect(await plateCount(of({ plate_count: 3 }), { fileId: 1, fileName: 'a.3mf', plate: 2 })).toBe(1)
+    expect(await plateCount({ getQuickMeta: async () => { throw lost } }, { fileId: 1, fileName: 'a.3mf', plate: null })).toBe(null)
   })
 })

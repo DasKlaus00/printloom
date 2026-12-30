@@ -207,7 +207,9 @@ export const deviceSettingsService = {
 
 export const rackManagerService = {
   getAll:        ()                    => api.get('/rack-manager/'),
-  updateConfig:  (data)                => api.put('/rack-manager/config', data),
+  // Mit `revision` (config_revision) speichert der Server nur auf den gelesenen Stand.
+  updateConfig:  (data, revision)      => api.put('/rack-manager/config', data,
+    revision ? { headers: { 'If-Match': revision } } : undefined),
   // Bauart und Inhalt je Regal, zusammen mit der Geometrie: {racks: {"3": {…}}, num_racks?}
   updateRacks:   (body)                => api.put('/rack-manager/racks', body),
   refillMagazine:(value)               => api.post('/rack-manager/magazine/refill', value != null ? { value } : {}),

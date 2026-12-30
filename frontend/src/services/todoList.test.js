@@ -13,7 +13,7 @@ const maintenance = { items: [] }
 
 describe('Panel „Zu tun“', () => {
   it('leer und vollständig bekannt: „Nichts zu tun“', () => {
-    const out = html({ ...buildTodo({ status, rack: { slots: {} }, maintenance }), rack: null })
+    const out = html({ ...buildTodo({ status, rack: { slots: {} }, forecast: { spools: {} }, maintenance }), rack: null })
     expect(out).toContain('Nichts zu tun')
   })
   it('unbekannter Regal-Stand wird genannt, nicht als erledigt gezeigt', () => {

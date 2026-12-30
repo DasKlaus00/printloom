@@ -5,13 +5,13 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { autofarmService, fileService } from '../../services/api'
 import { apiError } from '../../services/apiError'
 import { useLanguage } from '../../services/i18n'
-import { crashState, enqueueOnce, farmState, printable, recentPrints } from '../../services/quickPrint'
+import { crashState, enqueueOnce, farmState, plateCount, printable, recentPrints } from '../../services/quickPrint'
 import { jobTitle } from '../../services/startPreview'
 import { pushToast } from '../../services/toast'
 import { useAutoRefresh, usePageActive } from '../../services/useAutoRefresh'
 import HoldButton from '../HoldButton'
 
-const api = { ...autofarmService, crashCheck: fileService.crashCheck }
+const api = { ...autofarmService, crashCheck: fileService.crashCheck, getQuickMeta: fileService.getQuickMeta }
 const hasFiles = (e) => Array.from(e.dataTransfer?.types ?? []).includes('Files')
 
 export default function QuickPrint({ running }) {
@@ -44,13 +44,15 @@ export default function QuickPrint({ running }) {
     }
   }
 
-  // Ab „Datei liegt in der Bibliothek“: prüfen, dann sofort einreihen oder nachfragen.
+  // Ab „Datei liegt in der Bibliothek“: prüfen, dann sofort einreihen oder nachfragen. Auch
+  // „Erneut versuchen“ geht hier durch: Die Farm kann inzwischen laufen.
   const offer = async (item) => {
     put(item.key, { ...item, phase: 'checking' })
     const crash = await crashState(api, item.fileId, item.plate)
+    const plates = await plateCount(api, item)
     const farm = await farmState(api)
-    if (crash === 'ok' && farm === 'off') return enqueue(item)
-    put(item.key, { phase: 'confirm', crash, farm })
+    if (crash === 'ok' && farm === 'off' && plates === 1) return enqueue(item)
+    put(item.key, { phase: 'confirm', crash, farm, plates })
   }
 
   const addFile = async (file) => {
@@ -156,6 +158,8 @@ export default function QuickPrint({ running }) {
           )}
           {item.phase === 'confirm' && (
             <>
+              {item.plates > 1 && <p className="text-[11px] text-surface-200">{tr('Die Datei hat {0} Platten: Alle kommen in die Warteschlange.', item.plates)}</p>}
+              {item.plates === null && <p className="text-[11px] text-amber-300">{tr('Zahl der Platten unbekannt: Alle Platten der Datei kommen in die Warteschlange.')}</p>}
               {item.crash === 'risk' && <p className="text-[11px] text-red-300">{tr('! Der Druck kann mit dem OTTOeject-Arm zusammenstoßen (Details in der Datei-Bibliothek).')}</p>}
               {item.crash === 'unknown' && <p className="text-[11px] text-amber-300">{tr('? Kollision mit dem Arm nicht geprüft.')}</p>}
               {item.farm !== 'off' && <p className="text-[11px] text-amber-300">{item.farm === 'running'
@@ -164,7 +168,7 @@ export default function QuickPrint({ running }) {
             </>
           )}
           {item.phase === 'failed' && <p className="text-[11px] text-red-300">{tr('Liegt in der Bibliothek, aber nicht in der Warteschlange: {0}', item.message)}</p>}
-          {item.phase === 'unknown' && <p className="text-[11px] text-red-300">{tr('Keine Antwort vom Server: Ob eingereiht wurde, ist unbekannt. „Erneut versuchen“ sieht zuerst nach und reiht nie doppelt ein.')}</p>}
+          {item.phase === 'unknown' && <p className="text-[11px] text-red-300">{tr('Unklar, ob eingereiht wurde: bitte in der Warteschlange nachsehen. „Erneut versuchen“ sieht zuerst nach und reiht nie doppelt ein.')}</p>}
           {item.phase === 'rejected' && <p className="text-[11px] text-red-300">{item.message}</p>}
           <div className="flex gap-2 flex-wrap">
             {item.phase === 'confirm' && (
@@ -172,7 +176,7 @@ export default function QuickPrint({ running }) {
                 hint={tr('„{0}“ kommt in die Warteschlange.', jobTitle(item))}>{tr('Einreihen')}</HoldButton>
             )}
             {['failed', 'unknown'].includes(item.phase) && (
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => enqueue(item)}>{tr('Erneut versuchen')}</button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => offer(item)}>{tr('Erneut versuchen')}</button>
             )}
             {['confirm', 'failed', 'unknown', 'rejected'].includes(item.phase) && (
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => drop(item.key)}>

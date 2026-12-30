@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { apiError } from '../services/apiError'
 import { autofarmService } from '../services/api'
 import { useLanguage } from '../services/i18n'
@@ -16,15 +16,23 @@ import Icon from './Icon'
    wer wartet — sonst wirkt die Farm „hängend", obwohl sie nur der Reihe nach
    arbeitet. */
 
+export const PRINTER_FAILURES = 3      // so viele Fehler in Folge, dann gilt der Stand als unbekannt
+
 /* Drucker und Arm-Stand: EINMAL geladen für die Kopfzeile und das Panel.
    `data` = null heißt unbekannt (noch nicht oder nicht mehr geladen). */
 export function useFarmPrinters() {
   const active = usePageActive()
   const [data, setData] = useState(null)
 
+  // Ein einzelner Aussetzer lässt den letzten Stand stehen, sonst verschwände das Panel kurz.
+  const failures = useRef(0)
   const reload = useCallback(() => autofarmService.farmPrinters()
-    .then(r => setData(r.data))
-    .catch(e => { setData(null); console.warn('Drucker-Stand nicht geladen:', e?.message || e) }), [])
+    .then(r => { failures.current = 0; setData(r.data) })
+    .catch(e => {
+      failures.current += 1
+      if (failures.current >= PRINTER_FAILURES) setData(null)
+      console.warn('Drucker-Stand nicht geladen:', e?.message || e)
+    }), [])
 
   useEffect(() => {
     if (!active) return undefined

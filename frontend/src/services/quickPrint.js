@@ -36,12 +36,21 @@ export async function farmState(api) {
   } catch { return 'unknown' }
 }
 
+/** Wie viele Platten das Einreihen in die Warteschlange stellt; null = unbekannt. */
+export async function plateCount(api, { fileId, fileName, plate = null }) {
+  if (plate != null || !/\.3mf$/i.test(String(fileName ?? ''))) return 1
+  try {
+    const { data } = await api.getQuickMeta(fileId)
+    return data?.plate_count > 0 ? data.plate_count : null
+  } catch { return null }
+}
+
 const jobsOf = (r) => (Array.isArray(r?.data) ? r.data : r?.data?.jobs ?? [])
 
 /** Reiht ein und meldet ehrlich, was daraus wurde:
     { state: 'added' }                    steht in der Warteschlange
     { state: 'failed', error, before }    sicher nicht drin
-    { state: 'unknown', before }          keine Antwort, die Warteschlange war nicht lesbar
+    { state: 'unknown', before }          keine Antwort oder Serverfehler, nicht in der Warteschlange gefunden
     `before`: Job-Nummern dieser Datei vor dem ersten Versuch. Ein neuer Versuch schaut damit
     zuerst nach, ob der alte doch angekommen ist, und schickt dann nichts mehr. */
 export async function enqueueOnce(api, { fileId, plate = null, before = null }) {
@@ -61,7 +70,8 @@ export async function enqueueOnce(api, { fileId, plate = null, before = null }) 
     await api.addJobs({ fileId, ...(plate != null ? { plate } : {}) })
     return { state: 'added' }
   } catch (error) {
-    if (error?.response) return { state: 'failed', error, before: old }   // Server hat abgelehnt
+    // Nur eine Ablehnung (4xx) ist sicher. Bei 5xx kann schon eingereiht sein.
+    if (error?.response && !(error.response.status >= 500)) return { state: 'failed', error, before: old }
     try {
       return await arrived(old) ? { state: 'added' } : { state: 'unknown', before: old }
     } catch { return { state: 'unknown', before: old } }

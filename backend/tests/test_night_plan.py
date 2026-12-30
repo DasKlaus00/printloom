@@ -170,3 +170,53 @@ def test_endpunkte(monkeypatch, tmp_path):
     assert open(rack_store.SLOTS_PATH, "rb").read() == before
     assert client.get("/api/autofarm/night-report").json()["pending"] == 2
     assert client.get("/api/autofarm/night-report", params={"since": "gestern"}).status_code == 422
+
+
+def test_harmloser_halt_verdeckt_den_stillstand_nicht():
+    """Ein ausgelassener Druck vorne, dahinter gehen die Platten aus: Beides wird geliefert."""
+    out = plan([job(1, object_height_mm=5000.0), job(2), job(3)], magazine(plates=1))
+    assert out["stop"]["kind"] == "too_tall" and out["stop"]["continues"] is True
+    assert out["halt"]["kind"] == "no_plate" and out["halt"]["id"] == 3
+    assert plan([job(1)], magazine())["halt"] is None
+
+
+@pytest.mark.parametrize("farm,estop,state", [
+    ({"running": False}, False, "off"),
+    ({"running": False, "stop_reason": "manual"}, False, "off"),
+    ({"running": True, "paused": False}, False, "running"),
+    ({"running": True, "paused": True}, False, "paused"),
+    ({"running": True, "paused": True, "error_help": {"title": "Magazin leer"}}, False, "halted"),
+    ({"running": True, "paused": False, "error": "Regal voll"}, False, "waiting"),
+    ({"running": False, "error": "Druck fehlgeschlagen"}, False, "halted"),
+    ({"running": False, "recovery": {"bed": "printing"}}, False, "halted"),
+    ({"running": False, "stop_reason": "Notaus"}, False, "estop"),
+    ({"running": True, "paused": False}, True, "estop"),
+])
+def test_zustand_der_farm(farm, estop, state):
+    assert night_plan.farm_state(farm, estop)["state"] == state
+
+
+def test_vorschau_nennt_den_zustand_der_farm(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    client = TestClient(app)
+    rack_store.save(magazine())
+    monkeypatch.setitem(af._farm, "jobs", [job(1)])
+    assert client.get("/api/autofarm/night-plan").json()["farm"]["state"] == "off"
+    for key, value in {"running": True, "paused": True, "error": "Magazin leer"}.items():
+        monkeypatch.setitem(af._farm, key, value)
+    farm = client.get("/api/autofarm/night-plan").json()["farm"]
+    assert farm["state"] in ("paused", "halted") and farm["error"] == "Magazin leer"
+
+
+def test_fehlgeschlagener_druck_steht_nicht_doppelt():
+    ended = (NOW - timedelta(hours=1)).isoformat()
+    completed = [{"fileName": "teil1.gcode.3mf", "jobId": 1, "slot": "1-0", "status": "error", "ended_at": ended}]
+    jobs = [job(1, "error"), job(2, "error")]
+    r = night_plan.report(completed, jobs, {"running": False}, {}, None, NOW)
+    assert [(o["id"], o["listed"]) for o in r["open"]] == [(1, True), (2, False)]
+
+
+def test_bericht_bei_notaus_auch_wenn_die_schleife_noch_laeuft():
+    r = night_plan.report([], [], {"running": True}, {}, None, NOW, estop=True)
+    assert r["farm"]["state"] == "off" and r["farm"]["stop_reason"] == "Notaus"

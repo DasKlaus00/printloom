@@ -19,8 +19,12 @@ const slotOrder = (a, b) => {
   return ar - br || as - bs
 }
 
-function haltRows(status) {
+function haltRows(status, emergency) {
   const out = []
+  if (emergency) {
+    out.push({ key: 'estop', rank: 0, kind: 'estop', head: say('Notaus aktiv'),
+      lines: [say('Alles ansehen, dann oben „Betrieb fortsetzen“.')] })
+  }
   const help = status.error_help
   if (help) {
     out.push({ key: `halt:${help.class}`, rank: 0, kind: 'halt', head: say(help.title),
@@ -37,6 +41,10 @@ function haltRows(status) {
         : 'Der letzte Lauf wurde unterbrochen'),
       lines: [h.armFull && say(h.arm.key, ...h.arm.args), h.bedFull && say(h.bed.key, ...h.bed.args)].filter(Boolean),
       jump: 'recovery' })
+  } else if (!rec && status.needs_home) {
+    out.push({ key: 'needs_home', rank: status.running ? 0 : 2, kind: 'needs_home',
+      head: say('Position des OTTOeject unbekannt'),
+      lines: [say('Nachsehen, ob der Arm frei steht. Vor der nächsten Bewegung wird referenziert.')] })
   }
   return out
 }
@@ -127,7 +135,7 @@ function jobRows({ jobs, forecast, status, limit }) {
 /* → { items (nach Rang), count, urgent: [keys], unknown: [say, …], loading }.
    status/rack = null heißt „nicht bekannt“, nicht „nichts da“. */
 export function buildTodo({ status = null, rack = null, forecast = null, maintenance = null,
-  limit = null, takenSlots = [] } = {}) {
+  limit = null, takenSlots = [], emergency = false } = {}) {
   const items = []
   const unknown = []
   if (!status) unknown.push(say('Farm-Status unbekannt.'))
@@ -137,13 +145,19 @@ export function buildTodo({ status = null, rack = null, forecast = null, mainten
   const jobs = status?.jobs ?? []
   const state = status ?? {}
   const pending = jobs.filter(j => j.status === 'pending').length
-  if (status) items.push(...haltRows(status))
+  if (status) items.push(...haltRows(status, emergency))
   if (rack) items.push(...rackRows({ rack, forecast, status: state, pending, takenSlots }))
   if (status) items.push(...jobRows({ jobs, forecast, status: state, limit }))
   for (const m of maintenance?.items ?? []) {
     if (!m.due) continue
     items.push({ key: `maintenance:${m.id}`, rank: 2, kind: 'maintenance',
       head: say('Wartung fällig: {0}', m.name), lines: [], jump: 'maintenance' })
+  }
+  // Ohne Vorschau sind Platten, Fächer und Filament nicht geprüft, ohne Höhengrenze nicht,
+  // ob der laufende Druck von Hand heraus muss.
+  if (!forecast) unknown.push(say('Vorschau unbekannt.'))
+  if (limit == null && jobs.some(j => ACTIVE.includes(j.status) && !j.by_hand)) {
+    unknown.push(say('Höhengrenze unbekannt: Ob der laufende Druck von Hand heraus muss, ist nicht geprüft.'))
   }
   if (forecast?.spools) {
     const n = Object.values(forecast.spools).filter(s => s.state === 'unknown').length
@@ -165,6 +179,6 @@ export function buildTodo({ status = null, rack = null, forecast = null, mainten
 export function todoSignature(status) {
   if (!status) return ''
   return JSON.stringify([status.running, status.paused, status.error_class, status.bed, status.arm?.holding,
-    !!status.recovery, status.current_job_id,
+    !!status.recovery, !!status.needs_home, status.current_job_id,
     (status.jobs ?? []).map(j => [j.id, j.status, j.slot, j.object_height_mm, j.deferred?.class, j.needs_ams])])
 }

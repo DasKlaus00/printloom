@@ -10,7 +10,7 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
-from app.routers import autofarm, files
+from app.routers import autofarm, control, files
 from app.services import farm_history, farm_settings, night_plan, rack_store, storage
 from app.services.farm_queue import ACTIVE
 from app.services.timestamps import as_aware
@@ -40,7 +40,8 @@ def _gate():
     return lambda at: night_plan.gate_start(at, sched, tz)
 
 
-def _preview(jobs: list, db: Session) -> dict:
+def _preview(status: dict, db: Session) -> dict:
+    jobs = list(status.get("jobs") or [])
     predicted = autofarm.get_forecast(order=None, spools=True)
     hist = farm_history.read()
     seconds = {j.get("id"): night_plan.job_seconds(j, _meta(j.get("fileId"), db), hist) for j in jobs}
@@ -49,22 +50,29 @@ def _preview(jobs: list, db: Session) -> dict:
     # Ohne lesbare Regal-Daten gibt es keine Vorhersage, nicht etwa „alles gut“.
     out["available"] = bool(out["rows"]) or not any(j.get("status") in ("pending", *ACTIVE) for j in jobs)
     out["now"] = now.isoformat(timespec="seconds")
+    # Ohne den Zustand versprach die Vorschau eine Uhrzeit, obwohl die Farm stand.
+    out["farm"] = night_plan.farm_state(status, control.notaus_aktiv(db))
     return out
 
 
 @router.get("/night-plan")
 async def get_night_plan(db: Session = Depends(get_db)):
     status = await autofarm.get_status(light=True)
-    return await run_in_threadpool(_preview, list(status.get("jobs") or []), db)
+    return await run_in_threadpool(_preview, status, db)
+
+
+def _report(status: dict, seen, db: Session) -> dict:
+    rack = storage.read_json(rack_store.SLOTS_PATH, {})
+    return night_plan.report(storage.read_json(autofarm.COMPLETED_PATH, []), list(status.get("jobs") or []),
+                             status, (rack or {}).get("slots"), seen, datetime.now(timezone.utc),
+                             estop=control.notaus_aktiv(db))
 
 
 @router.get("/night-report")
-async def get_night_report(since: Optional[str] = Query(None, max_length=40)):
+async def get_night_report(since: Optional[str] = Query(None, max_length=40), db: Session = Depends(get_db)):
     """`since`: Zeitpunkt des letzten Ansehens (ISO mit Zone)."""
     seen = as_aware(since)
     if since and seen is None:
         raise HTTPException(422, "Zeitpunkt nicht lesbar")
     status = await autofarm.get_status(light=True)
-    rack = storage.read_json(rack_store.SLOTS_PATH, {})
-    return night_plan.report(storage.read_json(autofarm.COMPLETED_PATH, []), list(status.get("jobs") or []),
-                             status, (rack or {}).get("slots"), seen, datetime.now(timezone.utc))
+    return await run_in_threadpool(_report, status, seen, db)

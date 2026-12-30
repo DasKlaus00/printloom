@@ -300,15 +300,18 @@ function AutoFarm({ setCurrentPage, todo, publishRack } = {}) {
   }, [bambuId, cameraOn])
 
   /* ── Dashboard-Layout laden/speichern (serverseitig, je Ansicht) ─── */
-  useEffect(() => {
+  const [dashFailed, setDashFailed] = useState(false)
+  const loadDash = useCallback(() => {
+    setDashFailed(false)
     systemService.getDashboardLayout()
       .then(r => {
         setDashData(r.data || {})
         dashLoadedRef.current = true
       })
       // Nicht geladen: Standard zeigen und nichts speichern, sonst wäre die eigene Anordnung weg.
-      .catch(e => console.warn('Layout nicht geladen:', e?.message || e))
+      .catch(e => { setDashFailed(true); console.warn('Layout nicht geladen:', e?.message || e) })
   }, [])
+  useEffect(() => { loadDash() }, [loadDash])
 
   const persistDash = useCallback((forView, payload) => {
     if (!dashLoadedRef.current || !payload) return
@@ -1170,6 +1173,11 @@ function AutoFarm({ setCurrentPage, todo, publishRack } = {}) {
 
         {/* Controls */}
         <div id="af-controls" tabIndex={-1} className="flex items-center gap-2 shrink-0">
+          {dashFailed && (
+            <button type="button" className="btn btn-ghost btn-sm text-amber-300" onClick={loadDash}>
+              {tr('Anordnung nicht geladen — erneut versuchen')}
+            </button>
+          )}
           <button
             onClick={toggleEditDash}
             disabled={!dashData}
@@ -1411,7 +1419,8 @@ function AutoFarm({ setCurrentPage, todo, publishRack } = {}) {
           </div>
 
           <QuickPrint running={running} />
-          <NightPreview jobs={jobs} numbers={numbers} changeKey={forecastKey} />
+          <NightPreview jobs={jobs} numbers={numbers}
+            changeKey={`${forecastKey}|${running}|${paused}|${farmStatus?.error_class}|${farmStatus?.stop_reason}`} />
 
           {/* B.3 Planer-Panel */}
           {plannerOpen && (

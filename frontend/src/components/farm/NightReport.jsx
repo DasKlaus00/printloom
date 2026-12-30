@@ -5,6 +5,7 @@ import { autofarmService } from '../../services/api'
 import { useLanguage } from '../../services/i18n'
 import { clockText, hasNews, loadSeen, saveSeen } from '../../services/nightPlan'
 import { jobTitle } from '../../services/startPreview'
+import { trFarmText } from '../../services/faultHelp'
 import { useAutoRefresh } from '../../services/useAutoRefresh'
 
 const STOPPED = { manual: 'Von Hand gestoppt.', Notaus: 'Notaus ausgelöst.', completed: 'Alle Aufträge sind erledigt.' }
@@ -25,10 +26,13 @@ export default function NightReport() {
   const name = (x) => jobTitle({ ...x, fileName: x.name })
   const place = (slot) => tr('Regal {0}, Fach {1}', ...slot.split('-'))
   const { farm } = report
+  // Meldungen der Farm sind ganze Server-Sätze mit Namen und Zahlen darin.
+  const why = farm.error && trFarmText(farm.error)
+  const stillOpen = report.open.filter(o => !o.listed)
   const state = {
-    off: [tr('Die Farm ist aus.'), STOPPED[farm.stop_reason] && tr(STOPPED[farm.stop_reason]), farm.error && tr(farm.error)],
-    paused: [tr('Die Farm ist angehalten.'), farm.error && tr(farm.error)],
-    waiting: [tr('Die Farm wartet.'), farm.error && tr(farm.error)],
+    off: [tr('Die Farm ist aus.'), STOPPED[farm.stop_reason] && tr(STOPPED[farm.stop_reason]), why],
+    paused: [tr('Die Farm ist angehalten.'), why],
+    waiting: [tr('Die Farm wartet.'), why],
     running: [tr('Die Farm läuft.')],
   }[farm.state].filter(Boolean).join(' ')
 
@@ -59,20 +63,20 @@ export default function NightReport() {
           </ul>
         </div>
       )}
-      {(report.failed.length > 0 || report.open.length > 0) && (
+      {(report.failed.length > 0 || stillOpen.length > 0) && (
         <div className="mt-2">
           <p className="text-xs font-medium text-red-300">{tr('Nicht geklappt')}</p>
           <ul className="text-[11px] text-surface-300 space-y-0.5">
             {report.failed.map((f, i) => (
               <li key={`h${i}`} className="break-words">
                 {name(f)} · {f.status === 'ejected' ? tr('ausgeworfen') : tr('fehlgeschlagen')}
-                {f.reason ? `: ${tr(f.reason)}` : ''} · {clock(f.ended_at)}
+                {f.reason ? `: ${trFarmText(f.reason)}` : ''} · {clock(f.ended_at)}
               </li>
             ))}
-            {report.open.map(o => (
+            {stillOpen.map(o => (
               <li key={o.id} className="break-words">
                 {name(o)} · {o.status === 'deferred' ? tr('zurückgestellt') : tr('steht mit Fehler in der Warteschlange')}
-                {o.reason ? `: ${tr(o.reason)}` : ''}
+                {o.reason ? `: ${trFarmText(o.reason)}` : ''}
               </li>
             ))}
           </ul>

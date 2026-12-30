@@ -82,7 +82,7 @@ def _iso(value):
 
 
 def plan(jobs: list, predicted: dict, seconds: dict, now: datetime, gate=None) -> dict:
-    """→ {"rows": [{id, sec, end, unsure}], "stop", "unsure", "spool_unknown", "end", "waits"}
+    """→ {"rows": [{id, sec, end, unsure}], "stop", "halt", "unsure", "spool_unknown", "end", "waits"}
 
     `jobs`: Warteschlange in Druckreihenfolge. `predicted`: Antwort von GET /autofarm/forecast
     mit spools=1. `seconds`: {Job-Nummer: Sekunden oder None}. `gate`: verschiebt einen Start
@@ -91,18 +91,21 @@ def plan(jobs: list, predicted: dict, seconds: dict, now: datetime, gate=None) -
     stop = {id, kind, at, continues, trays}: die erste Stelle, an der es klemmt. kind: no_slot,
     no_plate, no_material, spool_short, too_tall, by_hand. `at` = bis dahin läuft es (None =
     schon beim ersten Druck oder Uhrzeit unbekannt). `continues`: Die Farm macht mit dem
-    nächsten Job weiter. `end` ist None, sobald die Uhrzeit nicht mehr stimmen kann."""
+    nächsten Job weiter. `halt` hat dieselbe Form und ist die erste Stelle ohne `continues`: Ein
+    ausgelassener Druck davor darf den echten Stillstand nicht verdecken. `end` ist None, sobald
+    die Uhrzeit nicht mehr stimmen kann."""
     by_id = {r["id"]: r for r in predicted.get("jobs") or []}
     spools = predicted.get("spools") or {}
     full = predicted.get("full")
     clock = now.astimezone(timezone.utc)
-    out = {"rows": [], "stop": None, "unsure": None, "spool_unknown": None, "end": None, "waits": False}
+    out = {"rows": [], "stop": None, "halt": None, "unsure": None, "spool_unknown": None, "end": None, "waits": False}
     last_end, halted, printed = None, False, 0
 
     def stop(job_id, kind, at, continues=False, trays=()):
-        if out["stop"] is None:
-            out["stop"] = {"id": job_id, "kind": kind, "at": _iso(at), "continues": continues,
-                           "trays": list(trays)}
+        found = {"id": job_id, "kind": kind, "at": _iso(at), "continues": continues, "trays": list(trays)}
+        out["stop"] = out["stop"] or found
+        if not continues:
+            out["halt"] = out["halt"] or found
 
     def unsure(job_id, reason):
         if out["unsure"] is None:
@@ -190,12 +193,33 @@ def _there(slots: dict, slot, name):
     return False if entry.get("status") in ("free", "ready") else None
 
 
-def report(completed: list, jobs: list, farm: dict, slots: dict, since, now: datetime) -> dict:
+def farm_state(farm: dict, estop: bool) -> dict:
+    """Ob die Farm gerade arbeitet → {state, title, error}. state: off, running, paused, halted
+    (Fehlerhalt oder offener Hinweis), waiting, estop. `title` ist ein fester deutscher Satz der
+    Fehlerkarte, `error` der Meldungstext der Farm; was fehlt, bleibt None."""
+    help_ = farm.get("error_help") or {}
+    title, error = help_.get("title"), farm.get("error")
+    # Nach dem Notaus bleibt der Grund stehen, auch wenn der Betrieb schon wieder freigegeben ist.
+    if estop or (not farm.get("running") and farm.get("stop_reason") == "Notaus"):
+        state = "estop"
+    elif not farm.get("running"):
+        if not title and farm.get("recovery"):
+            title = "Der letzte Lauf wurde unterbrochen"
+        state = "halted" if title or error else "off"
+    elif farm.get("paused"):
+        state = "halted" if help_ else "paused"
+    else:
+        state = "waiting" if help_ or error else "running"
+    return {"state": state, "title": title, "error": error}
+
+
+def report(completed: list, jobs: list, farm: dict, slots: dict, since, now: datetime,
+           estop: bool = False) -> dict:
     """Was seit `since` fertig oder fehlgeschlagen ist, höchstens die letzten 16 Stunden.
     `completed`: Historie (farm_completed.json), neueste zuerst. `farm`: Status der Farm."""
     earliest = now - timedelta(hours=REPORT_MAX_H)
     since = max(since, earliest) if since else earliest
-    done, failed = [], []
+    done, failed, failed_ids = [], [], set()
     for item in completed if isinstance(completed, list) else []:
         if not isinstance(item, dict):
             continue
@@ -209,6 +233,7 @@ def report(completed: list, jobs: list, farm: dict, slots: dict, since, now: dat
             done.append({**row, "there": _there(slots, slot, name)})
         else:
             failed.append({**row, "status": item.get("status"), "reason": item.get("reason") or ""})
+            failed_ids.add((item.get("jobId"), name))
     open_jobs = []
     for job in jobs:
         deferred = job.get("deferred") if job.get("status") == "pending" else None
@@ -217,9 +242,12 @@ def report(completed: list, jobs: list, farm: dict, slots: dict, since, now: dat
         open_jobs.append({"id": job.get("id"), "name": job.get("fileName") or "",
                           "plate": job.get("plate"), "plateTotal": job.get("plateTotal"),
                           "status": "deferred" if deferred else "error",
+                          # Schon unter den Fehlschlägen genannt: Die Oberfläche zeigt ihn dann nur
+                          # dort. In der Liste bleibt er, sonst käme die geschlossene Karte wieder.
+                          "listed": not deferred and (job.get("id"), job.get("fileName") or "") in failed_ids,
                           "reason": (deferred.get("reason") if deferred else job.get("reason")) or ""})
-    if not farm.get("running"):
-        state, reason = "off", farm.get("stop_reason")
+    if estop or not farm.get("running"):
+        state, reason = "off", "Notaus" if estop else farm.get("stop_reason")
     else:
         state = "paused" if farm.get("paused") else "waiting" if farm.get("error") else "running"
         reason = None

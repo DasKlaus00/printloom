@@ -126,3 +126,25 @@ describe('Zu tun', () => {
     expect(todoSignature(status({ running: true, jobs: [job({ status: 'done' })] }))).not.toBe(todoSignature(a))
   })
 })
+
+describe('Zu tun: nie „Nichts zu tun“, wenn etwas offen oder unbekannt ist', () => {
+  const titles = (t) => t.unknown.map(u => u.title)
+
+  it('ohne Vorschau ist nichts bekannt erledigt, bei laufendem Druck auch die Höhengrenze', () => {
+    expect(titles(buildTodo({ ...calm(), forecast: null }))).toEqual(['Vorschau unbekannt.'])
+    const printing = status({ running: true, jobs: [job({ status: 'printing', slot: '1-1', print_height_mm: 40 })] })
+    expect(titles(buildTodo({ ...calm(), status: printing, forecast: null })))
+      .toContain('Höhengrenze unbekannt: Ob der laufende Druck von Hand heraus muss, ist nicht geprüft.')
+    expect(titles(buildTodo({ ...calm(), status: printing, limit: 200 }))).toEqual([])
+  })
+
+  it('Notaus hat eine Zeile', () => {
+    const t = buildTodo({ ...calm(), emergency: true })
+    expect(t.items[0]).toMatchObject({ key: 'estop', rank: 0 })
+  })
+
+  it('nötige Referenzfahrt hat eine Zeile', () => {
+    expect(keys(buildTodo({ ...calm(), status: status({ needs_home: true }) }))).toEqual(['needs_home'])
+    expect(todoSignature(status({ needs_home: true }))).not.toBe(todoSignature(status()))
+  })
+})
