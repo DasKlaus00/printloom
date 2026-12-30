@@ -684,6 +684,5 @@ def test_offener_drucker_und_vorstehendes_regal_begrenzen_die_freie_fahrt():
     vorn = copy.deepcopy(g)
     vorn["storage"]["y_engage"] = 300
     assert motion.travel_y(vorn, 280) == 300 - motion._magnet_y(vorn)[1]
-    for p in g["printers"]:
-        p["enclosed"] = False
+    g["enclosed"] = False
     assert motion.travel_y(g, 280) == motion.travel_y(g, None) < 100
