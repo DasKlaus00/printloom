@@ -133,7 +133,29 @@ DEFAULT_GEOMETRY = {
     # dann wird eine Bewegung außerhalb der Achse gar nicht erst gesendet. Leer
     # gelassen wird nur nach unten geprüft (unter 0 ist immer falsch).
     "machine_limits": {},
+    # Schnellere Armfahrten (Seite Kalibrierung). Jede ab Werk AUS; ohne eingeschalteten
+    # Schalter ist der G-code Zeile für Zeile der gemessene.
+    #   fetch  leere Platte holen: X, Y und Z gemeinsam anfahren
+    #   accel  der sicher leere Arm beschleunigt auf der Reisefahrt stärker (accel_value)
+    #   door   Anfahrt zur Tür und Wegfahren mit höherem Vorschub
+    "fast": {"fetch": False, "accel": False, "accel_value": None, "door": False},
 }
+
+# Grenzen für die Beschleunigung des leeren Arms (mm/s²), gesetzt und nicht gemessen:
+# Darunter bringt sie nichts, darüber wächst die Gefahr, dass ein Motor Schritte
+# verliert und der Arm danach falsch steht.
+FAST_ACCEL_MIN = 50.0
+FAST_ACCEL_MAX = 1000.0
+
+
+def clean_fast(raw) -> dict:
+    """Die Schalter in fester Form. Nur ein echtes `true` schaltet ein; ein Wert außerhalb
+    der Grenzen ist keiner (nie auf die Grenze gezogen, nie durch eine Vorgabe ersetzt)."""
+    raw = raw if isinstance(raw, dict) else {}
+    v = raw.get("accel_value")
+    ok = isinstance(v, (int, float)) and not isinstance(v, bool) and FAST_ACCEL_MIN <= v <= FAST_ACCEL_MAX
+    return {**{k: raw.get(k) is True for k in ("fetch", "accel", "door")},
+            "accel_value": float(v) if ok else None}
 
 
 # Kanonische Liste der App-Operationen — genutzt vom Drucker-Tab, dem Sequenz-Schritt
@@ -235,6 +257,7 @@ def _sanitize_geometry(g: dict) -> dict:
             if isinstance(bsf, dict):
                 blk["speed_factors"] = {k: _num(v, 100) for k, v in bsf.items() if v is not None}
     g["compact_path"] = _clean_compact_path(g.get("compact_path"))
+    g["fast"] = clean_fast(g.get("fast"))
     st = g.get("slot_trim")
     g["slot_trim"] = {str(k): {a: max(-lim, min(lim, _num(v.get(a)))) for a, lim in SLOT_TRIM_MAX.items()}
                       for k, v in st.items() if isinstance(v, dict)} if isinstance(st, dict) else {}
@@ -579,6 +602,7 @@ def expand(g: dict) -> dict:
     nicht. Idempotent: eine bereits volle Geometrie kommt unverändert zurück.
     """
     g = merge_defaults(g)
+    g["fast"] = clean_fast(g.get("fast"))
     # Aus Backup oder Datei kann auch null kommen; das darf nicht jedes Laden abbrechen.
     for k in ("calibrated", "slot_trim"):
         v = g.get(k)
@@ -847,11 +871,11 @@ def gripper_motion(g: dict) -> str:
 
 
 # ── Bewegungen (1:1 aus ottoeject_macros.cfg) ───────────────────────────────
-def grab_from_rack(g: dict, rack: int, slot: int, nolift=None) -> list[str]:
+def grab_from_rack(g: dict, rack: int, slot: int, nolift=None, empty_arm=None) -> list[str]:
     g = for_rack(g, rack)
     x_unclamp, y_engage, z_flat, y_pb = slot_position(g, rack, slot)
     if is_compact(g):
-        return _grab_compact(g, rack, slot, x_unclamp, y_engage, z_flat)
+        return _grab_compact(g, rack, slot, x_unclamp, y_engage, z_flat, empty_arm)
     mag = magazine_slot(g)
     if nolift is None:
         nolift = (mag > 0 and int(slot) == mag)
@@ -862,7 +886,7 @@ def grab_from_rack(g: dict, rack: int, slot: int, nolift=None) -> list[str]:
     if gripper_motion(g) == "magnet":
         if nolift:      # Magazin: eigene Bewegung, die Achse endet dicht darüber
             return _grab_magnet_magazine(g, rack, slot, x_unclamp, y_engage, z_flat)
-        return _grab_magnet(g, rack, slot, x_unclamp, y_engage, z_flat, y_pb)
+        return _grab_magnet(g, rack, slot, x_unclamp, y_engage, z_flat, y_pb, empty_arm)
     x_mid = x_unclamp - _clamp_push(g)
     L = [f"M117 Grab rack {rack} slot {slot}..."]
     if nolift:
@@ -890,6 +914,125 @@ def grab_from_rack(g: dict, rack: int, slot: int, nolift=None) -> list[str]:
             f"G1 Y{_n(y_pb)} F2000", "M400",
         ]
     return L
+
+
+# ── Anfahrt des leeren Arms (schnellere Armfahrten) ─────────────────────────
+_APPROACH_IDS = {"xy": "travel", "z": "height", "y": "back", "x": "clear", "xyz": "travel"}
+
+
+def arm_from_toolhead(toolhead: dict) -> dict | None:
+    """Lage des Arms aus Klippers `toolhead`: {x, y, accel}. None = unbekannt (nicht alle
+    Achsen referenziert oder nicht lesbar). `accel` (max_accel) None = unbekannt."""
+    try:
+        if not set("xyz") <= set(str(toolhead.get("homed_axes") or "").lower()):
+            return None
+        x, y = (float(v) for v in toolhead["position"][:2])
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+    if not (math.isfinite(x) and math.isfinite(y)):
+        return None
+    a = toolhead.get("max_accel")
+    ok = isinstance(a, (int, float)) and not isinstance(a, bool) and math.isfinite(a) and a > 0
+    return {"x": x, "y": y, "accel": float(a) if ok else None}
+
+
+def wants_arm(g: dict, op: str) -> bool:
+    """Braucht diese Fahrt die Lage des Arms? Nur das Holen einer Platte mit dem
+    Magnet-Greifer und eingeschaltetem Schalter; sonst wird das Gerät nicht gefragt."""
+    f = clean_fast((g or {}).get("fast"))
+    return op == "grab" and (f["fetch"] or (f["accel"] and f["accel_value"] is not None)) \
+        and gripper_motion(g) == "magnet"
+
+
+def _door_clear(g: dict) -> tuple[float, float] | None:
+    """(Y vor der Druckerfront, X außer Reichweite jeder Tür). None = nicht herleitbar.
+
+    Y: dort beginnen Auswerfen und Einlegen (eject.y − 93), davor ist die Front.
+    X: Die Tür schwingt um ihr Scharnier (X = Ende des Öffnungs-Bogens) mit Radius d, auch
+    von Hand halb geöffnet reicht sie also nie näher an die Regale als Scharnier − d. Davon
+    noch so weit weg, wie die gemessene Bewegung selbst neben der offenen Tür parkt
+    (DOOR_PARK_MM). Gilt nur, wenn alle Regale auf der Seite stehen, von der die Tür
+    aufgeht (kleineres X als der Drucker), sonst führe „weg“ in den Drucker hinein."""
+    fronts, edges = [], []
+    for p in printer_list(g):
+        if not (p.get("enclosed") and p.get("door")):
+            continue
+        door = p["door"]["open"]                 # dieselben Werte, mit denen open_door fährt
+        d = float(door["d"])
+        hinge_x = _door_open_arc(float(door["x"]), float(door["y"]) + DOOR_HOOK_MM, d)[2]
+        edge = hinge_x - d - DOOR_PARK_MM
+        px = float(p["eject"]["x"])
+        if d <= 0 or edge < 0 or any(slot_position(g, r, 1)[0] >= px for r in real_racks(g)):
+            return None
+        fronts.append(float(p["eject"]["y"]) - MAGNET_EJECT_APPROACH_Y_MM)
+        edges.append(edge)
+    if not fronts or min(fronts) < 0:
+        return None
+    return min(fronts), min(edges)
+
+
+def _approach(g: dict, x: float, z: float, arm=None) -> list[tuple[dict, int, bool]]:
+    """Weg vor das Fach als [(Ziel-Achsen, Vorschub, Reisefahrt auf freiem Weg)].
+
+    `arm`: Lage des SICHER leeren, referenzierten Magnet-Greifers (arm_from_toolhead).
+    Ohne sie, mit Schalter „fetch“ aus oder bei einem Drucker ohne Gehäuse: erst auf die
+    Reise-Y, dann in die Höhe, wie immer. Mit „fetch“:
+      1. steht der Arm weiter vorn als frei, gerade zurück (nur Y),
+      2. steht er neben einer Druckertür, nur X weg von ihr (_door_clear),
+      3. X, Y und Z in EINEM Zug. Die ganze Linie liegt bei Y ≤ 280, dort ist der leere
+         Arm vor Regal und Drucker frei."""
+    y_travel, y_clear, _ = _magnet_y(g)
+    old = [({"x": x, "y": y_travel}, 4000, False), ({"z": z}, 1000, False)]
+    if arm is None or gripper_motion(g) != "magnet" \
+            or any(not p.get("enclosed") for p in printer_list(g)):
+        return old
+    free = max(0.0, min([y_travel, EMPTY_TRAVEL_Y_MM]
+                        + [slot_position(g, r, 1)[1] - y_clear for r in real_racks(g)]))
+    at_door = beside_door(g, arm["x"])
+    if not clean_fast(g.get("fast"))["fetch"]:
+        # Gemessener Weg. Frei ist er nur, wenn er vor Regal und Drucker beginnt und endet.
+        old[0] = (old[0][0], 4000, not at_door and arm["y"] <= free and y_travel <= free)
+        return old
+    back, clear_x = free, None
+    if at_door:
+        door = _door_clear(g)
+        if door is None:
+            return old
+        back = min(free, door[0])
+        clear_x = door[1] if arm["x"] > door[1] else None
+    steps = []
+    if arm["y"] > back:
+        steps.append(({"y": back}, 4000, False))
+    if clear_x is not None:
+        steps.append(({"x": clear_x}, 4000, False))
+    return steps + [({"x": x, "y": free, "z": z}, 4000, True)]
+
+
+def _boost(g: dict, arm) -> tuple[float, float] | None:
+    """(erhöhte, bisherige Beschleunigung) oder None. Ohne frisch gelesenen alten Wert
+    nie; langsamer als eingestellt macht der Schalter den Arm auch nie."""
+    f = clean_fast(g.get("fast"))
+    old, new = (arm or {}).get("accel"), f["accel_value"]
+    if not f["accel"] or new is None or old is None or new <= old or gripper_motion(g) != "magnet":
+        return None
+    return new, old
+
+
+def _travel_lines(axes: dict, feed: int, boost=None) -> list[str]:
+    move = "G1 " + " ".join(f"{a.upper()}{_n(v)}" for a, v in axes.items()) + f" F{feed}"
+    if not boost:
+        return [move, "M400"]
+    # Die Kommentare erkennt services/arm_accel: Es merkt sich den alten Wert VOR dem
+    # Senden, denn bricht Klipper das Script ab, läuft die Rücksetz-Zeile nicht.
+    new, old = boost
+    return [f"SET_VELOCITY_LIMIT ACCEL={_n(new)} ; printloom-accel old={_n(old)}", move, "M400",
+            f"SET_VELOCITY_LIMIT ACCEL={_n(old)} ; printloom-accel-reset"]
+
+
+def _approach_lines(g: dict, x: float, z: float, arm=None) -> list[str]:
+    boost = _boost(g, arm)
+    return [line for axes, f, frei in _approach(g, x, z, arm)
+            for line in _travel_lines(axes, f, boost if frei else None)]
 
 
 def _magnet_mag(g) -> tuple[float, float]:
@@ -928,7 +1071,7 @@ def _grab_magnet_magazine(g, rack, slot, x_slot, y_engage, z_mag) -> list[str]:
     ]
 
 
-def _grab_magnet(g, rack, slot, x_slot, y_engage, z_flat, y_pb) -> list[str]:
+def _grab_magnet(g, rack, slot, x_slot, y_engage, z_flat, y_pb, empty_arm=None) -> list[str]:
     """Platte mit dem Magnet-Greifer holen — nur Z, kein Weg nach links/rechts.
 
     Gemessen an Regal 3 Fach 1 (z_flat 15, y_engage 342):
@@ -944,11 +1087,10 @@ def _grab_magnet(g, rack, slot, x_slot, y_engage, z_flat, y_pb) -> list[str]:
     dort steht der Arm ganz hinten, und der Weg von da auf Fachhöhe ist verschenkt.
     """
     lift, _store_z, _release = _magnet_z(g)
-    y_travel, y_clear, y_retract = _magnet_y(g)
+    _y_travel, y_clear, y_retract = _magnet_y(g)
     return [
         f"M117 Grab rack {rack} slot {slot} (magnet)...",
-        f"G1 X{_n(x_slot)} Y{_n(y_travel)} F4000", "M400",   # X ausrichten, auf Reise-Y
-        f"G1 Z{_n(z_flat)} F1000", "M400",                   # unter die Platte
+        *_approach_lines(g, x_slot, z_flat, empty_arm),      # auf Reise-Y, auf Höhe
         f"G1 Y{_n(y_engage - y_clear)} F4000", "M400",       # vor das Fach
         f"G1 Y{_n(y_engage)} F600", "M400",                  # unter die Platte einfahren
         "M117 Picking up new bed (magnet)...",
@@ -1072,7 +1214,7 @@ def compact_path(g: dict) -> dict | None:
     return p
 
 
-def compact_waypoints(g: dict, op: str, rack: int, slot: int) -> list[dict]:
+def compact_waypoints(g: dict, op: str, rack: int, slot: int, empty_arm=None) -> list[dict]:
     """Fahrpunkte des eingelernten Ablaufs: [{id, x, y, z, f}, …] — EINE Quelle für die
     Farm, den Einzelschritt beim Einlernen und die Vorschau. Je Schritt ändert sich nur,
     was sich bewegen soll (keine schräge Fahrt im Fach)."""
@@ -1088,8 +1230,10 @@ def compact_waypoints(g: dict, op: str, rack: int, slot: int) -> list[dict]:
 
     if op == "grab":
         low = rest - p["grab_below"]
-        go("travel", 4000, x=x, y=y_travel)
-        go("height", 1000, z=low)
+        for axes, f, frei in _approach(g, x, low, empty_arm):
+            go(_APPROACH_IDS["".join(axes)], f, **axes)
+            if frei:
+                out[-1]["frei"] = True       # Reisefahrt auf freiem Weg (Beschleunigung)
         go("front", 4000, y=y_in - y_clear)
         go("in", 600, y=y_in)
         go("lift", 300, z=rest + p["grab_out"])
@@ -1110,24 +1254,24 @@ def compact_waypoints(g: dict, op: str, rack: int, slot: int) -> list[dict]:
     return out
 
 
-def _compact_script(g, op, rack, slot) -> list[str]:
+def _compact_script(g, op, rack, slot, empty_arm=None) -> list[str]:
     lines = [f"M117 {'Grab' if op == 'grab' else 'Store'} rack {rack} slot {slot} (compact)..."]
-    for w in compact_waypoints(g, op, rack, slot):
-        ziel = " ".join(f"{a.upper()}{_n(w[a])}" for a in ("x", "y", "z") if a in w["axes"])
-        lines += [f"G1 {ziel} F{w['f']}", "M400"]
+    boost = _boost(g, empty_arm)
+    for w in compact_waypoints(g, op, rack, slot, empty_arm):
+        lines += _travel_lines({a: w[a] for a in ("x", "y", "z") if a in w["axes"]},
+                               w["f"], boost if w.get("frei") else None)
     return lines
 
 
-def _grab_compact(g, rack, slot, x_slot, y_engage, z_flat) -> list[str]:
+def _grab_compact(g, rack, slot, x_slot, y_engage, z_flat, empty_arm=None) -> list[str]:
     _assert_compact_gripper(g)
     if compact_path(g):
-        return _compact_script(g, "grab", rack, slot)
+        return _compact_script(g, "grab", rack, slot, empty_arm)
     lift = _compact_lift(g)
-    y_travel, y_clear, y_retract = _magnet_y(g)
+    _y_travel, y_clear, y_retract = _magnet_y(g)
     return [
         f"M117 Grab rack {rack} slot {slot} (compact)...",
-        f"G1 X{_n(x_slot)} Y{_n(y_travel)} F4000", "M400",   # X ausrichten, auf Reise-Y
-        f"G1 Z{_n(z_flat)} F1000", "M400",                   # auf Fachhöhe, unter die Platte
+        *_approach_lines(g, x_slot, z_flat, empty_arm),      # auf Reise-Y, auf Fachhöhe
         f"G1 Y{_n(y_engage - y_clear)} F4000", "M400",       # vor das Fach
         f"G1 Y{_n(y_engage)} F600", "M400",                  # unter die Platte einfahren
         "M117 Picking up new bed (compact)...",
@@ -1374,6 +1518,18 @@ def _door_close_arc(sx, sy, ex, ey, d):
     return cx - sx, cy - sy
 
 
+def _door_feeds(g: dict) -> tuple[int, int, str]:
+    """(Z vor der Anfahrt, XY der Anfahrt, Vorschub beim Wegfahren nach dem Schließen).
+
+    Nur Abschnitte, in denen der Stift nicht in der Tür hängt und der Arm frei steht; der
+    Weg selbst bleibt Punkt für Punkt der gemessene. Schneller nur mit „door“ und dem
+    Magnet-Greifer (mit ihm fährt die Tür ausschließlich ein leerer Arm). Z 3000 und
+    XY 4000 kommen in den gemessenen bzw. den Reisefahrten schon vor."""
+    if clean_fast(g.get("fast"))["door"] and gripper_motion(g) == "magnet":
+        return 3000, 4000, " F4000"
+    return 1000, 3000, ""
+
+
 def open_door(g: dict, printer=None) -> list[str]:
     door = (printer_block(g, printer).get("door") or {}).get("open")
     if not door:
@@ -1383,10 +1539,11 @@ def open_door(g: dict, printer=None) -> list[str]:
     z_engage = fz + DOOR_ENGAGE_MM
     y_hook = fy + DOOR_HOOK_MM
     i_val, j_val, arc_x = _door_open_arc(fx, y_hook, d)
+    f_z, f_xy, _ = _door_feeds(g)
     return [
         "M117 Opening door...",
-        f"G1 Z{_n(fz)} F1000", "M400",
-        f"G1 X{_n(fx)} Y{_n(fy)} F3000", "M400",
+        f"G1 Z{_n(fz)} F{f_z}", "M400",                      # frei: nur Höhe
+        f"G1 X{_n(fx)} Y{_n(fy)} F{f_xy}", "M400",           # frei: Anfahrt vor die Tür
         f"G1 Y{_n(fy + DOOR_REACH_MM)} F3000", "M400",
         f"G1 Z{_n(z_engage)} F1000", "M400",
         f"G1 Y{_n(y_hook)} F1000", "M400",
@@ -1417,15 +1574,16 @@ def close_door(g: dict, printer=None) -> list[str]:
     sx = kx - DOOR_CLOSE_RUNUP_MM
     i_val, j_val = _door_close_arc(sx, ky, ex, ey, d)
     (ax, ay), (bx, by) = DOOR_CLOSE_OFF
+    f_z, f_xy, f_away = _door_feeds(g)
     return [
         "M117 Closing door...",
-        f"G1 Z{_n(kz)} F1000", "M400",
-        f"G1 X{_n(kx)} Y{_n(ky)} F3000", "M400",
+        f"G1 Z{_n(kz)} F{f_z}", "M400",                      # frei: nur Höhe
+        f"G1 X{_n(kx)} Y{_n(ky)} F{f_xy}", "M400",           # frei: Anfahrt neben die Tür
         f"G1 Z{_n(kz + DOOR_ENGAGE_MM)} F3000", "M400",
         f"G1 X{_n(sx)} F3000", "M400",
         f"G2 X{_n(ex)} Y{_n(ey)} I{_n(i_val)} J{_n(j_val)}", "M400",
         f"G1 Z{_n(kz)} F3000", "M400",
-        f"G1 X{_n(ex + ax)} Y{_n(ey + ay)}", "M400",
+        f"G1 X{_n(ex + ax)} Y{_n(ey + ay)}{f_away}", "M400",   # ausgehakt: weg von der Tür
         f"G1 Z{_n(kz + DOOR_CLOSE_LIFT_MM)} F3000", "M400",
         f"G1 X{_n(ex + bx)} Y{_n(ey + by)} F3000", "M400",
         f"G1 Y{_n(ey + DOOR_CLOSE_END_Y_MM)} F5000",
@@ -1682,10 +1840,11 @@ def speed_line(g: dict) -> str:
 
 
 def build_op(g: dict, op: str, rack: int = 1, slot: int = 1, nolift=None,
-             check: bool = True, printer=None, empty_y=None) -> str:
+             check: bool = True, printer=None, empty_y=None, empty_arm=None) -> str:
     """G-code einer Operation aus der Geometrie. `check=False` überspringt die
     Achsprüfung (Vorschau/Anzeige — die soll auch kaputte Werte zeigen können).
     `empty_y`: Y des sicher leeren Arms, erspart das Zurückziehen (siehe travel_y).
+    `empty_arm`: Lage des sicher leeren Arms beim Holen (schnellere Armfahrten, _approach).
     `printer` = id/Index des Druckers bei Drucker-Operationen (ohne Angabe: der erste)."""
     g = _sanitize_geometry(merge_defaults(g))
     op = (op or "").lower()
@@ -1715,7 +1874,7 @@ def build_op(g: dict, op: str, rack: int = 1, slot: int = 1, nolift=None,
         return _guard(speed + (s if s.rstrip().endswith("M400") else s + "\nM400"),
                       g, op, rack, slot, check, printer)
     if op == "grab":
-        lines = grab_from_rack(g, rack, slot, nolift)
+        lines = grab_from_rack(g, rack, slot, nolift, empty_arm)
     elif op in ("grab_magazine", "grab_mag"):
         # Frische Platte aus dem Magazin-Fach (global, z. B. 7) des Regals — IMMER NOLIFT
         # (die Platten liegen flach gestapelt, kein Anheben ins Fach nötig).

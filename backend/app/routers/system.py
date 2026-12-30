@@ -1332,8 +1332,14 @@ def _prepare_section(key: str, value):
             raise HTTPException(400, f"Backup-Geometrie ungültig: {e}")
         if bad:
             raise HTTPException(400, "Backup-Geometrie: Positionsfelder ohne Zahl: " + ", ".join(bad[:8]))
-        return value, (f"Geometrie: {len(errs)} Fehler laut Prüfung — im Drucker-Tab ansehen"
-                       if errs else None)
+        hints = [f"Geometrie: {len(errs)} Fehler laut Prüfung — im Drucker-Tab ansehen"] if errs else []
+        # Schnellere Armfahrten schaltet nur ein Mensch an dieser Anlage ein, nie eine
+        # Sicherung: Sie kann von einer anderen stammen.
+        fast = ottoeject_motion.clean_fast(value.get("fast"))
+        if fast["fetch"] or fast["accel"] or fast["door"]:
+            value = {**value, "fast": {**fast, "fetch": False, "accel": False, "door": False}}
+            hints.append("Schnellere Armfahrten sind ausgeschaltet — auf der Seite Kalibrierung einschalten")
+        return value, (" · ".join(hints) or None)
     if key == "rack_slots":
         _dry_run_rack(value)
     if key == "maintenance":

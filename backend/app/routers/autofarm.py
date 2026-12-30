@@ -37,7 +37,7 @@ from app.services import (bed_check, crash_check, end_height, farm_help, forecas
 from app.services import geometry_check as _geometry_check
 from app.services import ottoeject_motion as _motion
 from app.services import rack_logic as _rack_logic
-from app.services import sequence_steps, start_checks
+from app.services import arm_accel, sequence_steps, start_checks
 from app.services import stress_test as _stress_service
 from app.services.bambu_ftp import BambuFTP
 from app.services.rack_logic import (
@@ -2018,8 +2018,18 @@ async def _do_macro(name: str, _recover: bool = True, _home: bool = True,
         # Der Arm ist eine geteilte Ressource: nur EINE Bewegung zur Zeit, egal
         # wie viele Drucker laufen (Phase 4.6).
         async with arm_access(_farm.get("printer_module") or "farm", name[:40]):
-            async with httpx.AsyncClient(timeout=limit) as client:
-                r = await client.post(url, json={"script": send})
+            # Schnellere Armfahrten: eine liegengebliebene Beschleunigung zuerst zurück
+            # (sonst keine Fahrt), nach jedem Ausgang dieser Fahrt wieder (arm_accel).
+            await arm_accel.restore(url)
+            send = arm_accel.prepare(send)
+            try:
+                async with httpx.AsyncClient(timeout=limit) as client:
+                    r = await client.post(url, json={"script": send})
+                if r.status_code == 200:
+                    arm_accel.done(send)
+            finally:
+                if arm_accel.pending() and not _notaus_silent():
+                    await arm_accel.restore_quietly(url)
     except httpx.ReadTimeout:
         # Position unbekannt → vor der nächsten Bewegung referenzieren. Hier und nur
         # hier: Bis v1.1.45 setzte das nur die Farm-Schleife, ein Hänger im Vorstart
@@ -4697,6 +4707,23 @@ async def _door_gate(op: Optional[str], geom: dict) -> None:
         await _gripper_gate("Tür öffnen" if op == "open_door" else "Tür schließen")
 
 
+async def _empty_arm(op: Optional[str], geom: dict) -> Optional[dict]:
+    """Lage des sicher leeren Arms vor dem Holen einer Platte (schnellere Armfahrten), sonst
+    None: Dann fährt er den gemessenen Weg."""
+    if not _motion.wants_arm(geom, op) or _farm.get("needs_home") or not gripper_empty_known():
+        return None
+    from app.routers import control
+    db = SessionLocal()
+    try:
+        klipper = db.query(Device).filter(Device.device_type == PrinterType.KLIPPER).first()
+        return _motion.arm_from_toolhead(await control._toolhead(klipper)) if klipper else None
+    except HTTPException as e:
+        logger.info(f"Arm position not readable, measured path: {e.detail}")
+        return None
+    finally:
+        db.close()
+
+
 async def _empty_arm_y(op: Optional[str], geom: dict) -> Optional[float]:
     """Y des sicher leeren Arms vor „Vor Drucker fahren“, sonst None (dann ganz zurück). Eine
     nicht lesbare oder nicht referenzierte Lage ist unbekannt."""
@@ -5072,7 +5099,8 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
                     op_used = op_map[0]
                     send_val = _motion.build_op(geom, op_used, rack=op_map[1], slot=op_map[2],
                                                 printer=_farm_printer(geom),
-                                                empty_y=await _empty_arm_y(op_used, geom))
+                                                empty_y=await _empty_arm_y(op_used, geom),
+                                                empty_arm=await _empty_arm(op_used, geom))
         except Exception as e:
             # Bis v1.1.48 fuhr dann still das Geräte-Macro: eine ANDERE Bewegung als die
             # eingemessene. Nur wenn diese Op gar keinen Printloom-G-code nutzt, ist das
@@ -5141,7 +5169,8 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
         geom = _farm.get("geometry") or _load_farm_geometry()
         await _door_gate(op, geom)
         script = _motion.build_op(geom, op, rack=rk, slot=sl, printer=_farm_printer(geom),
-                                  empty_y=await _empty_arm_y(op, geom))
+                                  empty_y=await _empty_arm_y(op, geom),
+                                  empty_arm=await _empty_arm(op, geom))
         _log(f"▶ Printloom-Op: {op}" + (f" (Regal {rk} Fach {sl})" if (is_grab or is_store) else ""), en=f"▶ Printloom op: {op}" + (f" (rack {rk} slot {sl})" if (is_grab or is_store) else ""))
         await _require_plate(op)
         _mark_in_motion(op)

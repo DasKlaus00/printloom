@@ -20,7 +20,7 @@ from app.models.models import Device, PrinterType
 from app.schemas.schemas import MacroExecutionRequest, MacroExecutionResponse
 from app.services import geometry_check as _geometry_check
 from app.services import ottoeject_motion as _motion
-from app.services import printer_guard, printer_link, rack_logic, rack_store, start_checks
+from app.services import arm_accel, printer_guard, printer_link, rack_logic, rack_store, start_checks
 from app.services import storage as _storage
 
 logger = logging.getLogger(__name__)
@@ -236,17 +236,28 @@ async def _fire_moonraker_script(url: str, script: str) -> bool:
     HTTPException on a real failure (Klipper rejected it, or the host is unreachable)."""
     script = _force_absolute(script)
     try:
+        await arm_accel.restore(url)           # liegengebliebene Beschleunigung zuerst zurück
+    except arm_accel.NotRestored:
+        raise HTTPException(502, arm_accel.NOT_RESTORED)
+    script = arm_accel.prepare(script)
+    try:
         async with httpx.AsyncClient(timeout=_MOONRAKER_TRIGGER_TIMEOUT) as client:
             r = await client.post(url, json={"script": script})
         if r.status_code != 200:
+            await arm_accel.restore_quietly(url)
             raise HTTPException(502, f"Moonraker: {_moonraker_reason(r)}")
+        arm_accel.done(script)
         return False
     except httpx.ReadTimeout:
         # Connected + command sent, but the move is still running → treat as started.
         return True
     except HTTPException:
         raise
+    except asyncio.CancelledError:
+        await arm_accel.restore_quietly(url)
+        raise
     except Exception as e:
+        await arm_accel.restore_quietly(url)
         raise HTTPException(502, f"Verbindung zu Moonraker fehlgeschlagen: {e}")
 
 
@@ -408,9 +419,12 @@ async def execute_macro(request: MacroExecutionRequest, db: Session = Depends(ge
         return MacroExecutionResponse(success=ok, macro_name=request.macro_name,
                                       message=msg, timestamp=datetime.now(timezone.utc))
     try:
+        await arm_accel.restore(f"{_base(klipper)}/printer/gcode/script")
         async with httpx.AsyncClient(timeout=120.0) as client:
             response = await client.post(f"{_base(klipper)}/printer/gcode/script",
                                          json={"script": script})
+    except arm_accel.NotRestored as e:
+        return antwort(False, str(e))
     except Exception as e:
         return antwort(False, f"Moonraker nicht erreichbar: {e}")
     if response.status_code == 200:
@@ -839,6 +853,10 @@ async def put_ottoeject_geometry(geometry: dict, if_match: Optional[str] = Heade
     if not if_match:
         # Ohne Revision kein Speichern: Sonst schriebe eine alte Kopie über neuere Werte.
         raise HTTPException(428, "Revision fehlt (If-Match) — Geometrie erst laden")
+    fast = geometry.get("fast")
+    if (isinstance(fast, dict) and fast.get("accel_value") is not None
+            and _motion.clean_fast(fast)["accel_value"] is None):
+        raise HTTPException(422, "Beschleunigung: nur Werte von 50 bis 1000 mm/s²")
     bad = _geometry_store.invalid_positions(geometry)
     if bad:
         raise HTTPException(422, detail={"detail": "Positionsfelder ohne Zahl", "fields": bad})
@@ -1015,6 +1033,18 @@ async def _empty_y(db: Session, op: str, geom: dict, printer=None):
         return None
 
 
+async def _empty_arm(db: Session, op: str, geom: dict) -> Optional[dict]:
+    """Lage des sicher leeren Arms fürs Holen (schnellere Armfahrten), wie in der Farm."""
+    from app.routers import autofarm
+    g = _motion.merge_defaults(geom)
+    if not _motion.wants_arm(g, _motion.canon_op(op)) or not autofarm.gripper_empty_known():
+        return None
+    try:
+        return _motion.arm_from_toolhead(await _toolhead(_klipper(db)))
+    except HTTPException:
+        return None
+
+
 @router.post("/ottoeject/op")
 async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
     """Eine OTTOeject-Bewegung aus der gespeicherten Geometrie erzeugen und live senden.
@@ -1044,6 +1074,7 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
             check=not request.get("force"),
             printer=request.get("printer"),
             empty_y=await _empty_y(db, op, geom, request.get("printer")),
+            empty_arm=await _empty_arm(db, op, geom),
         )
     except (_geometry_check.GeometryError, ValueError) as e:
         # Bewegung würde die Achse verlassen → NICHT senden. Klipper würde sie mitten

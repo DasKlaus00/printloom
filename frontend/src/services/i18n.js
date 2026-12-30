@@ -3161,6 +3161,19 @@ const EN_STRINGS = {
   "Danach gelten als leer: {0}. Nimm dort liegende Platten vorher heraus und leg alle genau in die angezeigten Fächer.": "After this, these count as empty: {0}. First remove any plates lying there and put all plates exactly in the slots shown.",
   "Die Fächer haben sich seit deiner Bestätigung geändert. Bitte neu entscheiden.": "The slots have changed since you confirmed. Please decide again.",
   "Nicht umgelegt, Platten bleiben eingetragen": "Not moved, keep the plates as entered",
+  "Schnellere Armfahrten": "Faster arm moves",
+  "Jede ist einzeln schaltbar und ab Werk aus. Änderungen gelten ab der nächsten Fahrt. Eigener G-code, Geräte-Makros und gespeicherte Sequenzen bleiben, wie sie sind.": "Each can be switched on its own and is off by default. Changes apply from the next move. Your own G-code, device macros and saved sequences stay as they are.",
+  "Noch nicht an deiner Anlage getestet: Beim ersten Lauf daneben stehen.": "Not yet tested on your setup: stand next to it during the first run.",
+  "Nur mit dem Magnet-Greifer.": "Only with the magnetic gripper.",
+  "Leere Platte in einem Zug holen": "Fetch an empty plate in one move",
+  "Der leere Arm fährt X, Y und Z gemeinsam vor das Fach statt nacheinander; neben einer Druckertür zieht er sich erst von ihr weg. Nicht bei Druckern ohne Gehäuse.": "The empty arm moves X, Y and Z together in front of the slot instead of one after another; next to a printer door it first moves away from it. Not with printers without an enclosure.",
+  "Leeren Arm stärker beschleunigen": "Accelerate the empty arm harder",
+  "Nur auf der Fahrt vor das Fach und nur mit sicher leerem Greifer; danach gilt wieder der Wert vom Gerät.": "Only on the way to the slot and only with a gripper that is certainly empty; afterwards the device value applies again.",
+  "Beschleunigung in mm/s² (50 bis 1000, Vorschlag 400)": "Acceleration in mm/s² (50 to 1000, suggested 400)",
+  "Tür schneller anfahren": "Approach the door faster",
+  "Die Anfahrt zur Tür und das Wegfahren danach laufen mit höherem Vorschub; der Weg an der Tür selbst bleibt gleich.": "The approach to the door and the retreat afterwards use a higher feed rate; the path at the door itself stays the same.",
+  "Beschleunigung: nur Werte von 50 bis 1000 mm/s²": "Acceleration: only values from 50 to 1000 mm/s²",
+  "Die Beschleunigung des OTTOeject ist noch erhöht und ließ sich nicht zurücksetzen. Keine Fahrt, bis das gelingt: OTTOeject prüfen": "The OTTOeject acceleration is still raised and could not be reset. No move until that works: check the OTTOeject",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */
