@@ -2,7 +2,7 @@
    ein Netzfehler nicht. „final“ kommt nur, wenn die Entnahme wirklich gilt. */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { rackManagerService } from './api'
-import { takeSlot, undoTaken, takenList, RACK_CHANGED_EVENT } from './taken'
+import { takeSlot, undoTaken, takenList, releasedCount, subscribeTaken, RACK_CHANGED_EVENT } from './taken'
 
 let events
 beforeEach(() => {
@@ -26,6 +26,19 @@ describe('taken', () => {
     // Der Server bucht erst nach seiner Netz-Zugabe: dann noch einmal laden.
     vi.advanceTimersByTime(3500)
     expect(events).toEqual(['taken', 'final', 'released'])
+  })
+
+  it('nach der Buchung am Server ändert sich der Zähler: Die Vorhersage wird neu geholt', async () => {
+    const start = releasedCount()
+    const seen = []
+    const stop = subscribeTaken(() => seen.push(releasedCount() - start))
+    await takeSlot('1-4')
+    vi.advanceTimersByTime(10000)
+    expect(releasedCount()).toBe(start)          // „final“: Der Server hält das Fach noch zurück
+    vi.advanceTimersByTime(3500)
+    expect(releasedCount()).toBe(start + 1)
+    expect(seen.at(-1)).toBe(1)
+    stop()
   })
 
   it('zurückgenommen: kein „final“', async () => {

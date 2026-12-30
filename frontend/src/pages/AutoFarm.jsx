@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
+import React, { useState, useEffect, useCallback, useRef, useMemo, useSyncExternalStore } from 'react'
 import PageHeader from '../components/PageHeader'
 import { createPortal } from 'react-dom'
 import { apiError } from '../services/apiError'
@@ -13,6 +13,7 @@ import {
 import GlideTabs from '../components/GlideTabs'
 import RackBoard from '../components/RackBoard'
 import { useRackChanged } from '../components/Taken'
+import { releasedCount, subscribeTaken } from '../services/taken'
 import { slotChange } from '../services/rackBoard'
 import { racksOf } from '../services/rackUtils'
 import { amsMissing } from '../services/amsUtils'
@@ -427,9 +428,10 @@ function AutoFarm({ setCurrentPage, todo, publishRack } = {}) {
 
   // Vorhersage je Job (Fach, Platte). Neu, sobald sich Warteschlange oder Regal ändern.
   const [forecast, setForecast] = useState(null)
+  const released = useSyncExternalStore(subscribeTaken, releasedCount, releasedCount)
   const forecastKey = JSON.stringify([jobs.map(j => [j.id, j.status, j.slot, j.computedHeight]), rackData?.slots,
     rackData?.magazine_counts, rackData?.racks, rackData?.slot_height_mm,
-    rackData?.compact_gripper_mm, rackData?.compact_headroom_mm])
+    rackData?.compact_gripper_mm, rackData?.compact_headroom_mm, released])
   useEffect(() => {
     if (!pageActive) return undefined
     let gone = false

@@ -6,9 +6,13 @@ import { rackManagerService } from './api'
 export const RACK_CHANGED_EVENT = 'printloom:rackChanged'
 
 let open = []                    // [{slot, token, until, timer}]
+let released = 0
 const listeners = new Set()
 
 export const takenList = () => open
+// Wie oft der Server eine Entnahme gebucht hat. Das Regal zeigt das Fach schon während der Frist
+// frei, an den Daten ändert sich beim Buchen also nichts: Wer vorhersagt, braucht diesen Zähler.
+export const releasedCount = () => released
 export function subscribeTaken(fn) {
   listeners.add(fn)
   return () => { listeners.delete(fn) }
@@ -22,6 +26,7 @@ const RELEASE_LAG_MS = 3500
     released (der Server hat gebucht) | placed | skipped (leere Platten).
     Die Seiten laden darauf ihr Regal neu. */
 function emit(type, slot) {
+  if (type === 'released') released += 1
   listeners.forEach(fn => fn())
   window.dispatchEvent(new CustomEvent(RACK_CHANGED_EVENT, { detail: { type, slot } }))
   window.dispatchEvent(new CustomEvent('printloom:rackConfigSaved'))      // Zähler in der Kopfzeile
