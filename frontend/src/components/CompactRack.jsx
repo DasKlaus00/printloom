@@ -184,7 +184,7 @@ export function CompactRackPlan({ onSaved, onBack }) {
         <CompactPicture nr={nr} spr={spr} marks={marks} tr={tr} />
       </div>
       <p className="text-[11px] text-surface-500">
-        {tr('Lege die leeren Platten ab Fach 1 (oben) in das letzte Regal, ohne Lücke. Die Farm holt immer die oberste. Zwischen einem fertigen Druck und einer leeren Platte lässt sie ein Fach frei.')}
+        {tr('Lege die leeren Platten ab Fach 1 (oben) in das letzte Regal, ohne Lücke. Die Farm holt immer die unterste. Zwischen einem fertigen Druck und einer leeren Platte lässt sie ein Fach frei.')}
       </p>
       {err && <p className="text-xs text-red-400">{err}</p>}
       <div className="flex justify-between pt-2">
@@ -446,7 +446,7 @@ export function CompactRackMeasure() {
         <div className="flex flex-wrap gap-2">
           <HoldButton short disabled={busy || !src} className="btn btn-primary btn-sm"
             targetKey={src ? `grab-${src[0]}-${src[1]}` : 'grab'}
-            hint={src ? tr('Der Arm holt die oberste leere Platte aus Regal {0} Fach {1}.', src[0], src[1]) : ''}
+            hint={src ? tr('Der Arm holt die unterste leere Platte aus Regal {0} Fach {1}.', src[0], src[1]) : ''}
             onConfirm={() => runTest('grab', src[0], src[1])}>
             {src ? tr('Leere Platte holen (Regal {0} · Fach {1})', src[0], src[1]) : tr('Keine leere Platte eingetragen')}
           </HoldButton>

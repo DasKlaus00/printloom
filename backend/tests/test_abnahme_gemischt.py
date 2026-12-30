@@ -703,6 +703,21 @@ def alte_fachwahl(alt):
     return waehle
 
 
+def unterste_leere(d):
+    """Gegenrechnung ohne rack_logic: höchstes Regal, größte Fachnummer, nie dicht über einem Druck → (Platte, Anzahl)."""
+    leer, druck = [], []
+    for key, s in d["slots"].items():
+        r, f = map(int, key.split("-"))
+        if s["status"] == "done":
+            h = s.get("object_height_mm")
+            druck.append((r, f, f - math.ceil((h + 8) / 16) + 1 if h else 1))
+        elif s.get("empty_plate") and s["status"] == "free":
+            leer.append((r, f))
+    eng = {(r, f) for r, f in leer for dr, df, oben in druck if dr == r and oben - 1 <= f < df}
+    holbar = [x for x in leer if x not in eng]
+    return max(holbar, default=(1, 1)), len(holbar)
+
+
 def test_k6_einheitliche_anlagen_waehlen_wie_vorher():
     alt = alte_logik()
     waehle = alte_fachwahl(alt)
@@ -730,9 +745,21 @@ def test_k6_einheitliche_anlagen_waehlen_wie_vorher():
         h = rng.choice([0, 5, 40, 71, 170, 300, 900])
         taken = set(rng.sample(sorted(d["slots"]), min(2, len(d["slots"])))) | {"1-0"}
         neu, frueher = rack_logic.store_slot(d, h, taken), waehle(d, h, taken)
-        assert neu == frueher, f"seed {seed}: Fachwahl {neu} != {frueher} bei {h} mm"
+        if kompakt and neu and neu != frueher:         # seit v1.1.104: unter die leeren Platten
+            r, unten = map(int, neu.split("-"))
+            assert frueher is None or r < int(frueher.split("-")[0])
+            oben = unten - math.ceil((h + 8) / 16) + 1
+            belegt = [f for f in range(1, d["slots_per_rack"] + 1)
+                      if d["slots"][f"{r}-{f}"]["status"] != "free" or f"{r}-{f}" in taken
+                      or d["slots"][f"{r}-{f}"].get("empty_plate")]
+            assert h and max(belegt) == oben - 2 and d["slots"][f"{r}-{oben - 2}"]["empty_plate"], (seed, neu)
+        else:
+            assert neu == frueher, f"seed {seed}: Fachwahl {neu} != {frueher} bei {h} mm"
         for name, args in (("plate_source", (d,)), ("storable", (h, d)),
                            ("empty_plate_count", (d,)), ("reserved_source_slots", (d,)),
                            ("free_slots_for_empty_plate", (d,))):
             neu, frueher = getattr(rack_logic, name)(*args), getattr(alt, name)(*args)
+            if kompakt and name in ("plate_source", "empty_plate_count"):
+                platte, anzahl = unterste_leere(d)
+                frueher = (*platte, False) if name == "plate_source" else anzahl
             assert neu == frueher, f"seed {seed}: {name} {neu} != {frueher}"

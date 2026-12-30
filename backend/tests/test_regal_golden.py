@@ -3,6 +3,10 @@
 Eine Anlage mit einer einzigen Bauart fährt danach Zeichen für Zeichen dasselbe und wählt
 dieselben Fächer. `fixtures/regal_golden.json` deshalb nie neu erzeugen, nur weil dieser Test
 rot ist: Rot heißt, dass sich eine Bewegung oder eine Fachwahl für bestehende Anlagen ändert.
+
+Einmal bewusst geändert (v1.1.104, nur Kompakt-Regal, jede Abweichung gegen den alten Code
+verglichen): Leere Platten holt der Arm von unten, Drucke dürfen mit einem freien Fach unter die
+leeren Platten, und die Absenktiefe wird im untersten Fach nicht mehr auf Z 0 gekürzt.
 """
 import copy
 import hashlib

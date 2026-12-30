@@ -36,7 +36,7 @@ export function racksOf(rackData) {
 /* ── Kompakt-Regal (seit v1.1.80) ──────────────────────────────────────────
    Welches Fach ein Druck bekommt, sagt das Backend (/autofarm/forecast).
    FACH 1 IST OBEN (seit v1.1.81). Gerechnet wird mit der Höhe (1 = unten).
-   Leere Platten im letzten Regal ab Fach 1 (oberste zuerst gegriffen), Drucke ab
+   Leere Platten im letzten Regal ab Fach 1 (unterste zuerst gegriffen), Drucke ab
    Regal 1 Fach 1, nur angehängt; zwischen Druck und leerer Platte bleibt ein Fach frei. */
 export const isCompact = (rackData) => String(rackData?.rack_type ?? '').toLowerCase() === 'compact'
 
@@ -44,13 +44,9 @@ export const isCompact = (rackData) => String(rackData?.rack_type ?? '').toLower
  *  Original-Regal: oben das höchste Fach (Magazin), Kompakt-Regal: oben Fach 1. */
 export const slotForRow = (rackData, row, spr) => (isCompact(rackData) ? row + 1 : spr - row)
 
-/** Woher die nächste leere Platte kommt: oberste (kleinste Nummer) des höchsten Regals. */
-export function compactPlateSource(rackData) {
-  const marks = (rackData?.empty_plates ?? []).map(parseSlotKey)
-  if (!marks.length) return null
-  marks.sort((a, b) => (b[0] - a[0]) || (a[1] - b[1]))
-  return marks[0]
-}
+/** Woher der Arm die nächste leere Platte holt, [Regal, Fach] oder null. Das Backend entscheidet
+ *  (rack_logic.compact_plate_source: die unterste des höchsten Regals). */
+export const compactPlateSource = (rackData) => rackData?.next_plate ?? null
 
 /** Wo `count` neu eingelegte leere Platten liegen — wie im Backend
  *  (rack_logic.compact_fill_order): letztes Regal ab Fach 1 (oben), dann das davor. */

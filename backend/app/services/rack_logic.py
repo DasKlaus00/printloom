@@ -285,7 +285,7 @@ def store_slot(data: dict, height_mm: float, taken=None) -> str | None:
             continue
         view = rack_cfg(data, r)
         if is_compact(view):
-            s = _compact_target(view, r, compact_span(height_mm, view), taken - {"1-0"})
+            s = _compact_target(view, r, height_mm, taken - {"1-0"})
             hit = f"{r}-{s}" if s else None
         else:
             hit = _original_target(view, r, height_mm, full)
@@ -371,6 +371,8 @@ def empty_plate_count(data: dict) -> int:
         return sum(_plates_in(data, r) for r in rack_numbers(data))
     if magazine_slot_of(data) > 0:
         return sum(_counts(data))
+    if is_compact(data):
+        return len(compact_pickable(data))
     if uses_marks(data):
         return len(marked_empty_plates(data))
     return sum(_counts(data))
@@ -383,7 +385,8 @@ def _plates_in(data: dict, rack: int) -> int:
     if magazine_slot_of(rack_cfg(data, rack)) > 0:
         counts = _counts(data)
         return counts[rack - 1] if rack <= len(counts) else 0
-    return sum(1 for r, _ in marked_empty_plates(data) if r == rack)
+    marks = compact_pickable(data) if is_compact(rack_cfg(data, rack)) else marked_empty_plates(data)
+    return sum(1 for r, _ in marks if r == rack)
 
 
 def _mixed_source(data: dict) -> tuple:
@@ -482,16 +485,18 @@ def free_slots_for_empty_plate(data: dict) -> list:
 #
 #   LEERE PLATTEN liegen im LETZTEN Regal (bei drei Regalen Regal 3) ab Fach 1, also
 #     von oben ("bei 18 Platten die ersten 18 Plätze"); reicht es nicht, geht es im
-#     Regal davor weiter (compact_fill_order). Gegriffen wird immer die OBERSTE leere
-#     Platte des höchsten Regals: Der Magnet hebt die Platte zum Herausziehen an,
-#     darüber muss also frei sein.
+#     Regal davor weiter (compact_fill_order). Gegriffen wird immer die UNTERSTE leere
+#     Platte des höchsten Regals (seit v1.1.104, vorher die oberste): Unter ihr ist frei,
+#     dort fährt der Greifer hinein. Über ihr liegt noch eine, darum prüft der Start, dass
+#     der Hub in den Fachabstand passt (start_checks.lift_problems).
 #   FERTIGE DRUCKE füllen Regal 1 von OBEN nach unten, danach Regal 2, …
 #     Abgelegt wird waagerecht (Vorderkante an den Regaleingang, auf Fachhöhe
 #     hineinschieben). Ein Druck braucht deshalb nur seine Höhe plus eine kleine
 #     Zugabe (compact_clearance_mm: Plattenstärke, Hub beim Tragen, Luft) — nicht
 #     mehr den Einfahr-Hub des alten Ablaufs (siehe Modulkopf).
 #   Es wird nur ANGEHÄNGT: Ein neuer Druck kommt direkt unter den untersten im Regal,
-#     mit Platz für seine eigene Höhe darüber. Lücken werden nicht nachgefüllt: Beim
+#     mit Platz für seine eigene Höhe darüber. Liegen oben nur leere Platten, kommt er unter
+#     sie, mit einem freien Fach dazwischen (seit v1.1.104). Lücken werden nicht nachgefüllt: Beim
 #     Ablegen senkt sich der Magnet unter die Fachhöhe, darunter muss frei sein.
 #   Über dem obersten Fach ist es offen oder zu (compact_top_open). Offen: Der
 #     erste Druck eines Regals darf beliebig hoch sein. Zu: Er muss in die Fächer passen.
@@ -552,11 +557,12 @@ def compact_span(height_mm, data) -> int:
     return max(1, math.ceil(round((h + compact_clearance(data)) / compact_pitch(data), 6)))
 
 
-def compact_covered(data: dict) -> dict:
+def compact_covered(data: dict, gap: int = 0) -> dict:
     """Fächer eines Kompakt-Regals, in die ein Druck von unten hineinragt: {Fach-ID: (Druck-Fach, Höhe)}.
     Dort liegt keine leere Platte, sonst griffe der Arm in den Druck. Höhe None =
     unbekannt: Wie weit der Druck reicht, weiß niemand, also gelten alle Fächer
-    darüber als betroffen (unbekannt ist nicht flach)."""
+    darüber als betroffen (unbekannt ist nicht flach). `gap`: so viele Fächer über dem Druck
+    zählen mit. Unter der untersten leeren Platte fährt der Greifer hinein."""
     out = {}
     for key, s in ((data or {}).get("slots") or {}).items():
         if not isinstance(s, dict):
@@ -571,7 +577,7 @@ def compact_covered(data: dict) -> dict:
         view = rack_cfg(data, r)
         if is_mixed(data) and not is_compact(view):
             continue
-        top = max(1, fach - compact_span(height, view) + 1) if height else 1
+        top = max(1, fach - compact_span(height, view) + 1 - gap) if height else 1
         for above in range(top, fach):
             out.setdefault(f"{r}-{above}", (str(key), height or None))
     return out
@@ -600,9 +606,10 @@ def _height(fach: int, spr: int) -> int:
 _fach = _height
 
 
-def _compact_target(data: dict, rack: int, span: int, taken) -> int | None:
+def _compact_target(data: dict, rack: int, height_mm, taken) -> int | None:
     """Ablagefach (Fachnummer, 1 = oben) in EINEM Regal oder None. Gerechnet wird
     mit der Höhe s (1 = unten), siehe Abschnittskopf."""
+    span = compact_span(height_mm, data)
     spr = int((data or {}).get("slots_per_rack") or DEFAULT_COMPACT_SLOTS)
     states = {s: _compact_state(data, rack, _fach(s, spr), taken) for s in range(1, spr + 1)}
     stored = [s for s, st in states.items() if st == "stored"]
@@ -612,6 +619,18 @@ def _compact_target(data: dict, rack: int, span: int, taken) -> int | None:
         s = spr                               # oben offen: oberstes Fach, beliebig hoch
     else:
         s = spr - span + 1                    # oben zu: muss in die Fächer passen
+    s = _room_at(states, s, span, spr)
+    if s is None and stored_height(height_mm):
+        # Unter die leeren Platten, mit einem freien Fach dazwischen: Gegriffen wird immer die
+        # unterste, und der Greifer fährt darunter hinein. Nur mit bekannter Höhe.
+        used = [t for t, st in states.items() if st != "free"]
+        if used and states[min(used)] == "empty":
+            s = _room_at(states, min(used) - 1 - span, span, spr)
+    return _fach(s, spr) if s else None
+
+
+def _room_at(states: dict, s: int, span: int, spr: int) -> int | None:
+    """Passt ein Druck auf die Höhe s? → s oder None."""
     if s < 1:
         return None
     # Der eigene Druck braucht s … s+span−1 (soweit es diese Fächer gibt).
@@ -624,7 +643,7 @@ def _compact_target(data: dict, rack: int, span: int, taken) -> int | None:
     below = [t for t in range(1, s) if states[t] != "free"]
     if below and s - max(below) < 2:
         return None
-    return _fach(s, spr)
+    return s
 
 
 def compact_store_slot(data: dict, height_mm, taken=None) -> str | None:
@@ -633,7 +652,7 @@ def compact_store_slot(data: dict, height_mm, taken=None) -> str | None:
         view = rack_cfg(data, r)
         if is_mixed(data) and not (is_compact(view) and takes_prints(data, r)):
             continue
-        s = _compact_target(view, r, compact_span(height_mm, view), taken or set())
+        s = _compact_target(view, r, height_mm, taken or set())
         if s:
             return f"{r}-{s}"
     return None
@@ -655,15 +674,22 @@ def _compact_supply(data: dict, rack: int) -> bool:
     return is_compact(rack_cfg(data, rack)) and holds_empty_plates(data, rack)
 
 
-def compact_plate_source(data: dict) -> tuple | None:
-    """Nächste LEERE Platte: oberste (kleinste Fachnummer) des höchsten Regals,
-    das noch welche hat."""
+def compact_pickable(data: dict) -> list:
+    """Leere Platten im Kompakt-Regal, unter die der Arm fahren kann → [(Regal, Fach), …].
+
+    Reicht ein Druck bis ins Fach darunter, geht es nicht: Der Greifer taucht samt seiner eigenen
+    Dicke unter die Platte und träfe den Druck. Ist der heraus, zählt sie wieder mit."""
     marks = marked_empty_plates(data)
     if is_mixed(data):
         marks = [m for m in marks if _compact_supply(data, m[0])]
-    if not marks:
-        return None
-    return sorted(marks, key=lambda rs: (-rs[0], rs[1]))[0]
+    tight = compact_covered(data, gap=1)
+    return [(r, s) for r, s in marks if f"{r}-{s}" not in tight]
+
+
+def compact_plate_source(data: dict) -> tuple | None:
+    """Nächste LEERE Platte: unterste (größte Fachnummer) des höchsten Regals, das noch welche
+    hat. Unter ihr ist frei, dort fährt der Greifer hinein."""
+    return max(compact_pickable(data), default=None)
 
 
 def compact_fill_order(data: dict) -> list:

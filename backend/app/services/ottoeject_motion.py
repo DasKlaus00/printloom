@@ -997,8 +997,9 @@ def _store_magnet(g, rack, slot, x_slot, y_engage, z_flat, y_pb) -> list[str]:
 # ── Kompakt-Regal (seit v1.1.80) ────────────────────────────────────────────
 # ~16 mm von Fach zu Fach: Für die alten Wege (Einfahren 25–35 mm über der
 # Fachhöhe) ist kein Platz mehr. Die Bewegungen:
-#   Holen   — auf Fachhöhe unter die Platte, um den kleinen Hub anheben (darüber ist
-#             frei: es wird immer die OBERSTE leere Platte geholt), herausziehen.
+#   Holen   — auf Fachhöhe unter die Platte, um den kleinen Hub anheben, herausziehen.
+#             Geholt wird immer die UNTERSTE leere Platte: darunter ist frei, darüber
+#             liegt einen Fachabstand höher die nächste (start_checks.lift_problems).
 #   Ablegen — auf Tragehöhe (Fachhöhe + Hub) vor das Fach, so weit vor, dass die
 #             Vorderkante der Platte auf dem Regaleingang liegt, auf Fachhöhe absenken,
 #             die Platte auf Fachhöhe ganz hineinschieben, zum Lösen unter die
@@ -1098,10 +1099,9 @@ def compact_waypoints(g: dict, op: str, rack: int, slot: int) -> list[dict]:
     go("entry", 1500, y=_y_loaded(g, y_in - entry))
     go("level", 300, z=rest + p["store_in"])
     go("push", 600, y=y_in - p["store_back"])
-    # Unterstes Fach: nicht unter den Endschalter. Es reicht, wenn der Arm so tief kommt wie
-    # beim Holen; ist auch das nicht möglich, bleibt der Wert negativ und wird abgelehnt.
-    low = rest - p["store_release"]
-    go("release", 300, z=0.0 if low < 0 and rest >= p["grab_below"] else low)
+    # Nie gekürzt: Bis v1.1.103 senkte der Arm im untersten Fach nur bis Z 0 ab, der Magnet
+    # löste dort nicht. Reicht der Weg nicht, lehnt die Achsprüfung vor der Fahrt ab.
+    go("release", 300, z=rest - p["store_release"])
     go("leave", 2000, y=y_in - y_clear)
     return out
 

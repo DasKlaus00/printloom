@@ -26,12 +26,10 @@ describe('Kompakt-Regal: Anzeige (Fach 1 = oben)', () => {
   it('wird an der Bauart erkannt', () => {
     expect([isCompact(kompakt()), isCompact({ rack_type: 'standard' }), isCompact(null)]).toEqual([true, false, false])
   })
-  it('gegriffen wird die oberste leere Platte (Fach 1) des höchsten Regals', () => {
-    const d = kompakt({ platten: 30 })
-    expect(compactPlateSource(d)).toEqual([3, 1])
-    d.empty_plates = d.empty_plates.filter(k => k !== '3-1')
-    expect(compactPlateSource(d)).toEqual([3, 2])
-    expect(compactPlateSource(kompakt())).toBeNull()
+  it('gegriffen wird, was das Backend als nächste Platte nennt', () => {
+    expect(compactPlateSource({ ...kompakt({ platten: 12 }), next_plate: [3, 12] })).toEqual([3, 12])
+    expect(compactPlateSource({ ...kompakt(), next_plate: null })).toBeNull()
+    expect(compactPlateSource(null)).toBeNull()
   })
   it('Regal-Ansicht: Kompakt Fach 1 oben, Original das höchste Fach oben', () => {
     expect([0, 1, 23].map(row => slotForRow(kompakt(), row, 24))).toEqual([1, 2, 24])
@@ -90,16 +88,6 @@ describe('Kompakt-Regal: Höhen beim Einmessen', () => {
   it('ohne bekannte Z-Grenze wird nichts behauptet', () => {
     expect(compactReach(geo(null), 16, 24)).toBeNull()
     expect(compactReach(geo(365), 0, 24)).toBeNull()
-  })
-})
-
-// Gleiche Fälle wie backend/tests/test_compact_rack.py, je Fachzahl.
-describe.each([20, 23, 24, 40])('Kompakt-Regal mit %i Fächern', (spr) => {
-  it('Plattenquelle', () => {
-    const d = kompakt({ spr, platten: spr + 1 })   // Regal 3 voll, eine in Regal 2
-    expect(compactPlateSource(d)).toEqual([3, 1])
-    d.empty_plates = d.empty_plates.filter(k => !k.startsWith('3-'))
-    expect(compactPlateSource(d)).toEqual([2, 1])
   })
 })
 

@@ -2623,6 +2623,9 @@ async def _wait_for_plates(with_mag: bool) -> None:
     _halt("magazine_empty",
           "Magazin leer — Platten auffüllen, Zähler anpassen, dann fortsetzen"
           if with_mag else
+          "Die übrigen leeren Platten liegen dicht über einem Druck, der Greifer passt nicht darunter — "
+          "den Druck herausnehmen oder Platten in andere Fächer legen, dann fortsetzen"
+          if _rack_logic.marked_empty_plates(_rack_data()) else
           "Keine leeren Platten in den Fächern — einlegen und im Regal-Panel "
           "als bestückt markieren, dann fortsetzen", pause=True)
     await _wait_while_paused()
@@ -7009,6 +7012,9 @@ def _return_target(quiet: bool = False) -> tuple:
             return nein
         # Der Magnet senkt sich beim Lösen unter die Fachhöhe: darunter muss frei sein.
         if below in slots and _rack_logic._compact_state(here, rack, fach + 1, None) != "free":
+            return nein
+        if (_rack_logic._compact_state(here, rack, fach - 1, None) != "free"
+                and not start_checks.fits_under_plate(geom, rack, "store")):
             return nein
     elif _is_blocked_base(rack, fach, slots, float(here.get("slot_height_mm", 50)),
                           _slot_tolerance(data), _stacked_pct(data)):

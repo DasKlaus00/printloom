@@ -382,10 +382,6 @@ def nudge(g: dict, key: str, axis: str, delta: float, rack: int = 1, slot: int =
     if pos is None:
         raise CalibrationError(problem("not_taught", "error",
                                        "Dieser Punkt ist noch nicht eingemessen"))
-    if key == "store_release":
-        # Am untersten Fach hält die Fahrt bei Z 0 an; nachgestellt wird der gespeicherte Wert.
-        rest = motion.slot_position(g, rack, slot)[2]
-        pos["z"] = rest - motion._clean_compact_path(g.get("compact_path") or {})["store_release"]
     before = (g.get("calibrated") or {}).get(mark(g, key, rack, printer))
     out = teach(g, key, {**pos, axis: pos[axis] + delta}, rack, slot, printer, measured=False)
     if {**out, "calibrated": 0} == {**g, "calibrated": 0}:

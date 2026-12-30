@@ -864,7 +864,7 @@ function AutoFarm({ setCurrentPage } = {}) {
   }
 
   // Ohne Magazin: „hier liegt eine leere Platte" markieren/aufheben. Die Farm greift
-  // ihren Nachschub aus diesen Fächern (oberstes zuerst) und legt fertige Drucke
+  // ihren Nachschub aus diesen Fächern (welches zuerst, sagt das Backend) und legt fertige Drucke
   // NIE dorthin ab — sonst käme der Druck auf eine liegende Platte.
   const toggleEmptyPlate = async (slotId) => {
     const has = !!rackData?.slots?.[slotId]?.empty_plate

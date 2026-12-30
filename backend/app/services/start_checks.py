@@ -109,6 +109,33 @@ def structure_problems(geom: dict, ops: set, printer) -> list:
     return out
 
 
+PLATE_AND_AIR_MM = 4.0      # Plattenstärke samt Durchbiegung und Luft zur Platte darüber
+
+
+def fits_under_plate(geom: dict, rack: int, op: str) -> bool:
+    """Bleibt beim Holen oder Ablegen Luft, wenn im Fach darüber eine Platte liegt?"""
+    path = motion.compact_path(geom)
+    lift = motion._compact_lift(geom) if path is None else \
+        path["grab_out"] if op == "grab" else max(path["store_high"], path["store_in"])
+    return lift + PLATE_AND_AIR_MM <= _driven_pitch(geom, rack)
+
+
+def lift_problems(geom: dict, data: dict, ops: set = None) -> list:
+    """Geholt wird die unterste leere Platte, über ihr liegt die nächste. Ein zu großer Hub
+    drückte sie dagegen."""
+    if ops is not None and not ops & {"grab", "grab_magazine"}:
+        return []
+    out = []
+    for r in motion.real_racks(geom):
+        view = rack_logic.rack_cfg(data, r)
+        if not rack_logic.is_compact(view) or motion.content_of(geom, r) == rack_logic.CONTENT_PRINTS:
+            continue
+        if not fits_under_plate(geom, r, "grab"):
+            out.append(f"Regal {r}: Der Arm hebt beim Holen zu hoch an, die Platte stieße an die "
+                       "darüber (Kalibrierung, „Platte aufnehmen“)")
+    return out
+
+
 def rack_problems(geom: dict, data: dict, ops: set = None) -> list:
     """Verschieden gebaute Regale: Was die Achsprüfung nicht sehen kann. `ops`: was gefahren
     wird (None = auch Regale). Fahren Geräte-Makros, zählen unsere Regal-Werte nicht.
@@ -124,7 +151,7 @@ def rack_problems(geom: dict, data: dict, ops: set = None) -> list:
         # Regal-Datei und Geometrie werden nacheinander gespeichert: Bricht es dazwischen ab,
         # plante die Farm mit einem anderen Abstand, als der Arm fährt.
         wrong = next((p for r in motion.real_racks(geom) if (p := _pitch_problem(geom, data, r))), None)
-        return out or ([wrong] if wrong else [])
+        return out or ([wrong] if wrong else lift_problems(geom, data, ops))
     out = []
     if motion.gripper_motion(geom) != "magnet":
         out.append("Verschieden gebaute Regale gehen nur mit dem Magnet-Greifer")
@@ -147,7 +174,7 @@ def rack_problems(geom: dict, data: dict, ops: set = None) -> list:
         wrong = _pitch_problem(geom, data, r)
         if wrong:
             out.append(wrong)
-    return out
+    return out or lift_problems(geom, data, ops)
 
 
 def _driven_pitch(geom: dict, r: int) -> float:

@@ -126,7 +126,7 @@ export default function RackMix({ rackData, onSaved, onBack, onSame }) {
           <span className="block text-sm text-surface-300">{tr('Wie viele leere Platten hast du ins Kompakt-Regal gelegt?')}</span>
           <input type="number" min="0" inputMode="numeric" className="!w-24 text-sm" value={plates} onChange={e => setTyped(e.target.value)}
             aria-invalid={badPlates} />
-          <span className="block text-xs text-surface-500">{tr('Ab Fach 1 (oben), ohne Lücke. Die Farm holt immer die oberste.')}</span>
+          <span className="block text-xs text-surface-500">{tr('Ab Fach 1 (oben), ohne Lücke. Die Farm holt immer die unterste.')}</span>
           {badPlates && <span className="block text-xs text-amber-300">{tr('Bitte die Zahl eintragen, auch wenn es 0 ist.')}</span>}
         </label>
       )}

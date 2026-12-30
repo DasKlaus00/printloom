@@ -564,7 +564,7 @@ def place_empty_plates(data: dict, count: int) -> list:
     for r, s in order:
         if isinstance(slots.get(f"{r}-{s}"), dict):
             slots[f"{r}-{s}"]["empty_plate"] = False
-    covered = rack_logic.compact_covered(data)
+    covered = rack_logic.compact_covered(data, gap=1)
     marked = []
     for r, s in order:
         if len(marked) >= count:

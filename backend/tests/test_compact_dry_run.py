@@ -136,14 +136,14 @@ def abgelehnt(coro_oder_aufruf, code=409):
 # ── Ablauf ──────────────────────────────────────────────────────────────────
 def test_ganzer_lauf_bucht_regal_und_greifer(welt):
     plan = start()
-    assert (plan["source"], plan["target"], plan["step"]) == ("3-1", "1-1", 1)
+    assert (plan["source"], plan["target"], plan["step"]) == ("3-3", "1-1", 1)
     assert [s["op"] for s in plan["steps"]] == ["grab", "move_to_printer", "store"]
     assert welt.fahrten == []                       # der Start bewegt nichts
 
     assert weiter(1)["step"] == 2
-    assert arm() == ("empty", "3-1") and fach("3-1")["empty_plate"] is False
+    assert arm() == ("empty", "3-3") and fach("3-3")["empty_plate"] is False
     assert weiter(2)["step"] == 3
-    assert arm() == ("empty", "3-1")
+    assert arm() == ("empty", "3-3")
     ende = weiter(3)
     assert (ende["state"], ende["active"], ende["step"]) == ("done", False, None)
     assert arm() == ("none", "")
@@ -220,7 +220,7 @@ def test_zielfach_inzwischen_belegt(welt):
     with rack_store.edit() as data:
         data["slots"]["1-1"].update({"status": "locked"})
     assert "plan_changed" in codes(abgelehnt(lambda: weiter(3)))
-    assert len(welt.fahrten) == 2 and arm() == ("empty", "3-1")
+    assert len(welt.fahrten) == 2 and arm() == ("empty", "3-3")
 
 
 # ── Freigaben ───────────────────────────────────────────────────────────────
@@ -282,7 +282,7 @@ def test_stopp_mit_platte_behaelt_die_herkunft(welt):
     weiter(1)
     r = stopp()
     assert (r["state"], r["pending"]) == ("stopped", False)
-    assert arm() == ("empty", "3-1")
+    assert arm() == ("empty", "3-3")
     assert af._farm["error_class"] == "gripper_full"
     assert af._farm["recovery"]["arm"]["holding"] == "empty"
     assert af.motion_owner() is None
@@ -299,7 +299,7 @@ def test_stopp_waehrend_der_fahrt(welt):
     start()
     r = weiter(1)
     assert antworten[0]["pending"] is True
-    assert r["state"] == "stopped" and arm() == ("empty", "3-1")
+    assert r["state"] == "stopped" and arm() == ("empty", "3-3")
     assert len(welt.fahrten) == 1
 
 
@@ -313,7 +313,7 @@ def test_waehrend_der_fahrt_ist_der_greifer_auch_auf_platte_unbekannt(welt):
     welt.waehrend = waehrend
     start()
     weiter(1)
-    assert stand[0]["holding"] == "unknown" and stand[0]["from"] == "3-1"
+    assert stand[0]["holding"] == "unknown" and stand[0]["from"] == "3-3"
     with open(af.STATE_PATH, encoding="utf-8") as f:
         assert json.load(f)["arm"]["holding"] == "empty"
 
@@ -358,7 +358,7 @@ def test_notaus_sperre_vor_dem_senden_aendert_nichts(welt):
     weiter(2)
     welt.waehrend = waehrend
     abgelehnt(lambda: weiter(3))
-    assert arm() == ("empty", "3-1") and fach("1-1")["status"] == "free"
+    assert arm() == ("empty", "3-3") and fach("1-1")["status"] == "free"
     assert dry.status()["state"] == "aborted"
 
 
@@ -366,7 +366,7 @@ def test_notaus_bricht_den_wartenden_lauf_ab(welt):
     start()
     weiter(1)
     assert "dry_run" in af.halt_all("Notaus")
-    assert dry.status()["state"] == "aborted" and arm() == ("empty", "3-1")
+    assert dry.status()["state"] == "aborted" and arm() == ("empty", "3-3")
     assert af.motion_owner() is None
     abgelehnt(lambda: weiter(2))
 
@@ -381,7 +381,7 @@ def test_9_minuten_ohne_freigabe(welt, monkeypatch):
     jetzt[0] += 2
     assert af.motion_owner() is None
     assert dry.active() is False and dry.status()["state"] == "expired" and len(welt.fahrten) == 1
-    assert arm() == ("empty", "3-1") and af._farm["error_class"] == "gripper_full"
+    assert arm() == ("empty", "3-3") and af._farm["error_class"] == "gripper_full"
 
 
 # ── Über HTTP ───────────────────────────────────────────────────────────────
@@ -412,9 +412,11 @@ def test_nach_dem_stopp_wird_zuruecklegen_angeboten_und_faehrt(welt):
 
 
 def test_mit_platte_darunter_nur_der_handgriff(welt):
-    """Drei Platten ab Fach 1: Unter 3-1 liegt 3-2, dorthin legt der Arm nicht zurück."""
+    """Jemand legt inzwischen eine Platte unter das Quellfach: dorthin legt der Arm nicht zurück."""
     start()
     weiter(1)
+    with rack_store.edit() as data:
+        data["slots"]["3-4"]["empty_plate"] = True
     stopp()
     hilfe = af._error_help()
     assert hilfe["class"] == "gripper_full" and hilfe["note"]
@@ -490,8 +492,8 @@ def test_gescheitertes_greifen_nennt_das_quellfach(welt):
     start()
     abgelehnt(lambda: weiter(1), 502)
     s = stand()
-    assert s["hint"]["code"] == "check_source" and s["hint"]["params"] == ["3", "1"]
-    assert s["cleanup_slot"] is None and fach("3-1")["empty_plate"] is True
+    assert s["hint"]["code"] == "check_source" and s["hint"]["params"] == ["3", "3"]
+    assert s["cleanup_slot"] is None and fach("3-3")["empty_plate"] is True
 
 
 def test_ohne_ende_kein_hinweis(welt):
@@ -571,7 +573,7 @@ def test_ende_waehrend_der_referenzfahrt_greift_nicht(mr, wie):
     af._farm["needs_home"] = True
     abgelehnt(lambda: weiter(1))
     assert mr.arten().count("home") == 1 and "fahrt" not in mr.arten()
-    assert arm()[0] == "none" and fach("3-1")["empty_plate"] is True
+    assert arm()[0] == "none" and fach("3-3")["empty_plate"] is True
     assert dry.status()["active"] is False
 
 
@@ -610,7 +612,7 @@ def test_must_home_beim_greifen_referenziert_und_versucht_es_einmal_neu(mr):
                                  if "G1 " in script and len(mr.scripts) == 1 else None)
     start()
     assert weiter(1)["step"] == 2
-    assert mr.arten() == ["fahrt", "home", "fahrt"] and arm() == ("empty", "3-1")
+    assert mr.arten() == ["fahrt", "home", "fahrt"] and arm() == ("empty", "3-3")
 
 
 @pytest.mark.parametrize("schritt", [2, 3])
@@ -624,7 +626,7 @@ def test_must_home_mit_platte_bucht_zurueck(mr, schritt):
     fehler = abgelehnt(lambda: weiter(schritt))
     assert codes(fehler) == ["not_homed"]
     assert mr.arten() == ["fahrt", "tempo"] and "M220 S100" in mr.scripts[1]
-    assert arm() == ("empty", "3-1") and fach("1-1") == ziel
+    assert arm() == ("empty", "3-3") and fach("1-1") == ziel
     assert af._farm["needs_home"] is True and dry.status()["active"] is False
     assert af._farm["error_class"] == "gripper_full"
 
@@ -688,7 +690,7 @@ def test_zuruecksetzen_waehrend_des_trockenlaufs(welt, aufruf):
     start()
     weiter(1)
     fehler = abgelehnt(lambda: asyncio.run(aufruf()))
-    assert fehler.detail == dry.OWNER and arm() == ("empty", "3-1")
+    assert fehler.detail == dry.OWNER and arm() == ("empty", "3-3")
 
 
 @pytest.mark.parametrize("aufruf", [
@@ -770,5 +772,5 @@ def test_abgebrochene_anfrage_behauptet_nichts(welt):
 
     asyncio.run(ablauf())
     assert arm()[0] == "unknown" and af._farm["needs_home"] is True
-    assert dry.status()["state"] == "failed" and fach("3-1")["empty_plate"] is True
+    assert dry.status()["state"] == "failed" and fach("3-3")["empty_plate"] is True
 

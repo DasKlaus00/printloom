@@ -404,12 +404,21 @@ def test_wegfallendes_regal_nimmt_seine_fachkorrektur_mit():
     assert n["slot_trim"] == {} and g["slot_trim"]
 
 
-@pytest.mark.parametrize("oben, tief", [(358.9, 0.0), (362, 2.0), (355, -5.0)])
-def test_unterstes_fach_loest_nicht_unter_dem_endschalter(oben, tief):
-    """Fach 23 auf Z 6,9: 8 mm darunter gäbe es nicht, 5 mm wie beim Holen reichen."""
+@pytest.mark.parametrize("oben, tief, ablegen, holen", [
+    (358.9, -1.1, False, True),      # Fach 23 auf Z 6,9: zum Lösen 8 mm tiefer, zum Holen nur 5 mm
+    (360, 0.0, True, True), (355, -5.0, False, False)])
+def test_unterstes_fach_wird_nie_gekuerzt_angefahren(oben, tief, ablegen, holen):
+    """Gekürzt auf Z 0 löste der Magnet nicht: Reicht der Weg nicht, wird vor der Fahrt abgelehnt."""
     g = cal.teach({**taught(), "compact_entry_mm": 250}, "rack", {"x": 50, "y": 340, "z": oben}, rack=1, slot=1)
     w = {p["id"]: p for p in motion.compact_waypoints(g, "store", 1, 23)}
     assert w["release"]["z"] == pytest.approx(tief)
+    motion.build_op(g, "store", 1, 22)
+    for op, geht in (("store", ablegen), ("grab", holen)):
+        if geht:
+            motion.build_op(g, op, 1, 23)
+        else:
+            with pytest.raises(ValueError, match="unter den Endschalter"):
+                motion.build_op(g, op, 1, 23)
 
 
 def test_zuruck_ohne_absenken_ausserhalb_des_fachs():

@@ -1511,7 +1511,6 @@ const EN_STRINGS = {
   'Wie viele leere Platten hast du eingelegt?': 'How many empty plates did you load?',
   'Mehr Platten als Fächer': 'More plates than slots',
   'keine': 'none',
-  'Lege die leeren Platten ab Fach 1 (oben) in das letzte Regal, ohne Lücke. Die Farm holt immer die oberste. Zwischen einem fertigen Druck und einer leeren Platte lässt sie ein Fach frei.': 'Load the empty plates into the last rack starting at slot 1 (top), without gaps. The farm always takes the top one. Between a finished print and an empty plate it leaves one slot free.',
   '✓ Regal {0}, Fach 1: X {1} · Y {2} · Z {3}': '✓ Rack {0}, slot 1: X {1} · Y {2} · Z {3}',
   'Gemessener Fachabstand {0} mm ist unplausibel — erst Fach 1 (oben) einmessen.': 'Measured slot pitch {0} mm is implausible — calibrate slot 1 (top) first.',
   '✓ Fachabstand gemessen: {0} mm': '✓ Slot pitch measured: {0} mm',
@@ -1547,7 +1546,6 @@ const EN_STRINGS = {
   'Erst die Fächer je Regal auf {0} setzen (Schritt „Regal“).': 'First set the slots per rack to {0} (“Rack” step).',
   'Vor Fach 1 (oben).': 'In front of slot 1 (top).',
   'Erst holen, dann ablegen. Die Farm-Buchhaltung ändert sich dabei nicht — lege die Platte danach von Hand zurück.': 'Grab first, then store. The farm\'s bookkeeping does not change — put the plate back by hand afterwards.',
-  'Der Arm holt die oberste leere Platte aus Regal {0} Fach {1}.': 'The arm takes the top empty plate from rack {0} slot {1}.',
   'Leere Platte holen (Regal {0} · Fach {1})': 'Grab empty plate (rack {0} · slot {1})',
   'Keine leere Platte eingetragen': 'No empty plate entered',
   'Der Arm legt die Platte im Greifer in Regal 1 Fach {0} ab (Vorderkante an den Eingang, dann hineinschieben).': 'The arm stores the plate in the gripper in rack 1 slot {0} (front edge to the entrance, then push in).',
@@ -2935,7 +2933,6 @@ const EN_STRINGS = {
   "Maße: {0} Fächer, {1} mm": "Dimensions: {0} slots, {1} mm",
   "Stell für jedes Regal ein, wie es gebaut ist und was darin liegt. Die Farm holt leere Platten zuerst aus dem Kompakt-Regal, dann aus dem Magazin.": "Set for each rack how it is built and what is in it. The farm takes empty plates from the compact rack first, then from the magazine.",
   "Wie viele leere Platten hast du ins Kompakt-Regal gelegt?": "How many empty plates did you put into the compact rack?",
-  "Ab Fach 1 (oben), ohne Lücke. Die Farm holt immer die oberste.": "Starting at slot 1 (top), without gaps. The farm always takes the topmost one.",
   "Verschieden gebaute Regale gehen nur mit dem Magnet-Greifer. Wähle ihn im Schritt „Komponenten“ und übernimm ihn dort.": "Racks of different types only work with the magnetic gripper. Choose it in the “Components” step and apply it there.",
   "Verschieden gebaute Regale gehen nur mit dem Magnet-Greifer.": "Racks of different types only work with the magnetic gripper.",
   "Verschieden gebaute Regale gehen nur mit dem Magnet-Greifer": "Racks of different types only work with the magnetic gripper",
@@ -3107,6 +3104,9 @@ const EN_STRINGS = {
   "Drucker kennt die Lage des Betts nicht": "Printer does not know the position of its bed",
   "Der Drucker war aus, während der Druck auf dem Bett stand. Es fährt nichts. Den Druck von Hand herausnehmen, dann bestätigen und fortsetzen.": "The printer was off while the print was on the bed. Nothing moves. Take the print out by hand, then confirm and resume.",
   "Der Drucker war aus und weiß nicht mehr, wo sein Bett steht — den Druck von Hand herausnehmen": "The printer was off and no longer knows where its bed is — take the print out by hand",
+  "Lege die leeren Platten ab Fach 1 (oben) in das letzte Regal, ohne Lücke. Die Farm holt immer die unterste. Zwischen einem fertigen Druck und einer leeren Platte lässt sie ein Fach frei.": "Load the empty plates into the last rack starting at slot 1 (top), without gaps. The farm always takes the lowest one. Between a finished print and an empty plate it leaves one slot free.",
+  "Ab Fach 1 (oben), ohne Lücke. Die Farm holt immer die unterste.": "Starting at slot 1 (top), without gaps. The farm always takes the lowest one.",
+  "Der Arm holt die unterste leere Platte aus Regal {0} Fach {1}.": "The arm takes the lowest empty plate from rack {0} slot {1}.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

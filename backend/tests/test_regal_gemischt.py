@@ -58,7 +58,7 @@ def test_sicht_auf_ein_regal_beantwortet_kein_anderes(anlage):
 
 # ── Leere Platten ───────────────────────────────────────────────────────────
 
-def test_erst_kompakt_von_oben_dann_das_magazin(anlage):
+def test_erst_kompakt_von_unten_dann_das_magazin(anlage):
     assert rl.empty_plate_count(anlage) == 22
     griffe = []
     while rl.empty_plate_count(anlage):
@@ -70,7 +70,7 @@ def test_erst_kompakt_von_oben_dann_das_magazin(anlage):
         else:
             assert not rl.source_is_magazine(anlage, r, s)
             anlage["slots"][f"{r}-{s}"]["empty_plate"] = False
-    assert griffe == [(3, s, False) for s in range(1, 19)] + [(1, 7, True)] * 4
+    assert griffe == [(3, s, False) for s in range(18, 0, -1)] + [(1, 7, True)] * 4
     assert rl.plate_source(anlage) == (1, 7, True)       # leer: neutral, der Bestand entscheidet
 
 
@@ -113,7 +113,8 @@ def test_regal_1_voll_dann_ist_schluss(anlage):
 
 def test_je_regal_gelten_die_regeln_seiner_bauart(anlage):
     setze(anlage, r1={"content": "empty"}, r3={**KOMPAKT, "content": "both"})
-    assert rl.store_slot(anlage, 8) is None          # oben liegen die leeren Platten
+    assert rl.store_slot(anlage, 8) == "3-20"        # unter den leeren Platten, 19 bleibt frei
+    assert rl.store_slot(anlage, 0) is None
     for s in range(1, 19):
         anlage["slots"][f"3-{s}"]["empty_plate"] = False
     assert rl.store_slot(anlage, 170) == "3-1"       # oben offen

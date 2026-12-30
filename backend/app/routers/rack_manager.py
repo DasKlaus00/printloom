@@ -69,6 +69,13 @@ def _rack_view(data: dict, r: int) -> dict:
     return out
 
 
+def _next_plate(data: dict) -> list | None:
+    if rack_logic.empty_plate_count(data) <= 0:
+        return None
+    rack, slot, magazine = rack_logic.plate_source(data)
+    return None if magazine else [rack, slot]
+
+
 @router.get("/")
 def get_all():
     data = rack_store.load()
@@ -100,7 +107,7 @@ def get_all():
         "stack_slot":         data.get("stack_slot", rack_store.DEFAULT_MAGAZINE_SLOT),
         "magazine_slot":      data["magazine_slot"],
         "magazine_counts":    mag_counts,
-        "magazine_count":     rack_logic.empty_plate_count(data) if mixed
+        "magazine_count":     rack_logic.empty_plate_count(data) if mixed or rack_logic.is_compact(shared)
                               else len(empty_plates) if no_mag else max(0, sum(mag_counts)),
         # Fest konfigurierte Sollwerte + deren Summe (Badge-Nenner „X / magazine_total").
         "magazine_defaults":  mag_defs,
@@ -108,6 +115,8 @@ def get_all():
                               else (nr * spr) if no_mag else max(0, sum(mag_defs)),
         # Ohne Magazin: welche Fächer halten eine leere Platte (Markierung des Nutzers).
         "empty_plates":       empty_plates,
+        # Aus welchem Fach der Arm die nächste holt (None: keine einzeln liegende da)
+        "next_plate":         _next_plate(data),
         "max_plates":         data.get("max_plates", 4),
         # Bauart (seit v1.1.80) und die Kompakt-Werte; siehe rack_logic „Kompakt-Regal".
         "rack_type":          data.get("rack_type") or "standard",
@@ -125,7 +134,7 @@ def get_all():
 @router.post("/compact/empty-plates")
 def compact_empty_plates(body: Optional[dict] = None):
     """Kompakt-Regal: „Ich habe N leere Platten eingelegt" → die Fächer in der festen
-    Reihenfolge markieren (letztes Regal von unten, dann das davor). Nicht während
+    Reihenfolge markieren (letztes Regal ab Fach 1, dann das davor). Nicht während
     Farm oder Stresstest: Die Farm greift gerade nach genau diesen Marken."""
     from app.routers import autofarm
     autofarm.ensure_idle("Auto Farm oder Stresstest läuft — leere Platten erst nach dem Stopp eintragen")

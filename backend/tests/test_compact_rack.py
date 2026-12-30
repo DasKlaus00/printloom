@@ -106,12 +106,14 @@ def test_neu_eintragen_ersetzt_die_alten_marken():
     assert rack_logic.empty_plate_count(data) == 5
 
 
-def test_gegriffen_wird_die_oberste_leere_platte_aus_regal_3():
+def test_gegriffen_wird_die_unterste_leere_platte_aus_regal_3():
     data = kompakt()
     rack_store.place_empty_plates(data, 30)          # Regal 3 voll, Regal 2 Fächer 1–6
-    assert rack_logic.plate_source(data) == (3, 1, False)     # Fach 1 = oben
-    data["slots"]["3-1"]["empty_plate"] = False       # gegriffen
-    assert rack_logic.plate_source(data) == (3, 2, False)
+    griffe = []
+    while (quelle := rack_logic.compact_plate_source(data)):
+        griffe.append(quelle)
+        data["slots"]["{}-{}".format(*quelle)]["empty_plate"] = False
+    assert griffe == [(3, f) for f in range(24, 0, -1)] + [(2, f) for f in range(6, 0, -1)]
 
 
 # ── Ablage ──────────────────────────────────────────────────────────────────
@@ -153,9 +155,34 @@ def test_oben_zu_muss_der_erste_druck_in_die_faecher_passen():
     assert rack_logic.compact_store_slot(data, 30) == "1-3"    # 1–3 frei, ragt nicht hinaus
 
 
-def test_solange_oben_leere_platten_liegen_kein_druck_darunter():
+def test_unter_die_leeren_platten_mit_einem_freien_fach():
     data = kompakt(nr=1, platten=20)          # ein Regal: Fächer 1–20 (oben) leer belegt
-    assert rack_logic.compact_store_slot(data, 8) is None
+    assert rack_logic.compact_store_slot(data, 8) == "1-22"       # Fach 21 bleibt frei
+    assert rack_logic.compact_store_slot(data, 24) == "1-23"      # zwei Fächer hoch: 22 und 23
+    assert rack_logic.compact_store_slot(data, 40) == "1-24"
+    assert rack_logic.compact_store_slot(data, 41) is None
+    assert rack_logic.compact_store_slot(data, 0) is None         # Höhe unbekannt: nie darunter
+    assert rack_logic.compact_store_slot(data, None) is None
+
+
+def test_druck_unter_leeren_platten_greifen_naechster_druck_und_nachlegen():
+    data = kompakt(nr=1, platten=12)
+    assert rack_logic.compact_store_slot(data, 24) == "1-15"      # frei: 13, der Druck braucht 14 und 15
+    ablegen(data, "1-15", 24)
+    assert rack_logic.compact_plate_source(data) == (1, 12)
+    data["slots"]["1-12"]["empty_plate"] = False
+    assert rack_logic.compact_store_slot(data, 8) == "1-16"       # weiter unter dem letzten Druck
+    ablegen(data, "1-16", 8)
+    # Nachlegen: 14 ist vom Druck belegt, 13 bleibt als Luft für den Greifer frei.
+    assert rack_store.place_empty_plates(data, 12) == [f"1-{f}" for f in range(1, 13)]
+    assert rack_logic.compact_plate_source(data) == (1, 12)
+
+
+def test_platte_dicht_ueber_einem_druck_holt_er_nicht():
+    data = kompakt(nr=1, platten=5)
+    ablegen(data, "1-6", 8)                   # von Hand direkt unter die leere Platte in Fach 5
+    assert rack_logic.compact_plate_source(data) == (1, 4)
+    assert rack_logic.empty_plate_count(data) == 4
 
 
 def test_zwischen_druck_und_leerer_platte_bleibt_ein_fach_frei():
@@ -166,7 +193,9 @@ def test_zwischen_druck_und_leerer_platte_bleibt_ein_fach_frei():
         assert rack_logic.compact_store_slot(data, 8) == f"1-{f}"
         ablegen(data, f"1-{f}", 8)
     # … bis Fach 17: Fach 18 läge direkt über der leeren Platte in Fach 19.
-    assert rack_logic.compact_store_slot(data, 8) is None
+    # Weiter geht es unter den leeren Platten, wieder mit einem freien Fach.
+    assert rack_logic.compact_store_slot(data, 8) == "1-22"
+    assert rack_logic.compact_store_slot(data, 0) is None
 
 
 def test_nie_auf_eine_leere_platte():
@@ -369,7 +398,7 @@ def test_oben_zu_hoechster_druck_je_fachzahl(spr):
 @pytest.mark.parametrize("spr", FACHZAHLEN)
 def test_plattenquelle_je_fachzahl(spr):
     data = kompakt(spr=spr, platten=spr + 1)          # Regal 3 voll, eine in Regal 2
-    assert rack_logic.plate_source(data) == (3, 1, False)
+    assert rack_logic.plate_source(data) == (3, spr, False)
     for fach in range(1, spr + 1):
         data["slots"][f"3-{fach}"]["empty_plate"] = False
     assert rack_logic.plate_source(data) == (2, 1, False)

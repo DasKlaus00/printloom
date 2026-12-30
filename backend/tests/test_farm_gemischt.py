@@ -75,7 +75,7 @@ def test_19_drucke_erst_kompakt_dann_magazin(farm, schritt):
             await ende(c)
     lauf(ablauf())
     assert farm.verstoesse == [] and len(farm.starts) == 19
-    assert griffe(farm) == [f"rack 3 slot {f}" for f in range(1, 19)] + ["rack 1 slot 7"]
+    assert griffe(farm) == [f"rack 3 slot {f}" for f in range(18, 0, -1)] + ["rack 1 slot 7"]
     data = rack_store.load()
     assert data["magazine_counts"] == [3, 0, 0] and farm.magazin == {1: 3}
     assert not any(s["empty_plate"] for s in data["slots"].values())
