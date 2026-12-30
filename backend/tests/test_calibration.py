@@ -584,7 +584,8 @@ async def test_ablegen_in_schritten_gilt_erst_nach_dem_letzten(anlage, monkeypat
     g, kinds = control._load_geometry(), []
     if not motion.is_compact(g):
         pytest.skip("nur Kompakt-Regal")
-    ids = ["carry", "drop", "leave"]
+    ids, gesperrt = ["carry", "drop", "leave"], []
+    monkeypatch.setattr(autofarm, "hand_store", gesperrt.append)
     monkeypatch.setattr(cal, "step_script", lambda *a: ("G1 Y10", {"id": ids[a[4]]}))
 
     async def senden(db, script, kind=None, *_rest):
@@ -593,6 +594,7 @@ async def test_ablegen_in_schritten_gilt_erst_nach_dem_letzten(anlage, monkeypat
     monkeypatch.setattr(control, "_send_script", senden)
     for i in range(3):
         await api.step({"op": "store", "index": i, "rack": 1, "slot": 1}, None)
+    assert gesperrt == [["1-1"], ["1-1"]]           # schon, sobald die Platte ins Fach ragt
     await api.step({"op": "grab", "index": 0, "rack": 1, "slot": 1}, None)
     assert kinds == [None, None, "store", "grab"]
 

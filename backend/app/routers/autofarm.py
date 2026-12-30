@@ -4097,6 +4097,11 @@ def hand_plate(kinds, done: bool = False) -> None:
     kinds = [k for k in kinds if k in greift | legt]
     if not done and greift & set(kinds):
         set_hand_plate(True)
+        if ("eject" in kinds and _farm.get("bed") in ("printing", "printed")
+                and (_farm.get("arm") or {}).get("holding", "none") == "none"):
+            # Der Druck kommt aus dem Drucker an den Greifer: Bestätigt jemand danach das Bett
+            # als leer, wüsste sonst niemand mehr von ihm.
+            _set_arm("unknown", "", (_farm.get("_bed_load") or {}).get("job"))
     elif done and kinds and kinds[-1] in legt:       # die Reihenfolge im G-code entscheidet
         set_hand_plate(False)
 
@@ -4106,16 +4111,26 @@ def hand_store(slots) -> None:
     Zielfach gesperrt. Die Farm weiß nichts von der Ablage und hielte es später für frei, ob
     nach einem Absturz, einem Stopp oder in der Pause. Beim Einmessen mit leeren Platten
     ändert sich nichts. `slots` leer: Ziel unbekannt, dann die reservierten Fächer."""
-    if ((_farm.get("arm") or {}).get("holding", "none") not in ("printed", "unknown")
-            and _farm.get("bed") not in ("printing", "printed")):
+    if (_farm.get("arm") or {}).get("holding", "none") not in ("printed", "unknown"):
         return
     if not slots:
         return _lock_reserved_slots()
-    faecher = (_rack_data() or {}).get("slots") or {}
+    # Unlesbar heißt hier: gar nicht erst fahren (503), statt ohne Sperre abzulegen.
+    faecher = (rack_store.load() if rack_store.exists() else {}).get("slots") or {}
     for slot in slots:
         fach = faecher.get(slot)
         if fach and fach.get("status") not in ("done", "locked", "occupied"):
-            _lock_hand_slot(slot, fach.get("object_height_mm"))
+            _lock_hand_slot(slot, max(float(fach.get("object_height_mm") or 0.0), _hand_print_height()))
+
+
+def _hand_print_height() -> float:
+    """Wie hoch kann der Druck am Greifer sein? Er ragt in die Fächer darüber. Unbekannt ist
+    nicht null: dann so hoch, wie der Arm höchstens holt."""
+    job_id = (_farm.get("arm") or {}).get("job_id")
+    job = next((j for j in _farm.get("jobs") or [] if j.get("id") == job_id), None) if job_id else None
+    mm = max(_print_height(job), float((_farm.get("_bed_load") or {}).get("mm") or 0.0),
+             float((_farm.get("bed_print") or {}).get("height_mm") or 0.0))
+    return mm if mm > 0 else end_limit_mm()
 
 
 def _lock_hand_slot(slot: str, height_mm=None) -> None:
