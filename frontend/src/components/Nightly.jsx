@@ -8,6 +8,7 @@ import { systemService } from '../services/api'
 import { apiError } from '../services/apiError'
 import { locale, useLanguage } from '../services/i18n'
 import { isSubscribed } from '../services/push'
+import { reloadAfterRestore, restoreNotes } from '../services/restoreNotes'
 import { pushToast } from '../services/toast'
 
 const SHOWN = 5
@@ -19,6 +20,7 @@ export default function Nightly() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [all, setAll] = useState(false)
+  const [restored, setRestored] = useState(null)      // Hinweise nach dem Zurückholen; die Seite lädt gleich neu
   const [here, setHere] = useState(true)          // bekommt dieses Gerät Meldungen?
 
   const load = useCallback(() => systemService.getNightly()
@@ -30,6 +32,14 @@ export default function Nightly() {
     try { const r = await call(); setData(d => ({ ...d, ...r.data })); if (ok) pushToast(ok, 'success') }
     catch (e) { pushToast(apiError(e), 'error'); load() }
     finally { setBusy(false) }
+  }
+  const restore = async (name) => {
+    setBusy(true)                                      // bleibt gesperrt, bis die Seite neu lädt
+    try {
+      const notes = restoreNotes((await systemService.restoreSaved(name)).data)
+      setRestored(notes)
+      reloadAfterRestore(notes)
+    } catch (e) { pushToast(apiError(e), 'error'); setBusy(false); load() }
   }
   const save = (body) => run(() => systemService.saveNightly(body))
 
@@ -60,14 +70,21 @@ export default function Nightly() {
           </label>
           <BusyButton busy={busy} className="btn btn-secondary btn-sm" onClick={() => run(systemService.backupNow, tr('Gesichert'))}>{tr('Jetzt sichern')}</BusyButton>
         </div>
+        {restored && (
+          <div role="status" className="space-y-1 text-sm text-surface-200">
+            <p>{tr('Zurückgeholt. Der Stand davor ist als eigene Sicherung gespeichert.')} {tr('Die Seite lädt gleich neu.')}</p>
+            {restored.map(n => <p key={n} className="text-amber-300">{n}</p>)}
+          </div>
+        )}
         {!data.backups.length ? <p className="text-sm text-surface-400">{tr('Noch keine Sicherung vorhanden.')}</p> : (
           <ul className="divide-y divide-line border-y border-line">
             {list.map(b => (
               <li key={b.name} className="flex flex-wrap items-center gap-2 py-2">
                 <span className="basis-full sm:basis-0 sm:flex-1 text-sm text-surface-200">{when(b.saved_at)}
-                  {b.before_restore && <span className="block text-xs text-surface-400">{tr('Stand vor dem Zurückholen')}</span>}</span>
+                  {b.before_restore && <span className="block text-xs text-surface-400">{tr('Stand vor dem Zurückholen')}</span>}
+                  {b.by_hand && <span className="block text-xs text-surface-400">{tr('Von Hand gesichert')}</span>}</span>
                 <a className="btn btn-ghost btn-sm" href={systemService.savedBackupUrl(b.name)} download aria-label={tr('Sicherung vom {0} herunterladen', when(b.saved_at))}>{tr('Herunterladen')}</a>
-                <HoldButton disabled={busy} targetKey={b.name} onConfirm={() => run(() => systemService.restoreSaved(b.name), tr('Zurückgeholt. Der Stand davor ist als eigene Sicherung gespeichert.'))}
+                <HoldButton disabled={busy} targetKey={b.name} onConfirm={() => restore(b.name)}
                   hint={tr('Einstellungen, Positionen und Abläufe werden durch diesen Stand ersetzt. Fachbelegung und Warteschlange bleiben. Vorher wird der jetzige Stand gesichert.')}>{tr('Zurückholen')}</HoldButton>
               </li>
             ))}

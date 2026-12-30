@@ -101,6 +101,16 @@ def _assert_idle() -> None:
         raise HTTPException(409, grund)
 
 
+def _assert_gripper_empty() -> None:
+    from app.routers import autofarm
+    grund = autofarm.motion_owner(include_paused=True)
+    if grund:
+        raise HTTPException(409, grund)
+    if (autofarm._farm.get("arm") or {}).get("holding", "none") != "none":
+        raise HTTPException(409, "Am Greifer hängt eine Platte oder es ist unklar, ob er leer ist. "
+                                 "Erst auf der Auto-Farm-Seite klären, dann testen.")
+
+
 async def _run(db: Session, script: str) -> bool:
     _script, running = await control._send_script(db, script)
     return running
@@ -113,10 +123,15 @@ async def get_calibration(rack: int = 1, slot: int = 1):
 
 @router.post("/goto")
 async def goto(request: dict, db: Session = Depends(get_db)):
-    """Punkt anfahren. Body: {key, rack?, slot?, printer?, inside?}"""
+    """Punkt anfahren. Body: {key, rack?, slot?, printer?, inside?, empty?}
+
+    `empty`: nur mit leerem Greifer (Schnelltest). Der Halt vor dem Regal ist für den leeren
+    Arm bemessen; eine Platte daran steckte schon im Fach."""
     key, w = str(request.get("key") or ""), _where(request)
     if key not in cal.KEYS:
         raise HTTPException(400, "Unbekannter Messpunkt")
+    if request.get("empty") is True:
+        _assert_gripper_empty()
     g = control._load_geometry()
     pos = await _arm_position(db)
     try:
@@ -132,6 +147,8 @@ async def goto(request: dict, db: Session = Depends(get_db)):
         script = "\n".join([*cal.HEAD, *cal.leave_slot(g, pos), script])
     except cal.CalibrationError as e:
         raise _refuse(e.problem)
+    if request.get("empty") is True:
+        _assert_gripper_empty()          # während der Abfragen kann sich das geändert haben
     running = await _run(db, script)
     return {"success": True, "script": script, "running": running}
 

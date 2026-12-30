@@ -3046,6 +3046,8 @@ const EN_STRINGS = {
   "{0}: Der Abstand muss zwischen 1 und {1} liegen": "{0}: the interval must be between 1 and {1}",
   "{0} Drucke, {1} Arbeit. Wann alles fertig ist, hängt von den Hinweisen unten ab.": "{0} prints, {1} of work. When everything is done depends on the notes below.",
   "Der Name enthält ein ungültiges Zeichen": "The name contains an invalid character",
+  "Von Hand gesichert": "Saved by hand",
+  "Am Greifer hängt eine Platte oder es ist unklar, ob er leer ist. Erst auf der Auto-Farm-Seite klären, dann testen.": "There is a plate on the gripper, or it is unclear whether it is empty. Sort that out on the Auto Farm page first, then test.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react'
 import { apiError } from '../services/apiError'
 import { controlService, rackManagerService } from '../services/api'
 import { patchGeometry } from '../services/geometryClient'
+import { rackMeasured } from '../services/geometryDraft'
 import { useLanguage } from '../services/i18n'
 import HoldButton from './HoldButton'
 import GlideTabs from './GlideTabs'
@@ -288,7 +289,7 @@ export function CompactRackMeasure() {
     for (let r = 1; r <= nr; r++) {
       rg[r] = { ...(rg[r] || {}), y_engage: pos.y, first_z: pos.z, ...(r === m ? { x: pos.x } : {}) }
     }
-    return { ...g, rack_geo: rg }
+    return rackMeasured({ ...g, rack_geo: rg }, m)
   }, 'top', tr('✓ Regal {0}, Fach 1: X {1} · Y {2} · Z {3}', m, pos.x, pos.y, pos.z))
 
   // ② Unterstes Fach → echter Fachabstand aus zwei gemessenen Höhen. Fach 1 liegt
@@ -327,7 +328,9 @@ export function CompactRackMeasure() {
   const applyX = (r) => (pos) => patch(g => {
     const rg = { ...(g.rack_geo || {}) }
     rg[r] = { ...(rg[r] || {}), x: pos.x }
-    return { ...g, rack_geo: rg }
+    // Höhe und Y kommen vom Mess-Regal: Erst wenn das gemessen ist, ist es auch dieses.
+    const next = { ...g, rack_geo: rg }
+    return (g.remeasure || []).includes(m) ? next : rackMeasured(next, r)
   }, `x${r}`, tr('✓ Regal {0}: X {1}', r, pos.x))
 
   const home = async () => {

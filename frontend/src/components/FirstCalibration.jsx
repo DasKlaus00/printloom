@@ -3,6 +3,7 @@ import HoldButton from './HoldButton'
 import { apiError } from '../services/apiError'
 import { calibrationService, controlService } from '../services/api'
 import { patchGeometry as patchGeometryRev } from '../services/geometryClient'
+import { rackMeasured } from '../services/geometryDraft'
 import { useLanguage } from '../services/i18n'
 import { SLOT_Z_EXTRA } from '../services/hardware'
 import TeachIn from './TeachIn'
@@ -96,7 +97,7 @@ export default function FirstCalibration({ numRacks = 1, magazineSlot = 7, onDon
     await patchGeometry(g => {
       const rg = { ...(g.rack_geo || {}) }
       rg['1'] = { ...(rg['1'] || {}), x: num(pos.x), y_engage: num(pos.y), first_z: num(pos.z) }
-      return { ...g, rack_geo: rg }
+      return rackMeasured({ ...g, rack_geo: rg }, 1)
     })
     finish('rack1', 'ok')
   }

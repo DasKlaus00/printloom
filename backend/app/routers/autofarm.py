@@ -697,24 +697,44 @@ def _photo_of_error() -> None:
     erste: Danach räumt die Farm womöglich schon auf."""
     device_id, job_id = _farm.get("bambu_id"), _farm.get("current_job_id")
     photos = _farm.setdefault("_error_photos", {})
-    if not device_id or job_id in photos:
+    # Schon eines, aber es ging inzwischen weiter und das hier ist ein neuer Fehler: ein Bild
+    # nur für die Meldung. Beim Druck bleibt das erste.
+    again = photos.get(job_id) is not None and _farm.get("error") and not _farm.get("error_photo")
+    if not device_id or (job_id in photos and not again) or _farm.get("_card_photo"):
         return
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return
-    photos[job_id] = None                       # vergeben, das Bild kommt gleich
-    task = loop.create_task(_take_error_photo(device_id, job_id, photos))
+    if again:
+        _farm["_card_photo"] = True
+        task = loop.create_task(_take_card_photo(device_id))
+    else:
+        photos[job_id] = None                   # vergeben, das Bild kommt gleich
+        task = loop.create_task(_take_error_photo(device_id, job_id, photos))
     _side_tasks.add(task)
     task.add_done_callback(_side_tasks.discard)
 
 
-async def _take_error_photo(device_id: int, job_id, photos: dict) -> None:
+async def _error_snapshot(device_id: int) -> Optional[str]:
     try:
-        name = await asyncio.wait_for(capture_snapshot(device_id, prefix="err"), 20)
+        return await asyncio.wait_for(capture_snapshot(device_id, prefix="err"), 20)
     except Exception as e:                      # auch das Zeitlimit: dann eben ohne Bild
         logger.info(f"No photo of the error: {type(e).__name__}")
-        name = None
+        return None
+
+
+async def _take_card_photo(device_id: int) -> None:
+    try:
+        name = await _error_snapshot(device_id)
+        if name and _farm.get("error"):
+            _farm["error_photo"] = name
+    finally:
+        _farm["_card_photo"] = False
+
+
+async def _take_error_photo(device_id: int, job_id, photos: dict) -> None:
+    name = await _error_snapshot(device_id)
     if not name:
         if photos.get(job_id, "") is None:
             photos.pop(job_id)                  # der nächste Fehler versucht es wieder
@@ -3842,7 +3862,7 @@ def _assert_drivable(bambu_id, seq_data: dict) -> Optional[str]:
         geom = _load_farm_geometry()
         printer = _farm_printer_of(_motion.printer_list(geom), bambu_id)
         ops = start_checks.driven_ops(steps_new + steps_next, geom, printer, _macro_kind)
-        problems = start_checks.rack_problems(geom, rack_store.load())
+        problems = start_checks.rack_problems(geom, rack_store.load(), ops)
         if ops and not problems:
             # Erst die echten Fahrten: Sie benennen auch eine Bewegung, die sich gar
             # nicht erzeugen lässt; die Strukturprüfung ergänzt, was keine Achse zeigt.
@@ -6106,6 +6126,7 @@ async def _start_farm(req: StartRequest, adopt=None):
         "bambu_id":        req.bambu_id,   # für Pause/Resume/Stop-Befehle an den X1C
         "error":           None,
         "error_class":     None,
+        "error_photo":     None,
         "stop_reason":     None,
         "current_job_id":  None,
         "current_job_idx": -1,
@@ -6913,6 +6934,7 @@ async def force_reset():
         "start_countdown":  0,
         "error":            None,
         "error_class":      None,
+        "error_photo":      None,
         "stop_reason":      None,
         "current_job_id":   None,
         "current_job_idx":  -1,

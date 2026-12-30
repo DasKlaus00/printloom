@@ -1479,7 +1479,7 @@ def put_nightly(body: NightlyIn):
 def backup_now():
     from app.routers import autofarm
     from app.services import nightly
-    nightly.write_backup(autofarm._now_in_tz(autofarm._user_tz()))
+    nightly.write_backup(autofarm._now_in_tz(autofarm._user_tz()), nightly.BY_HAND)
     return _nightly_view()
 
 
@@ -1508,7 +1508,7 @@ async def restore_saved_backup(name: str):
     data = await asyncio.to_thread(_saved_backup, name)
     with _Wartung("Backup wird eingespielt"):
         before = await asyncio.to_thread(
-            nightly.write_backup, autofarm._now_in_tz(autofarm._user_tz()), True)
+            nightly.write_backup, autofarm._now_in_tz(autofarm._user_tz()), nightly.BEFORE)
         result = await _import_backup(data, exact=True)
     logger.info(f"Automatic backup {name} restored, previous state: {before}")
     return {**result, "before": before, **_nightly_view()}

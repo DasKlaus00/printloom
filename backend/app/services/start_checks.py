@@ -109,12 +109,15 @@ def structure_problems(geom: dict, ops: set, printer) -> list:
     return out
 
 
-def rack_problems(geom: dict, data: dict) -> list:
-    """Verschieden gebaute Regale: Was die Achsprüfung nicht sehen kann.
+def rack_problems(geom: dict, data: dict, ops: set = None) -> list:
+    """Verschieden gebaute Regale: Was die Achsprüfung nicht sehen kann. `ops`: was gefahren
+    wird (None = auch Regale). Fahren Geräte-Makros, zählen unsere Regal-Werte nicht.
 
     Eine Verwechslung der Bauart bleibt oft innerhalb der Achsen (eine Original-Ablage fährt
     am Kompakt-Regal zwei Platten zu hoch ein). Darum muss hier alles belegt sein."""
     if not rack_logic.is_mixed(data):
+        if ops is not None and not ops & {"grab", "grab_magazine", "store"}:
+            return []
         # Auch lauter gleiche Regale: Nach einem Umbau gelten die alten Werte nicht mehr.
         return [f"Regal {r} ist noch nicht eingemessen (Kalibrierung)"
                 for r in motion.real_racks(geom) if r in (geom.get("remeasure") or [])]

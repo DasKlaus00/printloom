@@ -179,6 +179,8 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
   const halt = useRef(false)
   const alive = useRef(true)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+  // Besuchte Seiten bleiben eingehängt: Beim Wechsel (auch Handy gesperrt) hält der Schnelltest an.
+  useEffect(() => { if (!active) halt.current = true }, [active])
 
   const say = (text, err = false) => alive.current && setMsg({ text, err })
   const readPos = useCallback(async () => {
@@ -395,7 +397,8 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
     return controlService.runOp({ op, rack, slot, printer: pid })
   }, tr('✓ Bewegung fertig'))
   /* Schnelltest: Der leere Arm fährt alle Punkte ab und bleibt davor stehen. Jede Fahrt ist
-     eine eigene Anfrage. Wird die Seite verlassen, fährt danach nichts mehr. */
+     eine eigene Anfrage. Wird die Seite verlassen, fährt danach nichts mehr. `empty`: Der
+     Server lehnt ab, sobald eine Platte am Greifer hängt oder hängen könnte. */
   const stopName = (s) => (s.key === 'move' ? tr('auf Höhe des Druckers')
     : s.slot === rackSlots(data, s.rack).magazine ? tr('Regal {0}, Magazin', s.rack) : tr('Regal {0}, Fach {1}', s.rack, s.slot))
   const quickTest = async () => {
@@ -405,7 +408,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
       for (const [n, stop] of stops.entries()) {
         if (halt.current || !alive.current) break
         setTour({ n: n + 1, of: stops.length, stop, moving: true })
-        const r = await calibrationService.goto(stop)
+        const r = await calibrationService.goto({ ...stop, empty: true })
         if (r?.data?.running) await untilStill(controlService.getKlipperPosition, () => alive.current)
         if (!alive.current) return null
         setTour({ n: n + 1, of: stops.length, stop, moving: false })

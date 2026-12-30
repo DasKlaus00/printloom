@@ -359,6 +359,9 @@ def test_lauter_gleiche_regale_nur_nach_einem_umbau():
     g = m.expand(m.apply_rack_config(m.merge_defaults({}), d))
     assert start_checks.rack_problems(g, d) == []
     assert start_checks.rack_problems({**g, "remeasure": [2]}, d) == ["Regal 2 ist noch nicht eingemessen (Kalibrierung)"]
+    # Fahren Geräte-Makros die Regale, zählen unsere Werte nicht.
+    assert start_checks.rack_problems({**g, "remeasure": [2]}, d, {"eject", "place"}) == []
+    assert start_checks.rack_problems({**g, "remeasure": [2]}, d, {"store"})
 
 
 # Unterschiedliche Original-Regale: Das Geräte-Makro kennt nur eine Bauform.

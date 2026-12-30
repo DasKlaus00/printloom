@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react'
 import PageHeader from '../components/PageHeader'
 import { withBase } from '../services/basePath'
 import { apiError, apiDetail } from '../services/apiError'
+import { reloadAfterRestore, restoreNotes } from '../services/restoreNotes'
 import HoldButton from '../components/HoldButton'
 import GlideTabs from '../components/GlideTabs'
 import Maintenance from '../components/Maintenance'
@@ -383,23 +384,12 @@ export default function System({ onUpdateAvailable, onUpdatePhase, setCurrentPag
       const r = await systemService.importBackup(data, password)
       setPendingImport(null)
       setImportPw('')
-      const ohne = r.data?.unmapped_printers || []
-      // Hinweise des Servers (z. B. „Regal neu angelegt", übersprungene Schritte).
-      const notes = r.data?.notes || []
-      // Seit v1.1.62: Zugangsdaten, deren Adresse das Backup geändert hat, ohne sie
-      // mitzubringen, verwirft der Server (sonst gingen sie an den neuen Rechner).
-      const dropped = Object.entries(r.data?.secrets_dropped || {})
-        .map(([dev, keys]) => `${dev}: ${keys.join(', ')}`)
+      const notes = restoreNotes(r.data)
       setBackupFeedback({ ok: true, msg: tr('Backup wiederhergestellt (v{0}, exportiert: {1})', data.current_version ?? '?', data.exported_at?.split('T')[0] ?? '?')
         + ' ' + (SECRETS_STATE[r.data?.secrets] ?? '')
-        + (ohne.length ? ' ' + tr('Ohne passendes Gerät (Positionen im Drucker-Tab zuordnen): {0}.', ohne.join(', ')) : '')
-        + (notes.length ? ' ' + notes.join(' · ') + '.' : '')
-        + (dropped.length ? ' ' + tr('Zugangsdaten verworfen, weil sich die Adresse geändert hat (neu eingeben): {0}.', dropped.join('; ')) : '')
+        + notes.map(n => ` ${n}`).join('')
         + ' ' + tr('Die Seite lädt gleich neu.') })
-      // Neu laden: Versteckt geöffnete Seiten (Drucker-Tab, Sequenz-Editor, Auto Farm)
-      // halten noch ihre alte Kopie. Bis v1.1.50 schrieb etwa der Drucker-Tab beim
-      // nächsten Speichern die alte Geometrie über die eben eingespielte.
-      setTimeout(() => window.location.reload(), ohne.length || notes.length || dropped.length ? 9000 : 2500)
+      reloadAfterRestore(notes)
     } catch (err) {
       const detail = apiDetail(err)
       if (detail === 'BACKUP_PASSWORT_FALSCH') {

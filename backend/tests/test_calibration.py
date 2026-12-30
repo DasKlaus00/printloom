@@ -516,6 +516,30 @@ async def test_api_in_den_drucker_nur_wenn_frei(anlage):
     assert anlage["checked"] and len(anlage["sent"]) == 2
 
 
+ECHTER_BESITZER = __import__("app.routers.autofarm", fromlist=["x"]).motion_owner
+
+
+@pytest.mark.parametrize("lage", ["printed", "empty", "unknown", "pausiert"])
+@run
+async def test_schnelltest_nur_mit_leerem_greifer(anlage, monkeypatch, lage):
+    """Der Halt vor dem Regal gilt dem leeren Arm: Eine Platte daran steckte schon im Fach."""
+    from app.routers import autofarm as af
+    if lage == "pausiert":
+        monkeypatch.setattr(af, "motion_owner", ECHTER_BESITZER)      # die Anlage oben ersetzt ihn
+        monkeypatch.setitem(af._farm, "running", True)
+        monkeypatch.setitem(af._farm, "paused", True)
+    else:
+        monkeypatch.setitem(af._farm, "arm", {"holding": lage})
+    with pytest.raises(HTTPException) as e:
+        await api.goto({"key": "rack", "empty": True}, None)
+    assert e.value.status_code == 409 and not anlage["sent"]
+    monkeypatch.setitem(af._farm, "running", False)
+    monkeypatch.setitem(af._farm, "paused", False)
+    monkeypatch.setitem(af._farm, "arm", {"holding": "none"})
+    await api.goto({"key": "rack", "empty": True}, None)
+    assert len(anlage["sent"]) == 1
+
+
 @run
 async def test_api_achse_ohne_wirkung(anlage):
     await api.teach({"key": "rack"}, None)

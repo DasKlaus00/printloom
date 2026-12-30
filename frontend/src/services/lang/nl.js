@@ -2683,4 +2683,6 @@ export default {
   "{0}: Der Abstand muss zwischen 1 und {1} liegen": "{0}: het interval moet tussen 1 en {1} liggen",
   "{0} Drucke, {1} Arbeit. Wann alles fertig ist, hängt von den Hinweisen unten ab.": "{0} prints, {1} werk. Wanneer alles klaar is, hangt af van de opmerkingen hieronder.",
   "Der Name enthält ein ungültiges Zeichen": "De naam bevat een ongeldig teken",
+  "Von Hand gesichert": "Handmatig opgeslagen",
+  "Am Greifer hängt eine Platte oder es ist unklar, ob er leer ist. Erst auf der Auto-Farm-Seite klären, dann testen.": "Er hangt een plaat aan de grijper of het is onduidelijk of die leeg is. Los dat eerst op de Auto Farm-pagina op en test daarna.",
 }

@@ -46,13 +46,15 @@ def tick(now=NACHT):
 
 
 def test_sichert_einmal_am_tag_und_holt_verpasstes_nach():
+    tick(NACHT - timedelta(days=1))                  # gestern gesichert
+    gestern = [b["name"] for b in nightly.backups()]
     tick(NACHT.replace(hour=2))
-    assert nightly.backups() == []
+    assert [b["name"] for b in nightly.backups()] == gestern
     tick()
     tick()
-    assert [b["name"] for b in nightly.backups()] == ["printloom-2026-12-30.json"]
+    assert sorted(b["name"] for b in nightly.backups()) == [*gestern, "printloom-2026-12-30.json"]
     tick(datetime(2026, 12, 31, 18, 0))            # um 3 Uhr war Printloom aus
-    assert len(nightly.backups()) == 2
+    assert len(nightly.backups()) == 3
 
 
 def test_alte_sicherungen_gehen_fremde_dateien_bleiben():
@@ -151,3 +153,22 @@ def test_bericht_geht_auch_mit_unlesbarem_regal(ordner):
         f.write("{kaputt")
     asyncio.run(nightly.send_report(UTC))
     assert "Im Regal" not in ordner["push"][0]
+
+
+def test_spaete_uhrzeit_wird_am_naechsten_morgen_nachgeholt():
+    """22:00 eingestellt, der Rechner ist abends immer aus."""
+    nightly.save_settings({"backup_time": "22:00"})
+    tick(NACHT.replace(hour=8))
+    tick(NACHT.replace(hour=8, minute=1))
+    assert [b["date"] for b in nightly.backups()] == [f"{NACHT:%Y-%m-%d}"]
+
+
+def test_von_hand_ersetzt_die_sicherung_der_nacht_nicht():
+    tick(NACHT)
+    nachts = nightly.backups()[0]["name"]
+    for i in range(12):
+        nightly.write_backup(NACHT.replace(hour=9, second=i), nightly.BY_HAND)
+    alle = nightly.backups()
+    assert nachts in [b["name"] for b in alle]
+    assert sum(b["by_hand"] for b in alle) == nightly.KEEP[nightly.BY_HAND]
+    assert not any(b["before_restore"] for b in alle)

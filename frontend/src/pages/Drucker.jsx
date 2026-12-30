@@ -12,7 +12,7 @@ import Switch from '../components/Switch'
 import GlideTabs from '../components/GlideTabs'
 import { useMotionLock } from '../services/motionLock'
 import { saveGeometry } from '../services/geometryClient'
-import { numOrNull, invalidFields, mergeOntoLoaded } from '../services/geometryDraft'
+import { numOrNull, invalidFields, mergeOntoLoaded, rackMeasured } from '../services/geometryDraft'
 import { withConfirmReset, reconcilePrinters, adoptBlock, setPrinterOverride } from '../services/printerBlocks'
 import { createSerialQueue } from '../services/serialQueue'
 import { findPrinter } from '../services/printers'
@@ -1413,6 +1413,7 @@ function Drucker({ setCurrentPage, onReload } = {}) {
   }
   const applyTeachRack = (nr) => (pos) => {
     patchRack(nr, { x: r1(pos.x), y_engage: r1(pos.y), first_z: r1(pos.z) })
+    setLoadedGeo(g => g && rackMeasured(g, nr))
     setTeachOp(null)
   }
 

@@ -9,7 +9,9 @@ import pytest
 
 pytest.importorskip("fastapi")
 
-from app.routers import autofarm as af, control  # noqa: E402
+from fastapi import HTTPException  # noqa: E402
+
+from app.routers import autofarm as af, control, system  # noqa: E402
 from app.services import geometry_store, profiles, rack_logic, rack_setup, rack_store, storage  # noqa: E402
 from app.services import ottoeject_motion as motion  # noqa: E402
 from farm_simulator import NEW, NEXT, api, bis, ende, faecher, farm, fertig, jobs, start  # noqa: E402,F401
@@ -309,6 +311,19 @@ def test_sicherung_bringt_die_bauart_mit(farm):
     alt = {k: v for k, v in rack_store.default_data(3, 6).items() if k != "magazine_counts"}
     assert profiles._apply_rack_config(alt, from_backup=True) is True
     assert not rack_logic.is_mixed(rack_store.load()) and rack_store.load()["magazine_counts"] == [2, 0, 0]
+
+
+def test_sicherung_loescht_keine_marken_leerer_platten(farm):
+    """Gestern lauter Original-Regale, heute steht an Platz 3 ein Kompakt-Regal voller Platten."""
+    aufbau(farm)
+    vorher = copy.deepcopy(rack_store.load())
+    alt = rack_store.default_data(3, 6)
+    with pytest.raises(rack_store.RackShrinkConflict):
+        rack_store.apply_config(copy.deepcopy(vorher), profiles.rack_body(alt, vorher, from_backup=True))
+    with pytest.raises(HTTPException) as e:
+        system._dry_run_rack(alt)
+    assert e.value.status_code == 409
+    assert rack_store.load() == vorher
 
 
 def test_drucker_uebersicht_nennt_nur_regale_die_dastehen(farm):

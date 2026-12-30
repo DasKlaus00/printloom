@@ -32,8 +32,11 @@ REPORT_LATE_H = 4
 
 _HHMM = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 _DAILY = re.compile(r"printloom-(\d{4}-\d{2}-\d{2})\.json")
-_ANY = re.compile(r"printloom-\d{4}-\d{2}-\d{2}(-vor-zurueckholen-\d{6})?\.json")
-KEEP_BEFORE = 5                      # Stände von direkt vor einem Zurückholen
+_ANY = re.compile(r"printloom-\d{4}-\d{2}-\d{2}(?:(-vor-zurueckholen|-von-hand)-\d{6})?\.json")
+BEFORE, BY_HAND = "-vor-zurueckholen", "-von-hand"
+# Stände von direkt vor einem Zurückholen und die von Hand gesicherten. Sie ersetzen nie die
+# Sicherung der Nacht: Wer nach einer Fehleinstellung sichert, braucht gerade die.
+KEEP = {BEFORE: 5, BY_HAND: 10}
 
 _task: asyncio.Task | None = None
 
@@ -70,20 +73,21 @@ def save_settings(changes: dict) -> dict:
 # ── Sicherung ────────────────────────────────────────────────────────────────
 
 def backups() -> list:
-    """Vorhandene Sicherungen, neueste zuerst: {name, date, before_restore, size, saved_at}."""
+    """Vorhandene Sicherungen, neueste zuerst: {name, date, before_restore, by_hand, size, saved_at}."""
     out = []
     try:
         names = os.listdir(BACKUP_DIR)
     except (FileNotFoundError, NotADirectoryError):
         return []
     for name in names:
-        if not _ANY.fullmatch(name):
+        m = _ANY.fullmatch(name)
+        if not m:
             continue
         try:
             st = os.stat(os.path.join(BACKUP_DIR, name))
         except OSError:
             continue
-        out.append({"name": name, "date": name[10:20], "before_restore": not _DAILY.fullmatch(name),
+        out.append({"name": name, "date": name[10:20], "before_restore": m[1] == BEFORE, "by_hand": m[1] == BY_HAND,
                     "size": st.st_size, "saved_at": datetime.fromtimestamp(st.st_mtime).astimezone()
                     .isoformat(timespec="seconds")})
     return sorted(out, key=lambda b: (b["saved_at"], b["name"]), reverse=True)
@@ -102,11 +106,13 @@ def read_backup(name: str) -> dict:
 def _prune(keep: int, fresh: str) -> None:
     """Nur eigene Dateien, und erst, nachdem die neue (`fresh`) geschrieben ist. Die bleibt
     immer: Ging die Uhr einmal vor, wäre sie sonst nach Datum die älteste und fiele sofort."""
-    all_ = [b for b in backups() if b["name"] != fresh]
-    daily = keep - bool(_DAILY.fullmatch(fresh))
-    old = [b for b in all_ if not b["before_restore"]]
-    old = sorted(old, key=lambda b: b["date"], reverse=True)[daily:]
-    old += [b for b in all_ if b["before_restore"]][KEEP_BEFORE - bool(not _DAILY.fullmatch(fresh)):]
+    kinds = {None: keep, **KEEP}
+    all_, old = [b for b in backups() if b["name"] != fresh], []
+    for kind, n in kinds.items():
+        same = [b for b in all_ if _ANY.fullmatch(b["name"])[1] == kind]
+        if kind is None:
+            same.sort(key=lambda b: b["date"], reverse=True)
+        old += same[n - (_ANY.fullmatch(fresh)[1] == kind):]
     for b in old:
         try:
             os.remove(os.path.join(BACKUP_DIR, b["name"]))
@@ -114,12 +120,12 @@ def _prune(keep: int, fresh: str) -> None:
             logger.warning(f"Old automatic backup not removed ({b['name']}): {e}")
 
 
-def write_backup(now: datetime, before_restore: bool = False) -> str:
+def write_backup(now: datetime, kind: str = "") -> str:
     """Den jetzigen Stand sichern → Dateiname. Wirft, wenn eine Datendatei unlesbar ist
     (HTTPException aus system._build_backup): Dann bleibt der letzte gute Stand der neueste."""
     from app.routers import system
     data = system._build_backup(False, None)
-    name = f"printloom-{now:%Y-%m-%d}" + (f"-vor-zurueckholen-{now:%H%M%S}" if before_restore else "") + ".json"
+    name = f"printloom-{now:%Y-%m-%d}" + (f"{kind}-{now:%H%M%S}" if kind else "") + ".json"
     storage.write_json(os.path.join(BACKUP_DIR, name), data)
     _prune(settings()["backup_keep"], name)
     return name
@@ -130,10 +136,11 @@ def _at(now: datetime, hhmm: str) -> datetime:
 
 
 def backup_due(now: datetime, conf: dict) -> bool:
-    """War Printloom zur eingestellten Zeit aus, wird sie nachgeholt."""
-    if not conf["backup_enabled"] or now < _at(now, conf["backup_time"]):
+    """War Printloom zur eingestellten Zeit aus, wird sie nachgeholt, auch am nächsten Morgen."""
+    if not conf["backup_enabled"]:
         return False
-    return not os.path.exists(os.path.join(BACKUP_DIR, f"printloom-{now:%Y-%m-%d}.json"))
+    days = [now] if now >= _at(now, conf["backup_time"]) else [now - timedelta(days=1), now]
+    return not any(os.path.exists(os.path.join(BACKUP_DIR, f"printloom-{d:%Y-%m-%d}.json")) for d in days)
 
 
 # ── Morgenbericht ────────────────────────────────────────────────────────────

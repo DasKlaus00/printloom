@@ -463,8 +463,9 @@ def apply_config(data: dict, body: dict) -> dict:
             # Mit Magazin gibt es keine Fach-Markierungen (der Nachschub kommt aus dem
             # Stapel) — alte Markierungen löschen, damit sie nicht als „Platte liegt
             # hier" hängen bleiben und Ablageplätze blockieren. Bei verschieden gebauten
-            # Regalen nur dort, wo ein Magazin ist (weiter unten).
-            if not overrides:
+            # Regalen nur dort, wo ein Magazin ist (weiter unten); waren sie es bisher,
+            # liegen dort echte Platten, und die Prüfung unten lehnt ab.
+            if not overrides and not was_mixed:
                 for s in (data.get("slots") or {}).values():
                     if isinstance(s, dict):
                         s["empty_plate"] = False

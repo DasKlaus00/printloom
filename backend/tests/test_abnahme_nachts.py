@@ -155,11 +155,11 @@ def test_aufbewahrung_fasst_nur_eigene_dateien_an(push):
     for i in range(4):
         tick(TAG + timedelta(days=i))
     for i in range(9):
-        nightly.write_backup(TAG + timedelta(days=3, seconds=i), True)
+        nightly.write_backup(TAG + timedelta(days=3, seconds=i), nightly.BEFORE)
     da = os.listdir(nightly.BACKUP_DIR)
     assert set(fremde) <= set(da)
     assert [n for n in namen() if "vor" not in n] == ["printloom-2027-01-01.json", "printloom-2027-01-02.json"]
-    assert len([n for n in namen() if "vor" in n]) == nightly.KEEP_BEFORE
+    assert len([n for n in namen() if "vor" in n]) == nightly.KEEP[nightly.BEFORE]
 
 
 # ── 4: Zurückholen ───────────────────────────────────────────────────────────

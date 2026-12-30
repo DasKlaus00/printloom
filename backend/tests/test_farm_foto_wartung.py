@@ -175,3 +175,28 @@ def test_einstellungen_und_wartung_ueber_die_schnittstelle(farm):
     assert ruf("PUT", "/maintenance", json={"items": [{"name": "", "unit": "hours"}]}).status_code == 400
     assert ruf("POST", f"/maintenance/{nr}/done").json()["items"][0]["done_at"]
     assert ruf("POST", "/maintenance/99/done").status_code == 404
+
+
+def test_zweiter_fehler_im_selben_druck_bekommt_ein_eigenes_bild(monkeypatch):
+    """Nach dem Fortsetzen zeigt die Meldung ein neues Bild; beim Druck bleibt das erste."""
+    fotos = []
+    kamera(monkeypatch, fotos)
+    for k, v in {"bambu_id": 1, "current_job_id": 7, "error": "Pause", "_card_photo": False}.items():
+        monkeypatch.setitem(af._farm, k, v)
+
+    async def lauf():
+        af._photo_of_error()
+        af._photo_of_error()
+        await asyncio.gather(*af._side_tasks)
+        erstes = af._farm["error_photo"]
+        af._photo_of_error()                         # derselbe Fehler: kein zweites
+        assert len(fotos) == 1 and erstes
+        af._clear_error()
+        af._photo_of_error()                         # ohne Fehler keines
+        assert len(fotos) == 1
+        af._farm["error"] = "Druck fehlgeschlagen"
+        af._photo_of_error()
+        await asyncio.gather(*af._side_tasks)
+        assert len(fotos) == 2 and af._farm["error_photo"] != erstes
+        assert af._farm["_error_photos"][7] == erstes
+    asyncio.run(lauf())
