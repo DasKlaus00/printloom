@@ -10,7 +10,7 @@ import httpx
 from datetime import datetime
 from pathlib import Path
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 from typing import Optional
 
@@ -699,7 +699,7 @@ BACKUP_SCHEMA = "printloom-backup/3"
 # (path, backup-key) for the flat JSON config files in the db dir.
 def _backup_files() -> list:
     from app.routers import autofarm, filaments, control, project
-    from app.services import ams_match, farm_settings, rack_store
+    from app.services import ams_match, farm_settings, maintenance, nightly, rack_store
     db_dir = _db_dir()
     return [
         (autofarm.SEQ_PATH,          "sequences"),
@@ -720,6 +720,9 @@ def _backup_files() -> list:
         (str(db_dir / "ui_language.json"),     "ui_language"),
         (_dashboard_file("farm"),    "dashboard_layout"),
         (_dashboard_file("home"),    "dashboard_layout_home"),
+        # Tägliche Sicherung und Morgenbericht; Wartungszähler (nie zurückgedreht, _import_backup).
+        (nightly.SETTINGS_PATH,      "nightly"),
+        (maintenance.PATH,           "maintenance"),
     ]
 
 
@@ -744,7 +747,7 @@ def _data_files() -> list:
 # Nur Dateien mit Vorgabe lassen sich zurücksetzen; der Rest wird nur gemeldet.
 def _data_file_rules() -> dict:
     from app.routers import autofarm
-    from app.services import farm_settings, rack_store
+    from app.services import farm_settings, maintenance, rack_store
     return {
         "rack_slots": (dict, rack_store.default_data),
         "settings":   (dict, lambda: dict(farm_settings.DEFAULTS)),
@@ -763,6 +766,8 @@ def _data_file_rules() -> dict:
         "push_subs":    (list, lambda: []),
         "mcp_access":   (dict, lambda: {}),       # zurückgesetzt = aus, ohne Schlüssel
         "bed_check":    (dict, lambda: {}),       # ohne Referenzbild fährt nichts
+        "nightly":      (dict, lambda: {}),
+        "maintenance":  (dict, maintenance.default_data),
     }
 
 
@@ -1036,7 +1041,7 @@ def _export_devices(db) -> tuple:
 # Reine Ansichts-Einstellungen: Sie dürfen das Sichern der Anlage nicht blockieren
 # (für die meisten gibt es kein Zurücksetzen). Ausgelassenes steht in „skipped_sections".
 _BACKUP_OPTIONAL = {"dashboard_layout", "dashboard_layout_home", "camera_settings",
-                    "langpacks", "ui_language"}
+                    "langpacks", "ui_language", "nightly", "maintenance"}
 
 
 class BackupExportIn(BaseModel):
@@ -1413,6 +1418,9 @@ async def _import_backup(body: dict):
             db.close()
 
     for key, (path, data) in prepared.items():
+        if key == "maintenance" and os.path.exists(path):
+            # Der Zähler gehört zur Anlage: Ein alter Stand vergäße Fahrten und Wartungen.
+            continue
         if key == "rack_slots":
             note = _restore_rack_config(data)
             if note:
@@ -1424,6 +1432,115 @@ async def _import_backup(body: dict):
 
     return {"success": True, "restored": restored, "secrets": secrets_state,
             "unmapped_printers": unmapped, "notes": notes, "secrets_dropped": dropped}
+
+
+# ─── Tägliche Sicherung und Morgenbericht (services/nightly.py) ──────────────
+
+def _nightly_view() -> dict:
+    from app.services import nightly
+    return {"settings": nightly.settings(), "backups": nightly.backups(), "keep_range": nightly.KEEP_RANGE}
+
+
+class NightlyIn(BaseModel):
+    backup_enabled: Optional[bool] = None
+    backup_time: Optional[str] = None
+    backup_keep: Optional[int] = None
+    report_enabled: Optional[bool] = None
+    report_time: Optional[str] = None
+
+
+@router.get("/nightly")
+def get_nightly():
+    return _nightly_view()
+
+
+@router.put("/nightly")
+def put_nightly(body: NightlyIn):
+    from app.services import nightly
+    try:
+        nightly.save_settings(body.model_dump(exclude_none=True))
+    except ValueError as e:
+        raise HTTPException(400, f"Ungültiger Wert: {e}")
+    return _nightly_view()
+
+
+@router.post("/nightly/backup")
+def backup_now():
+    from app.routers import autofarm
+    from app.services import nightly
+    nightly.write_backup(autofarm._now_in_tz(autofarm._user_tz()))
+    return _nightly_view()
+
+
+def _saved_backup(name: str) -> dict:
+    from app.services import nightly
+    try:
+        return nightly.read_backup(name)
+    except KeyError:
+        raise HTTPException(404, "Diese Sicherung gibt es nicht mehr")
+    except storage.BrokenFile as e:
+        raise HTTPException(409, f"Die Sicherung ist unlesbar: {e.reason}")
+
+
+@router.get("/nightly/backups/{name}")
+def download_saved_backup(name: str):
+    return JSONResponse(_saved_backup(name), headers={
+        "Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+@router.post("/nightly/backups/{name}/restore")
+async def restore_saved_backup(name: str):
+    """Erst den jetzigen Stand sichern, dann den gewählten einspielen: So lässt sich auch
+    ein versehentliches Zurückholen zurückholen."""
+    from app.routers import autofarm
+    from app.services import nightly
+    data = await asyncio.to_thread(_saved_backup, name)
+    with _Wartung("Backup wird eingespielt"):
+        before = await asyncio.to_thread(
+            nightly.write_backup, autofarm._now_in_tz(autofarm._user_tz()), True)
+        result = await _import_backup(data)
+    logger.info(f"Automatic backup {name} restored, previous state: {before}")
+    return {**result, "before": before, **_nightly_view()}
+
+
+# ─── Wartungszähler (services/maintenance.py) ────────────────────────────────
+
+class MaintenanceItemIn(BaseModel):
+    id: Optional[int] = None
+    name: str
+    unit: str
+    every: Optional[float] = None
+
+
+class MaintenanceIn(BaseModel):
+    items: list[MaintenanceItemIn]
+
+
+def _maintenance(call):
+    try:
+        return call()
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except KeyError:
+        raise HTTPException(404, "Diesen Eintrag gibt es nicht mehr")
+
+
+@router.get("/maintenance")
+def get_maintenance():
+    from app.services import maintenance
+    return maintenance.view()
+
+
+@router.put("/maintenance")
+def put_maintenance(body: MaintenanceIn):
+    from app.services import maintenance
+    return _maintenance(lambda: maintenance.save_items([i.model_dump() for i in body.items]))
+
+
+@router.post("/maintenance/{item_id}/done")
+def maintenance_done(item_id: int):
+    from app.services import maintenance
+    return _maintenance(lambda: maintenance.done(item_id))
 
 
 # ─── Multi-target health (printer · klipper) ─────────────────────────────────

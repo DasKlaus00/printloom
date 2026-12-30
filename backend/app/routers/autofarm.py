@@ -31,7 +31,8 @@ from app.services.timestamps import aware_iso, as_aware, as_aware_iso, now_iso
 from app.services.farm_history import read as _read_history, record as _record_duration
 from app.services.homing_3mf import build_homing_3mf as _build_homing_3mf
 from app.services.homing_3mf import homing_gcode_klipper as _homing_gcode_klipper
-from app.services import bed_check, crash_check, end_height, farm_help, forecast, print_file, printer_guard, rack_store, storage
+from app.services import (bed_check, crash_check, end_height, farm_help, forecast, maintenance, print_file,
+                          printer_guard, rack_store, storage)
 from app.services import geometry_check as _geometry_check
 from app.services import ottoeject_motion as _motion
 from app.services import rack_logic as _rack_logic
@@ -101,6 +102,7 @@ _farm: dict = {
     "jobs":             [],
     "error":            None,
     "error_class":      None,  # Fehlerklasse zum Anhalten (services/farm_help.py)
+    "error_photo":      None,  # Druckraum-Foto dazu (Dateiname unter /printer/snapshots/)
     "started_at":       None,
     "stop_reason":      None,  # "completed" | "manual" | None
     "_last_gcode_time": None,  # loop.time() when last Bambu gcode step was sent
@@ -345,6 +347,8 @@ async def _printer_busy_for_shutdown(device_id: int) -> Optional[str]:
 def _record_event(etype: str, job: str = "", detail: str = ""):
     """Append a printer-utilization event ({ts,type,job,detail}) for the timeline.
     Types: farm_start, farm_stop, print_start, print_done, error, eject."""
+    if etype == "error":
+        _photo_of_error()
     try:
         events = storage.read_json(TIMELINE_PATH, [])
         events.append({
@@ -684,10 +688,77 @@ def _init_recovery():
 _init_recovery()
 
 
+# ── Foto bei jedem Fehler ────────────────────────────────────────────────────
+_side_tasks: set = set()         # asyncio hält Tasks nur schwach
+
+
+def _photo_of_error() -> None:
+    """Druckraum-Foto zum Fehler. Läuft nebenher und hält nichts auf. Je Druck eines, das
+    erste: Danach räumt die Farm womöglich schon auf."""
+    device_id, job_id = _farm.get("bambu_id"), _farm.get("current_job_id")
+    photos = _farm.setdefault("_error_photos", {})
+    if not device_id or job_id in photos:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    photos[job_id] = None                       # vergeben, das Bild kommt gleich
+    task = loop.create_task(_take_error_photo(device_id, job_id, photos))
+    _side_tasks.add(task)
+    task.add_done_callback(_side_tasks.discard)
+
+
+async def _take_error_photo(device_id: int, job_id, photos: dict) -> None:
+    try:
+        name = await asyncio.wait_for(capture_snapshot(device_id, prefix="err"), 20)
+    except Exception as e:                      # auch das Zeitlimit: dann eben ohne Bild
+        logger.info(f"No photo of the error: {type(e).__name__}")
+        name = None
+    if not name:
+        if photos.get(job_id, "") is None:
+            photos.pop(job_id)                  # der nächste Fehler versucht es wieder
+        return
+    if job_id is None:
+        photos.pop(None, None)                  # ohne Druck gibt es keine Historie dazu
+    elif photos.get(job_id, "") is None:
+        photos[job_id] = name
+    if _farm.get("error") or _farm.get("error_class"):
+        _farm["error_photo"] = name
+    _add_photo_to_history(job_id, name)
+    _log("📷 Foto zum Fehler gespeichert", en="📷 Photo of the error saved")
+
+
+def _add_photo_to_history(job_id, name: str) -> None:
+    """War der Druck schneller verbucht als fotografiert, das Bild nachtragen."""
+    items = storage.read_json(COMPLETED_PATH, [])
+    last = items[0] if isinstance(items, list) and items and isinstance(items[0], dict) else {}
+    if job_id is not None and last.get("jobId") == job_id and last.get("status") != "done" and not last.get("photo"):
+        last["photo"] = name
+        storage.write_json(COMPLETED_PATH, items)
+
+
+# ── Wartungszähler ───────────────────────────────────────────────────────────
+
+def _count_work(moves: int = 0, hours: float = 0.0) -> None:
+    """Plattenfahrten und Druckstunden zählen; wird dadurch eine Wartung fällig, melden."""
+    for item in maintenance.count(moves=moves, hours=hours):
+        _log(f"🔧 Wartung fällig: {item['name']}", en=f"🔧 Maintenance due: {item['name']}")
+        try:
+            task = asyncio.get_running_loop().create_task(
+                _notify(f"🔧 Printloom — Wartung fällig\n{item['name']}"))
+        except RuntimeError:
+            continue
+        _side_tasks.add(task)
+        task.add_done_callback(_side_tasks.discard)
+
+
 def _record_completed(job: dict, status: str, started_at, ended_at,
                       duration_min: float, reason: str = ""):
     """Einen abgeschlossenen Job in die Historie schreiben (neueste zuerst).
     status: 'done' | 'error' | 'ejected'. Enthält Datum + Anfang/Ende-Uhrzeit."""
+    _count_work(hours=(duration_min or 0) / 60.0)
+    photo = (_farm.get("_error_photos") or {}).pop(job.get("id"), None)
     try:
         items = storage.read_json(COMPLETED_PATH, [])
         if not isinstance(items, list):
@@ -707,6 +778,8 @@ def _record_completed(job: dict, status: str, started_at, ended_at,
             "started_at": s_iso,
             "ended_at":   e_iso,
             "duration_min": round(float(duration_min), 1) if duration_min else None,
+            "jobId":      job.get("id"),
+            "photo":      photo if status != "done" else None,
         })
         if len(items) > COMPLETED_MAX:
             items = items[:COMPLETED_MAX]
@@ -1019,6 +1092,8 @@ def _halt(cls: str, error: Optional[str] = None, *, pause: bool = False, stop: b
         _farm["paused"] = True
     if stop:
         _farm["stopping"] = True
+    if cls not in farm_help.NO_LOOK:
+        _photo_of_error()
 
 
 def _needs_look() -> bool:
@@ -1200,6 +1275,7 @@ def _clear_error() -> None:
     """Es geht weiter: Meldung und Klasse zusammen löschen."""
     _farm["error"] = None
     _farm["error_class"] = None
+    _farm["error_photo"] = None
 
 
 def _handgriff(cls: str) -> str:
@@ -1905,6 +1981,7 @@ async def _start_outcome(device, name: str, before: Optional[list] = None) -> Op
 
 async def _do_send_file(job: dict, device: Device, use_ams: bool, book_bed: bool = True):
     """Druckdatei des Jobs senden und starten, bei Netzfehlern mit Wiederholung."""
+    (_farm.get("_error_photos") or {}).pop(job.get("id"), None)     # neuer Versuch, neues Foto
     unsure: dict = {}             # {"name", "bed", "before"}: Der letzte Start blieb ohne Bestätigung
     recheck = False
 
@@ -3529,6 +3606,7 @@ async def _wait_print(job: dict, device: Device, poll_sec: int, min_min: int,
                         _set_job(job["id"], {"status": "printing"})
                         new_attempt()
                         continue
+                    _photo_of_error()        # jetzt, bevor der Arm die Platte holt
                     action = _estrat("print_failed")
                     if action == "stop":
                         _log("🔴 Druck fehlgeschlagen — Farm wird gestoppt (Strategie)", en="🔴 Print failed — farm stops (strategy)")
@@ -4075,6 +4153,8 @@ def _book_op(op: Optional[str], job: dict, rack=None, slot=None) -> None:
     """EINE Stelle, die nach einer Arm-Operation Greifer, Druckbett und Fächer bucht,
     egal ob sie als Geräte-Macro oder als Printloom-Op lief. Bis v1.1.44 buchte der
     Macro-Weg Auswerfen und Einlegen gar nicht."""
+    if op in ("grab", "grab_magazine", "place", "load", "eject", "store"):
+        _count_work(moves=1)
     if op in ("open_door", "close_door"):
         _farm["_door_shut"] = op == "close_door" and _has_door()
     elif op in ("grab", "grab_magazine"):
@@ -7037,6 +7117,7 @@ async def _run_stress_test(moves: list, include_printer: bool = False,
                          empty_plate=not _magazine_slot_cfg())
             _clear_storing()
             _set_arm("none")
+            _count_work(moves=2 + len(umweg))
             _flush_rack()        # nicht gespeichert → Stresstest endet hier mit dem Grund
             _stress["done"] = i + 1
         else:

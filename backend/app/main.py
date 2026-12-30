@@ -82,6 +82,11 @@ async def _lifespan(_app: FastAPI):
         chamber_fan_guard.start()
     except Exception as e:
         logging.getLogger(__name__).warning(f"chamber_fan_guard start failed: {e}")
+    try:
+        from app.services import nightly
+        nightly.start()          # tägliche Sicherung, auf Wunsch Morgenbericht
+    except Exception as e:
+        logging.getLogger(__name__).warning(f"nightly start failed: {e}")
     yield
     logging.getLogger("printloom.app").info("=== Printloom shutting down ===")
 

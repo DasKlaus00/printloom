@@ -129,7 +129,7 @@ def get_history():
 # ── Snapshots ────────────────────────────────────────────────────────────────
 
 SNAP_DIR = UPLOADS_DIR / "snapshots"
-_SNAP_NAME = re.compile(r"snap_\d+_\d{8}_\d{6}\.jpg")
+_SNAP_NAME = re.compile(r"(?:snap|err)_\d+_\d{8}_\d{6}\.jpg")
 
 def _get_webcam_url(db: Session, device_id: int) -> str:
     return device_settings.get(db, device_id).get("webcam_url", "")
@@ -180,7 +180,7 @@ async def _fetch_webcam_jpeg(url: str, client=None) -> Optional[bytes]:
             await client.aclose()
 
 
-async def capture_snapshot(device_id: int) -> Optional[str]:
+async def capture_snapshot(device_id: int, prefix: str = "snap") -> Optional[str]:
     """Best-effort webcam grab for the AutoFarm loop. Uses the configured webcam_url
     if set, otherwise the printer's built-in camera (X1 → RTSPS, P1/A1 → Port 6000;
     camera.py picks the right one). Returns the saved filename or None if unavailable.
@@ -229,12 +229,24 @@ async def capture_snapshot(device_id: int) -> Optional[str]:
         # Nur echte JPEGs speichern (FF D8 FF), keine Fehlerseite der Kamera.
         if not img_bytes or not img_bytes.startswith(b"\xff\xd8\xff"):
             return None
-        fname = f"snap_{device_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
+        fname = f"{prefix}_{device_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
         (SNAP_DIR / fname).write_bytes(img_bytes)
+        if prefix == "err":
+            _prune_error_photos()
         return fname
     except Exception as e:
         logger.warning(f"capture_snapshot failed: {scrub(e)}")
         return None
+
+
+ERROR_PHOTOS_MAX = 200
+
+
+def _prune_error_photos() -> None:
+    """Fehlerfotos entstehen ungefragt, also begrenzt Printloom sie auch selbst."""
+    photos = sorted(SNAP_DIR.glob("err_*.jpg"), key=lambda f: f.stat().st_mtime, reverse=True)
+    for old in photos[ERROR_PHOTOS_MAX:]:
+        old.unlink(missing_ok=True)
 
 
 def _ensure_chamber_light(device, on: bool = True) -> None:
