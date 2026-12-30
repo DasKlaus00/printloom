@@ -37,12 +37,9 @@ READ_TRIES, READ_PAUSE_S = 3, 0.3
 
 FOREIGN = "Ein anderes Printloom steuert den Arm. Hier ist nur Zusehen möglich — erst den Arm übernehmen."
 UNREADABLE = "Wer den Arm steuert, ist nicht lesbar. Es fährt nichts — erst den Arm übernehmen."
-NO_ANSWER = ("Die Moonraker-Datenbank antwortet nicht: Wer den Arm steuert, ist unbekannt. "
-             "Es fährt nichts.")
-UNCHECKED = ("Ein anderes Printloom hat den Arm bewegt. Greifer, Druckbett und Regal ansehen und "
-             "bestätigen — bis dahin fährt von hier nichts.")
-BAD_ID = ("Die Kennung dieser Installation ist nicht lesbar. Die Datei instance_id.json im "
-          "Datenordner prüfen oder löschen.")
+NO_ANSWER = "Die Moonraker-Datenbank antwortet nicht: Wer den Arm steuert, ist unbekannt. Es fährt nichts."
+UNCHECKED = "Ein anderes Printloom hat den Arm bewegt. Greifer, Druckbett und Regal ansehen und bestätigen — bis dahin fährt von hier nichts."
+BAD_ID = "Die Kennung dieser Installation ist nicht lesbar. Die Datei instance_id.json im Datenordner prüfen oder löschen."
 NO_DATABASE = "Dieser Moonraker hat keine Datenbank — wer den Arm steuert, lässt sich dort nicht hinterlegen."
 
 # Je Programmstart neu: Zwei Installationen mit derselben Kennung (kopierter Datenordner, geklonte

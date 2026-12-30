@@ -7,7 +7,7 @@ import HoldButton from './HoldButton'
 
 /* Nur EIN Printloom steuert den Arm. Steuert ihn ein anderes, steht das auf jeder Seite —
    sonst lehnt jede Taste ab, ohne dass man weiß, warum. Fragt nur bei sichtbarem Tab. */
-export default function ArmOwnerBanner() {
+export default function ArmOwnerBanner({ onOpenRack }) {
   const { tr } = useLanguage()
   const [owner, setOwner] = useState(null)
   const load = useCallback(() => {
@@ -18,13 +18,29 @@ export default function ArmOwnerBanner() {
   }, [])
   useAutoRefresh(load, 5000)
 
+  if (owner?.check && !owner.foreign) {
+    const confirm = async () => {
+      await controlService.confirmArmCheck()
+      pushToast(tr('Bestätigt.'), 'success')
+      load()
+    }
+    return (
+      <div role="alert" className="bg-amber-900 border-b border-amber-700 px-5 py-2 flex flex-wrap items-center gap-3 flex-shrink-0">
+        <p className="text-amber-200 text-[13px] flex-1 min-w-0">
+          {tr('Ein anderes Printloom hat den Arm bewegt. Ist der Greifer leer, und stimmen Druckbett und Regal mit den Einträgen? Bis zur Bestätigung fährt von hier nichts.')}
+        </p>
+        <button type="button" onClick={onOpenRack} className="btn btn-secondary btn-sm">{tr('Zum Regal')}</button>
+        <HoldButton onConfirm={confirm} targetKey="arm-check">{tr('Greifer leer, Bett und Regal stimmen')}</HoldButton>
+      </div>
+    )
+  }
   if (!owner?.foreign) return null
   const since = owner.since ? new Date(owner.since) : null
 
   const takeOver = async () => {
     const r = await controlService.takeOverArm()
     pushToast(r.data?.check_gripper
-      ? tr('Arm übernommen. Greifer und Drucker prüfen und im Hinweis bestätigen.')
+      ? tr('Arm übernommen. Greifer, Druckbett und Regal prüfen und oben bestätigen.')
       : tr('Arm übernommen.'), 'success')
     load()
   }
@@ -43,7 +59,7 @@ export default function ArmOwnerBanner() {
         )}
       </div>
       <HoldButton onConfirm={takeOver} targetKey={`${owner.name}|${owner.since}`}
-        hint={tr('Danach darf nur dieses Printloom den Arm bewegen. Vorher nachsehen: Der Arm steht still.')}>
+        hint={tr('Danach darf nur dieses Printloom den Arm bewegen. Das gilt erst, wenn beide Printloom diese Version haben. Vorher nachsehen: Der Arm steht still.')}>
         {tr('Arm hier übernehmen')}
       </HoldButton>
     </div>
