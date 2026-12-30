@@ -8,7 +8,7 @@ export default function Kalibrierung({ setCurrentPage } = {}) {
   return (
     <div className="space-y-4">
       <PageHeader title={tr('Kalibrierung')}
-        subtitle={tr('Einmal der Reihe nach einmessen, danach nur noch nachstellen. Jeder übernommene Wert ist sofort gespeichert.')} />
+        subtitle={tr('Einmal der Reihe nach einmessen, danach nur noch nachstellen. Eingemessene Werte sind sofort gespeichert, Feinjustierungen erst mit „Speichern“.')} />
       <CalibrationGuide setCurrentPage={setCurrentPage} />
     </div>
   )

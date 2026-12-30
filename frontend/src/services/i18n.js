@@ -2835,7 +2835,6 @@ const EN_STRINGS = {
   'Kurz halten, dann loslassen.': 'Hold briefly, then release.',
   'Einmessen geht am einfachsten Schritt für Schritt auf der Seite „Kalibrierung“. Hier stehen dieselben Werte als Zahlen.': 'The easiest way to calibrate is step by step on the “Calibration” page. The same values are shown here as numbers.',
   'Zur Kalibrierung →': 'Go to calibration →',
-  'Einmal der Reihe nach einmessen, danach nur noch nachstellen. Jeder übernommene Wert ist sofort gespeichert.': 'Calibrate once in order, then only fine-tune. Every value you save is stored immediately.',
   'Beim Auswerfen ist die Tür noch zu: Vor „Auswerfen“ fehlt der Schritt „Tür öffnen“. So startet die Farm nicht, der Arm würde gegen die Tür fahren.': 'The door is still closed when ejecting: the step “Open door” is missing before “Eject”. The farm will not start like this, the arm would hit the door.',
   'Vor das Regal': 'In front of the rack',
   'Auf Höhe unter der Platte': 'To the height below the plate',
@@ -3136,6 +3135,7 @@ const EN_STRINGS = {
   "Der Arm hebt beim Holen zu hoch an": "The arm lifts too high when picking up",
   "In der Kalibrierung „Platte aufnehmen“ niedriger einlernen, dann fortsetzen.": "Teach “Pick up plate” lower in the calibration, then resume.",
   "Fach {0}: Das Fach darunter ist belegt oder gesperrt, der Greifer passt nicht dazwischen — ein höheres Fach nehmen": "Slot {0}: the slot below is occupied or locked and the gripper does not fit in between — use a higher slot",
+  "Einmal der Reihe nach einmessen, danach nur noch nachstellen. Eingemessene Werte sind sofort gespeichert, Feinjustierungen erst mit „Speichern“.": "Calibrate once in order, then only fine-tune. Measured values are stored immediately, fine adjustments only with “Save”.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

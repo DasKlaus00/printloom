@@ -737,7 +737,8 @@ def test_eigener_gcode_kann_eine_platte_beruehren(gcode, beruehrt):
 @pytest.mark.parametrize("gcode, y, beruehrt", [
     ("G1 Z110", 340.0, True), ("G1 Z110", None, True), ("G1 Z110", 280.0, False), ("G1 Y100", 340.0, False),
     ("G1 Y100\nG1 Z110", 340.0, False), ("G91\nG1 Y-20\nG1 Z5", 340.0, True), ("G91\nG1 Y-80\nG1 Z5", 340.0, False),
-    ("OTTOEJECT_HOME\nG1 X100", 340.0, False), ("G91\nG1 Y-80\nG1 Z5", None, True),
+    ("G1 X100 Y200", 340.0, True), ("G28 Z\nG1 Z110", 340.0, True), ("G28\nG1 Z110", 340.0, False),
+    ("G28 Y\nG1 Z110", 340.0, False), ("OTTOEJECT_HOME\nG1 X100", 340.0, False), ("G91\nG1 Y-80\nG1 Z5", None, True),
 ])
 def test_eigener_gcode_wenn_der_arm_schon_im_fach_steht(gcode, y, beruehrt):
     assert control._ends_touching(gcode, y) is beruehrt

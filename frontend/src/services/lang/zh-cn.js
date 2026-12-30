@@ -2472,7 +2472,6 @@ export default {
   'Kurz halten, dann loslassen.': '短按住，然后松开。',
   'Einmessen geht am einfachsten Schritt für Schritt auf der Seite „Kalibrierung“. Hier stehen dieselben Werte als Zahlen.': '最简单的校准方法是在“校准”页面逐步进行。这里以数字显示相同的数值。',
   'Zur Kalibrierung →': '前往校准 →',
-  'Einmal der Reihe nach einmessen, danach nur noch nachstellen. Jeder übernommene Wert ist sofort gespeichert.': '按顺序校准一次，之后只需微调。每个保存的数值立即生效。',
   'Beim Auswerfen ist die Tür noch zu: Vor „Auswerfen“ fehlt der Schritt „Tür öffnen“. So startet die Farm nicht, der Arm würde gegen die Tür fahren.': '弹出时门仍关着：“弹出”之前缺少“开门”步骤。这样农场不会启动，否则机械臂会撞到门。',
   'Vor das Regal': '到料架前',
   'Auf Höhe unter der Platte': '到打印板下方的高度',
@@ -2773,4 +2772,5 @@ export default {
   "Der Arm hebt beim Holen zu hoch an": "机械臂取板时抬得过高",
   "In der Kalibrierung „Platte aufnehmen“ niedriger einlernen, dann fortsetzen.": "在校准中将“拾取打印板”示教得更低，然后继续。",
   "Fach {0}: Das Fach darunter ist belegt oder gesperrt, der Greifer passt nicht dazwischen — ein höheres Fach nehmen": "格位 {0}：下方格位已占用或已锁定，夹爪无法伸入 — 请使用更高的格位",
+  "Einmal der Reihe nach einmessen, danach nur noch nachstellen. Eingemessene Werte sind sofort gespeichert, Feinjustierungen erst mit „Speichern“.": "按顺序校准一次，之后只需微调。测量的数值立即保存，微调需点击“保存”后才生效。",
 }

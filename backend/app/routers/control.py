@@ -296,7 +296,8 @@ def _ends_touching(script: str, y=None) -> bool:
         code, names = line.split(";", 1)[0], _command_names(line)
         if any(autofarm._macro_kind(n) in ("store", "place") for n in names):
             touched, y = False, JOG_FREE_Y_MM
-        elif any(n in ("OTTOEJECT_HOME", "PARK_OTTOEJECT", "G28") for n in names):
+        elif any(n in ("OTTOEJECT_HOME", "PARK_OTTOEJECT") for n in names) \
+                or "G28" in names and ("Y" in code.upper() or not re.search(r"[XZ]", code.upper())):
             y = 0.0
         elif check._SETPOS_RE.match(code):
             shifted, y = True, None              # G90 hebt das nicht auf
@@ -306,10 +307,11 @@ def _ends_touching(script: str, y=None) -> bool:
             relative = False
         elif check._MOVE_RE.match(code):
             ziel = [(a.lower(), float(v)) for a, v in check._COORD_RE.findall(code)]
+            davor = y
             for v in (v for a, v in ziel if a == "y"):
                 touched = touched or v > (0 if relative or shifted else JOG_FREE_Y_MM)
                 y = None if shifted or (relative and y is None) else y + v if relative else v
-            if any(a != "y" for a, _v in ziel) and (y is None or y > JOG_FREE_Y_MM):
+            if any(a != "y" for a, _v in ziel) and any(v is None or v > JOG_FREE_Y_MM for v in (davor, y)):
                 touched = True
     return touched
 

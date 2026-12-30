@@ -2472,7 +2472,6 @@ export default {
   'Kurz halten, dann loslassen.': 'Kort vasthouden, dan loslaten.',
   'Einmessen geht am einfachsten Schritt für Schritt auf der Seite „Kalibrierung“. Hier stehen dieselben Werte als Zahlen.': 'Inmeten gaat het makkelijkst stap voor stap op de pagina „Kalibratie”. Hier staan dezelfde waarden als getallen.',
   'Zur Kalibrierung →': 'Naar de kalibratie →',
-  'Einmal der Reihe nach einmessen, danach nur noch nachstellen. Jeder übernommene Wert ist sofort gespeichert.': 'Eén keer op volgorde inmeten, daarna alleen nog bijstellen. Elke overgenomen waarde is direct opgeslagen.',
   'Beim Auswerfen ist die Tür noch zu: Vor „Auswerfen“ fehlt der Schritt „Tür öffnen“. So startet die Farm nicht, der Arm würde gegen die Tür fahren.': 'Bij het uitwerpen is de deur nog dicht: vóór „Uitwerpen” ontbreekt de stap „Deur openen”. Zo start de farm niet, de arm zou tegen de deur rijden.',
   'Vor das Regal': 'Voor het rek',
   'Auf Höhe unter der Platte': 'Naar de hoogte onder de plaat',
@@ -2773,4 +2772,5 @@ export default {
   "Der Arm hebt beim Holen zu hoch an": "De arm tilt te hoog bij het pakken",
   "In der Kalibrierung „Platte aufnehmen“ niedriger einlernen, dann fortsetzen.": "Leer “Plaat oppakken” in de kalibratie lager in en ga daarna verder.",
   "Fach {0}: Das Fach darunter ist belegt oder gesperrt, der Greifer passt nicht dazwischen — ein höheres Fach nehmen": "Vak {0}: het vak eronder is bezet of vergrendeld en de grijper past er niet tussen — neem een hoger vak",
+  "Einmal der Reihe nach einmessen, danach nur noch nachstellen. Eingemessene Werte sind sofort gespeichert, Feinjustierungen erst mit „Speichern“.": "Eén keer op volgorde inmeten, daarna alleen nog bijstellen. Ingemeten waarden zijn direct opgeslagen, fijnafstellingen pas met ‘Opslaan’.",
 }
