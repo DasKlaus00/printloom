@@ -2798,4 +2798,6 @@ export default {
   "Danach gelten als leer: {0}. Nimm dort liegende Platten vorher heraus und leg alle genau in die angezeigten Fächer.": "之后以下位置视为空：{0}。请先取出那里的打印板，并将所有打印板准确放入所示的槽位。",
   "Die Fächer haben sich seit deiner Bestätigung geändert. Bitte neu entscheiden.": "自您确认后槽位已变更。请重新决定。",
   "Nicht umgelegt, Platten bleiben eingetragen": "未移动，保留已登记的打印板",
+  "Bett senken, während die Tür aufgeht": "开门时同时降下热床",
+  "Nach dem Druck laufen „Tür öffnen“ und eine direkt davor oder danach stehende Bettfahrt auf mindestens Z200 gleichzeitig; steht ein anderer Schritt dazwischen (wie im Standard-Zyklus), ändert sich nichts. Noch nicht an deiner Anlage getestet.": "打印结束后，“开门”与紧挨其前后、降至至少 Z200 的热床移动同时进行；如果两者之间还有其他步骤（默认循环即如此），则没有任何变化。尚未在你的设备上测试。",
 }

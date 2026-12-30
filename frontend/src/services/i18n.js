@@ -3161,6 +3161,8 @@ const EN_STRINGS = {
   "Danach gelten als leer: {0}. Nimm dort liegende Platten vorher heraus und leg alle genau in die angezeigten Fächer.": "After this, these count as empty: {0}. First remove any plates lying there and put all plates exactly in the slots shown.",
   "Die Fächer haben sich seit deiner Bestätigung geändert. Bitte neu entscheiden.": "The slots have changed since you confirmed. Please decide again.",
   "Nicht umgelegt, Platten bleiben eingetragen": "Not moved, keep the plates as entered",
+  "Bett senken, während die Tür aufgeht": "Lower the bed while the door opens",
+  "Nach dem Druck laufen „Tür öffnen“ und eine direkt davor oder danach stehende Bettfahrt auf mindestens Z200 gleichzeitig; steht ein anderer Schritt dazwischen (wie im Standard-Zyklus), ändert sich nichts. Noch nicht an deiner Anlage getestet.": "After the print, \"Open door\" and a bed move to at least Z200 placed directly before or after it run at the same time; if another step sits in between (as in the default cycle), nothing changes. Not yet tested on your machine.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

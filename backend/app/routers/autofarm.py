@@ -6,6 +6,7 @@ New jobs can be enqueued at any time via POST /enqueue.
 The loop idles when the queue is empty and picks up new jobs automatically.
 """
 import asyncio
+import contextvars
 import json
 import logging
 import math
@@ -199,6 +200,8 @@ def _live_settings(s: dict) -> dict:
         "operating_schedule":      _operating_schedule(s),
         "operating_tz":            str(s.get("timezone", "") or ""),
         "exact_color_only":        bool(s.get("exact_color_only", False)),
+        # Nur ein ausdrückliches Ja: Stände ohne den Schlüssel fahren wie bisher nacheinander.
+        "door_bed_parallel":       s.get("door_bed_parallel") is True,
         # Bis v1.1.33 kamen diese drei nur über den Start-Aufruf herein und blieben
         # für den GANZEN Lauf eingefroren — „AMS verwenden" auszuschalten wirkte erst
         # nach Stopp und Neustart der Farm.
@@ -1769,6 +1772,10 @@ _arm_holder: Optional[str] = None      # wer den Arm gerade hat (für die Anzeig
 _arm_waiting: list = []                # wer wartet (Reihenfolge = Warteschlange)
 
 
+# Läuft gerade eine Arm-Fahrt der Arm-Kette einer ∥-Gruppe? Nur _run_group setzt das.
+_arm_drive: contextvars.ContextVar = contextvars.ContextVar("arm_drive", default=None)
+
+
 class arm_access:
     """`async with arm_access("printer-1", "Auswerfen"):` — belegt den Arm.
 
@@ -1785,6 +1792,9 @@ class arm_access:
             _arm_waiting.append(self.who)
             _log(f"⏳ {self.who} wartet auf den OTTOeject (belegt von {_arm_holder})", en=f"⏳ {self.who} waits for the OTTOeject (held by {_arm_holder})")
         await _arm_lock.acquire()
+        self._drive = _arm_drive.get()
+        if self._drive is not None:
+            self._drive["busy"] += 1          # ab hier gilt die Fahrt als begonnen
         if self.who in _arm_waiting:
             _arm_waiting.remove(self.who)
         _arm_holder = self.who
@@ -1792,6 +1802,8 @@ class arm_access:
 
     async def __aexit__(self, *exc):
         global _arm_holder
+        if self._drive is not None:
+            self._drive["busy"] -= 1
         _arm_holder = None
         _arm_lock.release()
         return False
@@ -5603,33 +5615,81 @@ async def _run_group(group: list, job: dict, device: Device, use_ams: bool, poll
                      min_min: int, prep_steps: list, fail_steps: list) -> None:
     """Eine ∥-Gruppe. Arm-Schritte laufen als EINE Kette in Listenreihenfolge (es gibt
     nur einen Arm), alles andere daneben. Beim ersten Fehler werden die übrigen
-    abgebrochen, bevor der Fehler weitergeht.
+    abgebrochen, bevor der Fehler weitergeht. Eine begonnene Arm-Fahrt aber wird zu Ende
+    abgewartet und gebucht: Der Abbruch hielte nur das Warten an, der Arm führe weiter,
+    und niemand wüsste danach, ob die Tür offen ist. Weitere Arm-Schritte beginnen nicht.
 
     Bis v1.1.45 liefen alle per gather: „Platte einlegen ∥ Tür schließen" kam in
     beliebiger Reihenfolge an den Arm (mit Referenzfahrt auch „Tür zu" vor dem
     Einlegen), und schlug das Einlegen fehl, schloss die Tür trotzdem."""
     arm = [s for s in group if s.get("type") in sequence_steps.ARM_STEP_TYPES]
     rest = [s for s in group if s.get("type") not in sequence_steps.ARM_STEP_TYPES]
+    drive = {"busy": 0, "stop": False}
+
+    def label(s):
+        return s.get("label") or s.get("type") or "?"
 
     async def arm_chain():
+        _arm_drive.set(drive)
         for s in arm:
+            if drive["stop"]:
+                return
+            drive["label"] = label(s)
             await _run_step_checked(s, job, device, use_ams, poll_sec, min_min, prep_steps, fail_steps)
 
-    tasks = ([asyncio.ensure_future(arm_chain())] if arm else []) + [
-        asyncio.ensure_future(_run_step_checked(s, job, device, use_ams, poll_sec, min_min,
-                                                prep_steps, fail_steps)) for s in rest]
+    arm_task = asyncio.ensure_future(arm_chain()) if arm else None
+    names = {asyncio.ensure_future(_run_step_checked(s, job, device, use_ams, poll_sec, min_min,
+                                                     prep_steps, fail_steps)): label(s) for s in rest}
+    tasks = ([arm_task] if arm else []) + list(names)
     try:
         done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+        failed = next((t for t in done if not t.cancelled() and t.exception() is not None), None)
+        if failed is None:
+            return
+        drive["stop"] = True
+        for t in pending:
+            if t is not arm_task:
+                t.cancel()
+        if arm_task in pending and drive["busy"]:
+            _log(f"⚠ „{names.get(failed, drive.get('label'))}“ abgebrochen: {failed.exception()} — die begonnene "
+                 "Fahrt des OTTOeject wird noch abgewartet",
+                 en=f'⚠ "{names.get(failed, drive.get("label"))}" aborted: "{failed.exception()}" — waiting '
+                    'for the OTTOeject move that already started')
+            # Nach dem Notaus fährt nichts mehr: nicht warten. Eine hängende Fahrt
+            # endet an ihrem Zeitlimit.
+            while not arm_task.done() and drive["busy"] and _farm.get("stop_reason") != "Notaus":
+                await asyncio.wait([arm_task], timeout=0.2)
+        if arm_task is not None and not arm_task.done():
+            arm_task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
     except asyncio.CancelledError:
         for t in tasks:
             t.cancel()
         raise
-    failed = next((t for t in done if not t.cancelled() and t.exception() is not None), None)
-    if failed is not None:
-        for t in pending:
-            t.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
-        raise failed.exception()
+    # Scheitern beide, zählt der Fehler des Arms (er sagt, wo Arm und Platte stehen).
+    errors = [t for t in tasks if not t.cancelled() and t.exception() is not None]
+    main = arm_task if arm_task in errors else failed
+    for t in errors:
+        if t is not main:
+            name = names.get(t, drive.get("label"))
+            _log(f"⚠ Auch „{name}“ ist fehlgeschlagen: {t.exception()}",
+                 en=f'⚠ "{name}" failed as well: "{t.exception()}"')
+    raise main.exception()
+
+
+def _door_bed_pair(first: list, second: list) -> bool:
+    """Dürfen diese zwei aufeinanderfolgenden Gruppen zusammen laufen? Nur je EIN Schritt:
+    „Tür öffnen“ und eine Fahrt, die das Bett sicher senkt. Ein Schritt mit Bedingung bleibt
+    für sich, sie wird am Stand VOR ihm ausgewertet."""
+    if len(first) != 1 or len(second) != 1:
+        return False
+    a, b = first[0], second[0]
+    if any((s.get("condition") or {}).get("check") for s in (a, b)):
+        return False
+    for door, bed in ((a, b), (b, a)):
+        if start_checks.step_op(door, _macro_kind) == "open_door" and end_height.only_lowers_bed(bed):
+            return True
+    return False
 
 
 async def _exec_sequence(steps: list, job: dict, device: Device, use_ams: bool,
@@ -5644,8 +5704,8 @@ async def _exec_sequence(steps: list, job: dict, device: Device, use_ams: bool,
     groups = _group_steps(steps)
 
     gi = 0
+    after_print = False
     while gi < len(groups):
-        group = groups[gi]
         if _farm["stopping"]:
             raise RuntimeError("Gestoppt")
         while _farm["paused"] and not _farm["stopping"]:
@@ -5670,6 +5730,14 @@ async def _exec_sequence(steps: list, job: dict, device: Device, use_ams: bool,
             logger.warning(f"Geometry not loaded: {e}")
             _farm["geometry"] = None
 
+        # Erst hier, mit frischen Einstellungen: Gruppiert wird nur zur Laufzeit, die
+        # gespeicherte Sequenz bleibt wie sie ist.
+        if after_print and _farm.get("door_bed_parallel") and gi + 1 < len(groups) \
+                and _door_bed_pair(groups[gi], groups[gi + 1]):
+            groups[gi:gi + 2] = [groups[gi] + groups[gi + 1]]
+            _log("⇉ Tür öffnen und Bett senken laufen gleichzeitig",
+                 en="⇉ Opening the door and lowering the bed at the same time")
+        group = groups[gi]
         label = " + ".join(s.get("label", s.get("type", "?")) for s in group)
         total = len(groups)
         _farm["seq_step_idx"] = gi
@@ -5688,6 +5756,8 @@ async def _exec_sequence(steps: list, job: dict, device: Device, use_ams: bool,
                                     prep_steps, fail_steps)
         else:
             await _run_group(group, job, device, use_ams, poll_sec, min_min, prep_steps, fail_steps)
+
+        after_print = after_print or any(s.get("type") == "wait_print" for s in group)
 
         # Druck ist durch → wurde die Sequenz in der Zwischenzeit geändert, läuft der
         # Rest dieses Zyklus schon nach der neuen Fassung.
@@ -6457,6 +6527,7 @@ class SettingsPayload(BaseModel):
     operating_hours_enabled: bool = False
     operating_schedule:      List[dict] = []   # 7 Einträge [{enabled,start,end}], Index 0=Mo
     exact_color_only:        bool = False      # nur exakte Farbe drucken, sonst pausieren
+    door_bed_parallel:       bool = False      # Bett senken, während die Tür aufgeht
     # Legacy (vor v1.0.59) — weiterhin akzeptiert für alte Clients/Backups:
     operating_start:         str  = "22:00"
     operating_end:           str  = "06:00"

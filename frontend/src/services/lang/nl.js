@@ -2798,4 +2798,6 @@ export default {
   "Danach gelten als leer: {0}. Nimm dort liegende Platten vorher heraus und leg alle genau in die angezeigten Fächer.": "Daarna gelden als leeg: {0}. Haal platen die daar liggen eerst weg en leg alle platen precies in de getoonde vakken.",
   "Die Fächer haben sich seit deiner Bestätigung geändert. Bitte neu entscheiden.": "De vakken zijn veranderd sinds je bevestiging. Beslis opnieuw.",
   "Nicht umgelegt, Platten bleiben eingetragen": "Niet verplaatst, platen blijven ingevoerd",
+  "Bett senken, während die Tür aufgeht": "Bed laten zakken terwijl de deur opengaat",
+  "Nach dem Druck laufen „Tür öffnen“ und eine direkt davor oder danach stehende Bettfahrt auf mindestens Z200 gleichzeitig; steht ein anderer Schritt dazwischen (wie im Standard-Zyklus), ändert sich nichts. Noch nicht an deiner Anlage getestet.": "Na de print lopen „Deur openen“ en een direct ervoor of erna staande bedbeweging naar minstens Z200 tegelijk; staat er een andere stap tussen (zoals in de standaardcyclus), dan verandert er niets. Nog niet op jouw installatie getest.",
 }

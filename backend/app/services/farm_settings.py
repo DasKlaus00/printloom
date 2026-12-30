@@ -79,7 +79,9 @@ DEFAULTS = {"poll_interval": 20, "min_print_minutes": 0, "use_ams": True,
             # „Nur exakte Farbe" (1.4): True → es wird NICHT auf eine nur
             # ähnliche Ersatzfarbe ausgewichen. Ohne exakten Treffer pausiert
             # die Farm (manuelle AMS-Zuordnung), statt falsch zu drucken.
-            "exact_color_only":        False}
+            "exact_color_only":        False,
+            # Nach dem Druck „Tür öffnen“ und die Bettfahrt daneben gleichzeitig fahren.
+            "door_bed_parallel":       False}
 
 
 # Erlaubte Aktionen je Fehler: die der Einstellungs-Seite, dazu ältere, die noch in
