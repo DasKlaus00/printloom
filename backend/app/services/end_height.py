@@ -57,20 +57,12 @@ def bed_target(step: dict) -> Optional[float]:
     return None
 
 
-_ONLY_Z = re.compile(r'G90|G0*[01](?:\s*[ZF]\d*\.?\d+)+')
-
-
 def only_lowers_bed(step: dict) -> bool:
-    """Senkt dieser Schritt eindeutig nur das Bett? Verlangt wird mindestens die übliche
-    Übergabehöhe (DEFAULT_MM): Wo das Bett nach dem Druck steht, weiß niemand, ein kleineres
-    Ziel kann es heben. Referenzieren, relative Fahrten, andere Achsen und jede sonstige Zeile
-    zählen nicht."""
-    t = step.get("type")
-    if t == "gcode":
-        lines = [z.split(";", 1)[0].strip().upper() for z in str(step.get("value") or "").splitlines()]
-        if not all(_ONLY_Z.fullmatch(z) for z in lines if z):
-            return False
-    elif t != "bambu_move":
+    """Senkt dieser Schritt eindeutig nur das Bett UND wartet darauf? Das tut nur
+    „Bambu Position Z“. Eine Bettfahrt als G-code gilt nach dem Senden als fertig, während das
+    Bett noch fährt. Verlangt wird mindestens die übliche Übergabehöhe (DEFAULT_MM): Wo das Bett
+    nach dem Druck steht, weiß niemand, ein kleineres Ziel kann es heben."""
+    if step.get("type") != "bambu_move":
         return False
     try:
         target = bed_target(step)

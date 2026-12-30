@@ -48,9 +48,10 @@ async def import_profile(profile: dict):
         autofarm.ensure_idle("Auto Farm oder Stresstest läuft — Regal-Aufbau erst nach dem Stopp ändern")
     applied = profiles.apply_profile(profile)
     errors = applied.pop("_errors", {})
+    notes = applied.pop("_hints", [])
     if not any(applied.values()):
         raise HTTPException(400, "; ".join(errors.values()) or "Profil enthielt keine anwendbaren Daten")
-    return {"success": True, "applied": applied, "errors": errors}
+    return {"success": True, "applied": applied, "errors": errors, "notes": notes}
 
 
 @router.get("/local")

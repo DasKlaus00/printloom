@@ -1319,6 +1319,9 @@ def _prepare_section(key: str, value):
             dropped += sum(1 for s in steps if s is None)
             out[name] = [s for s in steps if s is not None]
         return out, (f"{dropped} unbekannte Schritt(e) nicht übernommen" if dropped else None)
+    if key == "settings" and value.get("door_bed_parallel"):
+        from app.services import profiles
+        return {**value, "door_bed_parallel": False}, profiles.DOOR_BED_OFF
     if key == "geometry":
         wrong = [k for k, d in ottoeject_motion.DEFAULT_GEOMETRY.items()
                  if isinstance(d, (dict, list)) and value.get(k) is not None and not isinstance(value[k], type(d))]

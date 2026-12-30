@@ -192,8 +192,15 @@ def test_nicht_gruppiert(anlage, folge):
     ("G1 X10 Z200", False), ("G1 Z50", False), ("G1 Z200\nG1 Z10", False), ("M400", False),
     ("G1 Z-200", False), ("", False),
 ])
-def test_nur_eindeutiges_senken_per_gcode(gcode, senkt):
-    assert end_height.only_lowers_bed({"type": "gcode", "value": gcode}) is senkt
+def test_bettfahrt_per_gcode_laeuft_immer_nacheinander(gcode, senkt):
+    """„Fertig“ heißt dort nur gesendet: nie paaren, auch wenn die Zeilen nur senken."""
+    step = {"type": "gcode", "value": gcode}
+    assert not end_height.only_lowers_bed(step)
+    assert not af._door_bed_pair([TUER], [step])
+
+
+def test_nur_der_wartende_bettschritt_zaehlt():
+    assert end_height.only_lowers_bed({"type": "bambu_move", "z": 200})
 
 
 def test_homing_und_kaputter_wert_zaehlen_nicht():

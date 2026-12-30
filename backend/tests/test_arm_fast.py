@@ -229,14 +229,15 @@ def _ohne_f(lines):
 
 
 @pytest.mark.parametrize("op,geaendert", [
-    ("open_door", {"G1 Z85 F3000", "G1 X720 Y280 F4000"}),
-    ("close_door", {"G1 Z85 F3000", "G1 X1065 Y0 F4000", "G1 X815 Y119 F4000"}),
+    ("open_door", {"G1 X720 Y280 F4000"}),
+    ("close_door", {"G1 X1065 Y0 F4000", "G1 X815 Y119 F4000"}),
 ])
 def test_tuer_nur_der_vorschub_freier_abschnitte(op, geaendert):
     neu = m.build_op(magnet(door=True), op, check=False).split("\n")
     alt = GOLDEN[f"magnet {op} -"]
     assert _ohne_f(neu) == _ohne_f(alt)                 # derselbe Weg
     assert {a for a, b in zip(neu, alt) if a != b} == geaendert
+    assert next(ln for ln in neu if ln.startswith("G1 Z")) == "G1 Z85 F1000"   # Arm womöglich im Drucker
 
 
 def test_tuer_mit_klemm_greifer_unveraendert():
@@ -427,6 +428,23 @@ def test_speichern_lehnt_werte_ausserhalb_ab(tmp_path, monkeypatch):
     r = client.put("/api/control/ottoeject/geometry", json={"fast": {"fetch": True}}, headers=head)
     assert r.status_code == 200
     assert client.get("/api/control/ottoeject/geometry").json()["geometry"]["fast"]["fetch"] is True
+
+
+def test_sicherung_schaltet_tuer_und_bett_nie_ein():
+    value, note = system._prepare_section("settings", {"door_bed_parallel": True, "poll_interval": 9})
+    assert value == {"door_bed_parallel": False, "poll_interval": 9}
+    assert "Bett senken" in note
+    assert system._prepare_section("settings", {"door_bed_parallel": False})[1] is None
+
+
+def test_profil_schaltet_tuer_und_bett_nie_ein(tmp_path, monkeypatch):
+    from app.services import farm_settings, profiles
+    monkeypatch.setattr(farm_settings, "PATH", str(tmp_path / "settings.json"))
+    out = profiles.apply_profile({"settings": {"door_bed_parallel": True, "poll_interval": 9}})
+    saved = farm_settings.read_checked()
+    assert saved["door_bed_parallel"] is False and saved["poll_interval"] == 9
+    assert out["_hints"] == [profiles.DOOR_BED_OFF]
+    assert "_hints" not in profiles.apply_profile({"settings": {"poll_interval": 9}})
 
 
 # ── Offener Merker: der erhöhte Wert ist nie der alte ───────────────────────

@@ -1525,16 +1525,17 @@ def _door_close_arc(sx, sy, ex, ey, d):
     return cx - sx, cy - sy
 
 
-def _door_feeds(g: dict) -> tuple[int, int, str]:
-    """(Z vor der Anfahrt, XY der Anfahrt, Vorschub beim Wegfahren nach dem Schließen).
+def _door_feeds(g: dict) -> tuple[int, str]:
+    """(XY der Anfahrt, Vorschub beim Wegfahren nach dem Schließen).
 
-    Nur Abschnitte, in denen der Stift nicht in der Tür hängt und der Arm frei steht; der
-    Weg selbst bleibt Punkt für Punkt der gemessene. Schneller nur mit „door“ und dem
-    Magnet-Greifer (mit ihm fährt die Tür ausschließlich ein leerer Arm). Z 3000 und
-    XY 4000 kommen in den gemessenen bzw. den Reisefahrten schon vor."""
+    Nur Abschnitte, in denen der Stift nicht in der Tür hängt; der Weg selbst bleibt Punkt
+    für Punkt der gemessene. Schneller nur mit „door“ und dem Magnet-Greifer (mit ihm fährt
+    die Tür ausschließlich ein leerer Arm). XY 4000 kommt in den Reisefahrten schon vor.
+    Die erste Z-Fahrt davor bleibt immer bei F1000: Wo der Arm dann steht, hängt vom Ablauf
+    ab, nach dem Einlegen noch im Drucker unter der frischen Platte."""
     if clean_fast(g.get("fast"))["door"] and gripper_motion(g) == "magnet":
-        return 3000, 4000, " F4000"
-    return 1000, 3000, ""
+        return 4000, " F4000"
+    return 3000, ""
 
 
 def open_door(g: dict, printer=None) -> list[str]:
@@ -1546,11 +1547,11 @@ def open_door(g: dict, printer=None) -> list[str]:
     z_engage = fz + DOOR_ENGAGE_MM
     y_hook = fy + DOOR_HOOK_MM
     i_val, j_val, arc_x = _door_open_arc(fx, y_hook, d)
-    f_z, f_xy, _ = _door_feeds(g)
+    f_xy, _ = _door_feeds(g)
     return [
         "M117 Opening door...",
-        f"G1 Z{_n(fz)} F{f_z}", "M400",                      # frei: nur Höhe
-        f"G1 X{_n(fx)} Y{_n(fy)} F{f_xy}", "M400",           # frei: Anfahrt vor die Tür
+        f"G1 Z{_n(fz)} F1000", "M400",
+        f"G1 X{_n(fx)} Y{_n(fy)} F{f_xy}", "M400",           # Anfahrt vor die Tür
         f"G1 Y{_n(fy + DOOR_REACH_MM)} F3000", "M400",
         f"G1 Z{_n(z_engage)} F1000", "M400",
         f"G1 Y{_n(y_hook)} F1000", "M400",
@@ -1581,11 +1582,11 @@ def close_door(g: dict, printer=None) -> list[str]:
     sx = kx - DOOR_CLOSE_RUNUP_MM
     i_val, j_val = _door_close_arc(sx, ky, ex, ey, d)
     (ax, ay), (bx, by) = DOOR_CLOSE_OFF
-    f_z, f_xy, f_away = _door_feeds(g)
+    f_xy, f_away = _door_feeds(g)
     return [
         "M117 Closing door...",
-        f"G1 Z{_n(kz)} F{f_z}", "M400",                      # frei: nur Höhe
-        f"G1 X{_n(kx)} Y{_n(ky)} F{f_xy}", "M400",           # frei: Anfahrt neben die Tür
+        f"G1 Z{_n(kz)} F1000", "M400",
+        f"G1 X{_n(kx)} Y{_n(ky)} F{f_xy}", "M400",           # Anfahrt neben die Tür
         f"G1 Z{_n(kz + DOOR_ENGAGE_MM)} F3000", "M400",
         f"G1 X{_n(sx)} F3000", "M400",
         f"G2 X{_n(ex)} Y{_n(ey)} I{_n(i_val)} J{_n(j_val)}", "M400",
