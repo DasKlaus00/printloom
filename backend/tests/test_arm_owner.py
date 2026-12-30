@@ -34,6 +34,7 @@ FREMD = {"instance": "f" * 32, "name": "anderer-rechner", "since": "2030-01-01T1
 class Moonraker:
     def __init__(self):
         self.items, self.posts, self.database, self.state = {}, [], True, "ready"
+        self.idle, self.db_error, self.db_write_error = "Ready", 0, False
         mr = self
 
         class H(BaseHTTPRequestHandler):
@@ -51,6 +52,9 @@ class Moonraker:
             def do_GET(self):
                 url = urlparse(self.path)
                 if url.path == "/server/database/item":
+                    if mr.db_error:
+                        mr.db_error -= 1
+                        return self._send(500, {"error": {"code": 500, "message": "kaputt"}})
                     key = parse_qs(url.query)["key"][0]
                     if not mr.database or key not in mr.items:
                         return self._send(404, {"error": {"code": 404, "message": "Not Found"}})
@@ -59,7 +63,7 @@ class Moonraker:
                 if url.path == "/printer/info":
                     return self._send(200, {"result": {"state": mr.state}})
                 return self._send(200, {"result": {"status": {"toolhead": {
-                    "position": [10, 10, 10, 0], "homed_axes": "xyz"}}}})
+                    "position": [10, 10, 10, 0], "homed_axes": "xyz"}, "idle_timeout": {"state": mr.idle}}}})
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
@@ -68,6 +72,8 @@ class Moonraker:
                 if path == "/server/database/item":
                     if not mr.database:
                         return self._send(404, {"error": {"code": 404, "message": "Not Found"}})
+                    if mr.db_write_error:
+                        return self._send(500, {"error": {"code": 500, "message": "kaputt"}})
                     mr.items[body["key"]] = body["value"]
                     return self._send(200, {"result": body})
                 mr.posts.append((path, body))
@@ -124,11 +130,15 @@ class FakeDB:
 def mr(monkeypatch):
     server = Moonraker()
     monkeypatch.setattr(arm_owner, "_request", ECHT)
+    monkeypatch.setattr(arm_owner, "READ_PAUSE_S", 0)
+    arm_owner._written.clear()
+    af._farm.pop("arm_check", None)
     monkeypatch.setattr(control, "_load_geometry", lambda: motion.merge_defaults(None))
     monkeypatch.setattr(control, "_rack_config", lambda: None)
     yield server
     server.server.shutdown()
     server.server.server_close()
+    af._farm.pop("arm_check", None)
 
 
 @pytest.fixture
@@ -144,7 +154,7 @@ def farm(mr, monkeypatch):
     monkeypatch.setattr(af, "_notify", push)
     af._farm.update(running=True, paused=False, stopping=False, needs_home=False,
                     arm={"holding": "none", "from": "", "job_id": None}, bed="empty")
-    for key in ("_returning", "_moving_plate", "_arm_moved_by_other"):
+    for key in ("_returning", "_moving_plate", "_before_mark", "arm_check", "recovery"):
         af._farm.pop(key, None)
     yield mr
     af._farm.clear()
@@ -160,7 +170,7 @@ def _claim(mr, **kw):
 
 def test_kein_eintrag_erst_die_fahrt_traegt_ein(mr):
     asyncio.run(arm_owner.require(mr.base))
-    assert asyncio.run(arm_owner.status(mr.base)) == {"state": "free", "foreign": False}
+    assert asyncio.run(arm_owner.status(mr.base)) == {"state": "free", "foreign": False, "check": False}
     assert mr.items == {}                                      # Lesen schreibt nie
     _claim(mr, moves=True)
     eintrag = mr.items["arm_owner"]
@@ -185,7 +195,7 @@ def test_fremder_eintrag_lehnt_jede_handfahrt_ab(mr):
     assert mr.items["arm_owner"] == FREMD
     status = asyncio.run(control.get_arm_owner(db))
     assert status == {"state": "foreign", "foreign": True, "name": "anderer-rechner",
-                      "since": FREMD["since"], "farm_running": True}
+                      "since": FREMD["since"], "farm_running": True, "check": False}
 
 
 def test_notaus_geht_trotz_fremdem_eintrag(mr):
@@ -210,7 +220,7 @@ def test_keine_antwort_heisst_nicht_fahren(monkeypatch):
     with pytest.raises(HTTPException) as e:
         asyncio.run(control._fire_moonraker_script(f"{tot}/printer/gcode/script", "G1 X1"))
     assert e.value.status_code == 502
-    assert asyncio.run(arm_owner.status(tot)) == {"state": "unknown", "foreign": False}
+    assert asyncio.run(arm_owner.status(tot)) == {"state": "unknown", "foreign": False, "check": False}
 
 
 def test_ohne_datenbank_wie_bisher(mr, caplog):
@@ -263,92 +273,283 @@ async def _bis(bedingung):
     raise AssertionError("Zustand nicht erreicht")
 
 
+def _schritt(**st):
+    return af._run_step_checked(st, {"id": 1, "slot": "1-1", "fileName": "a.3mf"}, None, False, 1, 0, [], [])
+
+
+G = {"type": "klipper_gcode", "value": "G1 X5 F600"}
+
+
+async def _weiter():
+    af._farm["paused"] = False
+
+
+def _db(mr):
+    return FakeDB(mr.server.server_port)
+
+
 def test_wechsel_waehrend_die_farm_laeuft(farm):
     async def lauf():
-        await af._do_macro(FAHRT)
+        await _schritt(**G)
         assert len(farm.fahrten()) == 1 and farm.items["arm_owner"]["farm_running"] is True
         farm.items["arm_owner"] = {**FREMD, "last_mover": arm_owner.instance_id()}
-        task = asyncio.create_task(af._do_macro(FAHRT))
+        task = asyncio.create_task(_schritt(**G))
         await _bis(lambda: af._farm["paused"])
         assert af._farm["error_class"] == "arm_foreign" and len(farm.fahrten()) == 1
-        # Fortsetzen ohne Übernahme hält wieder an.
-        af._farm["paused"] = False
+        await _weiter()                          # ohne Übernahme hält es wieder an
         await _bis(lambda: af._farm["paused"])
         assert len(farm.fahrten()) == 1
-        await control.take_over_arm(FakeDB(farm.server.server_port))
-        af._farm["paused"] = False
+        await control.take_over_arm(_db(farm))    # der andere ist nie gefahren
+        assert not af._farm.get("arm_check")
+        await _weiter()
         await asyncio.wait_for(task, 10)
         assert len(farm.fahrten()) == 2
     asyncio.run(lauf())
 
 
-def test_stopp_waehrend_des_wartens_sendet_nichts(farm):
-    farm.items["arm_owner"] = dict(FREMD)
-    af._farm["arm"] = {"holding": "printed", "from": "", "job_id": 1}
+def test_nach_der_haltepause_pruefen_die_tore_neu_und_das_skript_wird_neu_gebaut(farm, monkeypatch):
+    tore, skripte = [], []
+
+    async def tor(*a, **kw):
+        tore.append(1)
+
+    async def leer(*a, **kw):
+        pass
+    monkeypatch.setattr(af, "_saved_gate", leer)
+    monkeypatch.setattr(af, "_require_plate", leer)
+    monkeypatch.setattr(af, "_eject_room_gate", tor)
+
+    def bauen(*a, **kw):
+        skripte.append(f"M220 S100\nG1 X{len(skripte) + 1} F600")
+        if len(skripte) == 1:                    # der Wechsel kommt erst NACH allen Toren
+            farm.items["arm_owner"] = dict(FREMD)
+        return skripte[-1]
+    monkeypatch.setattr(motion, "build_op", bauen)
+    af._farm["bed"] = "printed"
 
     async def lauf():
-        task = asyncio.create_task(af._do_macro(FAHRT))
+        task = asyncio.create_task(_schritt(type="app_op", value="eject"))
         await _bis(lambda: af._farm["paused"])
-        af._farm["stopping"] = True
-        with pytest.raises(arm_owner.ArmRefused, match="Gestoppt"):
-            await asyncio.wait_for(task, 10)
-    asyncio.run(lauf())
-    assert farm.fahrten() == [] and af._farm["arm"]["holding"] == "printed"
-
-
-def test_einlagern_abgelehnt_sperrt_kein_fach(farm, monkeypatch):
-    farm.items["arm_owner"] = dict(FREMD)
-    af._farm["running"] = False
-    af._farm["arm"] = {"holding": "unknown", "from": "", "job_id": 1}
-    af._farm["_moving_plate"] = {"arm": {"holding": "printed", "from": "", "job_id": 1}, "bed": "empty"}
-    gesperrt = []
-    monkeypatch.setattr(af, "_lock_store_slot", lambda *a, **kw: gesperrt.append(a))
-    with pytest.raises(arm_owner.ArmRefused):
-        asyncio.run(af._drive_step("store", FAHRT, {"id": 1, "slot": "1-2"}))
-    assert not gesperrt and af._farm["arm"]["holding"] == "printed" and "_storing" not in af._farm
-
-
-def test_fuhr_der_andere_wird_vor_der_fahrt_der_greifer_geprueft(farm):
-    farm.items["arm_owner"] = dict(FREMD)
-
-    async def lauf():
-        await control.take_over_arm(FakeDB(farm.server.server_port))
-        assert af._farm["needs_home"] is True
-        af._farm["needs_home"] = False               # Referenzfahrt ist hier nicht das Thema
-        task = asyncio.create_task(af._do_macro(FAHRT))
-        await _bis(lambda: af._farm["paused"])
-        assert af._farm["error_class"] == "gripper_unknown" and farm.fahrten() == []
-        af._farm["paused"] = False
+        # Nichts gesendet, Buchung wie vor der Fahrtmarke.
+        assert farm.fahrten() == [] and af._farm["arm"]["holding"] == "none"
+        assert af._farm["bed"] == "printed" and "_moving_plate" not in af._farm
+        farm.items["arm_owner"] = {**FREMD, "instance": arm_owner.instance_id(), "session": arm_owner.SESSION,
+                                   "last_mover": None}
+        await _weiter()
         await asyncio.wait_for(task, 10)
     asyncio.run(lauf())
-    assert len(farm.fahrten()) == 1
+    assert len(tore) == 2 and len(skripte) == 2
+    assert farm.fahrten() == ["G90\n" + skripte[1]]
+    assert af._farm["arm"]["holding"] == "printed"
 
 
-def test_uebernahme_im_stand_fragt_nach_dem_greifer(farm):
-    farm.items["arm_owner"] = dict(FREMD)
-    af._farm["running"] = False
-    asyncio.run(control.take_over_arm(FakeDB(farm.server.server_port)))
-    assert af._farm["arm"]["holding"] == "unknown" and af._farm["needs_home"] is True
-    assert af._farm["recovery"]["arm"]["holding"] == "unknown"
-
-
-def test_druckerschritt_haelt_bei_fremdem_arm(farm, monkeypatch):
-    farm.items["arm_owner"] = dict(FREMD)
+@pytest.mark.parametrize("schritt", [G, {"type": "gcode", "value": "G28"}])
+def test_fuhr_der_andere_wird_erst_bestaetigt(farm, monkeypatch, schritt):
+    """Auch Druckerschritte; der Merker steht am Arm, also auch nach Stopp und Neustart."""
     gesendet = []
 
     async def gcode(*a):
         gesendet.append(a)
+
+    async def leer(*a, **kw):
+        pass
     monkeypatch.setattr(af, "_do_bambu_gcode", gcode)
+    monkeypatch.setattr(af, "_bed_move_gate", leer)
+    farm.items["arm_owner"] = dict(FREMD)
 
     async def lauf():
-        task = asyncio.create_task(af._exec_step({"type": "gcode", "value": "G28"}, {"slot": "1-1"},
-                                                 None, False, 1, 0, []))
+        await control.take_over_arm(_db(farm))
+        af._farm.pop("arm_check")                # wie nach einem verlorenen Vermerk
+        task = asyncio.create_task(_schritt(**schritt))
         await _bis(lambda: af._farm["paused"])
+        assert af._farm["error_class"] == "arm_unchecked" and af._farm["arm_check"]
+        assert farm.fahrten() == [] and gesendet == []
+        with pytest.raises(HTTPException):
+            await af.pause_farm(af.PauseBody(paused=False))
+        await control.confirm_arm_check()
+        assert af._farm["error_class"] == "confirmed" and not af._farm.get("arm_check")
+        af._farm["needs_home"] = False
+        await _weiter()
+        await asyncio.wait_for(task, 10)
+    asyncio.run(lauf())
+    assert len(farm.fahrten()) + len(gesendet) == 1
+
+
+def test_ungeprueft_sperrt_start_und_handfahrten_und_uebersteht_neustart(farm, monkeypatch, tmp_path):
+    monkeypatch.setattr(af, "STATE_PATH", str(tmp_path / "state.json"))
+    af._farm["running"] = False
+    farm.items["arm_owner"] = dict(FREMD)
+    regal = []
+    monkeypatch.setattr(af.rack_store, "save", lambda *a: regal.append(a))
+    asyncio.run(control.take_over_arm(_db(farm)))
+    assert af._farm["arm_check"] and asyncio.run(control.get_arm_owner(_db(farm)))["check"]
+    for coro in (control.jog_ottoeject({"axis": "x", "delta": 1}, _db(farm)),
+                 control.send_klipper_gcode({"gcode": "G28"}, _db(farm)),
+                 control.run_ottoeject_op({"op": "park"}, _db(farm)),
+                 control.execute_macro(MacroExecutionRequest(macro_name="OTTOEJECT_HOME"), _db(farm)),
+                 af._start_farm(af.StartRequest(bambu_id=1, use_ams=False, poll_interval=5,
+                                                min_print_minutes=1)),
+                 af._refuse_foreign_arm()):
+        with pytest.raises(HTTPException) as e:
+            asyncio.run(coro)
+        assert e.value.status_code == 409
+    assert farm.fahrten() == [] and regal == []
+    af._farm.pop("arm_check")                    # Neustart: aus der Zustandsdatei
+    af._init_recovery()
+    assert af._farm["arm_check"]
+    asyncio.run(control.confirm_arm_check())
+    asyncio.run(arm_owner.require(farm.base))
+
+
+@pytest.mark.parametrize("weg", ["farm", "hand", "makro"])
+def test_notaus_waehrend_der_pruefung_sendet_nichts(farm, monkeypatch, weg):
+    echt = arm_owner.require
+
+    async def spaet(base, **kw):
+        await echt(base, **kw)
+        if kw.get("moves"):
+            control._estops += 1                 # Notaus zwischen Prüfung und Senden
+    monkeypatch.setattr(arm_owner, "require", spaet)
+    if weg != "farm":
+        af._farm["running"] = False
+    coro = {"farm": lambda: af._do_macro(FAHRT),
+            "hand": lambda: control._fire_moonraker_script(f"{farm.base}/printer/gcode/script", "G1 X1"),
+            "makro": lambda: control.execute_macro(MacroExecutionRequest(macro_name="PARK_OTTOEJECT"), _db(farm))}
+    with pytest.raises((HTTPException, arm_owner.ArmRefused)):
+        asyncio.run(coro[weg]())
+    assert farm.fahrten() == []
+
+
+def test_farmstart_waehrend_der_pruefung_sendet_keine_handfahrt(farm, monkeypatch):
+    af._farm["running"] = False
+    echt = arm_owner.require
+
+    async def spaet(base, **kw):
+        await echt(base, **kw)
+        af._farm["running"] = True
+    monkeypatch.setattr(arm_owner, "require", spaet)
+    with pytest.raises(HTTPException):
+        asyncio.run(control._fire_moonraker_script(f"{farm.base}/printer/gcode/script", "G1 X1"))
+    assert farm.fahrten() == []
+
+
+def test_ablehnung_ist_nie_optional_erledigt(monkeypatch):
+    async def verpackt(*a, **kw):
+        try:
+            raise arm_owner.ArmUnreachable(arm_owner.NO_ANSWER)
+        except arm_owner.ArmRefused:
+            raise RuntimeError("Referenzfahrt fehlgeschlagen")
+    monkeypatch.setattr(af, "_exec_step", verpackt)
+    with pytest.raises(RuntimeError):
+        asyncio.run(_schritt(optional=True, **G))
+
+
+def test_datenbank_aus_haelt_an_und_sperrt_kein_fach(farm, monkeypatch):
+    gesperrt = []
+    monkeypatch.setattr(af, "_lock_store_slot", lambda *a, **kw: gesperrt.append(a))
+    af._farm["arm"] = {"holding": "printed", "from": "", "job_id": 1}
+    farm.db_error = 99
+
+    async def lauf():
+        af._mark_in_motion("store")
+        task = asyncio.create_task(af._redo(lambda: af._drive_step("store", FAHRT, {"id": 1, "slot": "1-2"})))
+        await _bis(lambda: af._farm["paused"])
+        assert af._farm["error_class"] == "arm_unreachable" and "Datenbank" in af._farm["error"]
+        assert not gesperrt and af._farm["arm"]["holding"] == "printed" and "_storing" not in af._farm
         af._farm["stopping"] = True
-        with pytest.raises(RuntimeError):
+        with pytest.raises(RuntimeError, match="Gestoppt"):
             await asyncio.wait_for(task, 10)
     asyncio.run(lauf())
-    assert gesendet == []
+    assert farm.fahrten() == [] and not gesperrt
+
+
+def test_ein_aussetzer_beim_lesen_haelt_nichts_an(mr):
+    mr.db_error = 1
+    _claim(mr, moves=True)
+    assert asyncio.run(arm_owner.read(mr.base)).kind == "own"
+
+
+def test_nur_das_auffrischen_scheitert_dann_wird_gefahren(mr, caplog):
+    _claim(mr)
+    mr.db_write_error = True
+    _claim(mr, moves=True)
+    assert any("not updated" in r.message for r in caplog.records)
+    mr.items.clear()                             # ohne Eintrag dagegen fährt nichts
+    with pytest.raises(arm_owner.ArmUnreachable):
+        _claim(mr, moves=True)
+
+
+def test_kopie_mit_gleicher_kennung(mr):
+    _claim(mr, moves=True)
+    eigener = dict(mr.items["arm_owner"])
+    mr.items["arm_owner"] = {**eigener, "session": "b" * 32}       # die Kopie hat sich eingetragen
+    with pytest.raises(arm_owner.ArmRefused, match="anderes"):
+        _claim(mr, moves=True)
+    assert asyncio.run(arm_owner.take_over(mr.base)) is True
+    mr.items["arm_owner"] = {**eigener, "session": "b" * 32}
+    arm_owner._written.clear()                                      # Neustart der einzigen Anlage
+    _claim(mr, moves=True)
+    assert mr.items["arm_owner"]["session"] == arm_owner.SESSION
+
+
+def test_unlesbare_kennung_wird_nicht_ersetzt(monkeypatch, tmp_path):
+    datei = tmp_path / "instance_id.json"
+    datei.write_text("{kaputt", encoding="utf-8")
+    monkeypatch.setattr(arm_owner, "ID_FILE", str(datei))
+    with pytest.raises(arm_owner.ArmRefused):
+        arm_owner.instance_id()
+    assert datei.read_text(encoding="utf-8") == "{kaputt"
+
+
+def test_uebernehmen_nicht_waehrend_der_arm_faehrt(mr):
+    mr.items["arm_owner"], mr.idle = dict(FREMD), "Printing"
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(control.take_over_arm(_db(mr)))
+    assert e.value.status_code == 409 and mr.items["arm_owner"] == FREMD
+
+
+def test_freigeben_bei_unlesbarem_besitzer_ohne_neustart(mr):
+    mr.items["arm_owner"] = "kaputt"
+    assert asyncio.run(control.resume_operations(_db(mr)))["success"]
+    assert ("/printer/firmware_restart", None) not in mr.posts
+
+
+def test_farm_merker_nur_ohne_neuen_lauf(mr):
+    _claim(mr, farm_running=True)
+    asyncio.run(arm_owner.farm_ended(mr.base, lambda: False))
+    assert mr.items["arm_owner"]["farm_running"] is True
+    asyncio.run(arm_owner.farm_ended(mr.base))
+    assert mr.items["arm_owner"]["farm_running"] is False
+
+
+def test_frist_laeuft_beim_pruefen_ab_kein_halt(monkeypatch):
+    geprueft = []                    # die Frist läuft genau während der ersten Prüfung ab
+
+    def problem(job):
+        geprueft.append(1)
+        return ("belegt", "x") if len(geprueft) == 1 else None
+
+    async def warten():
+        pass
+    monkeypatch.setattr(af.rack_store, "holding", lambda: not geprueft)
+    monkeypatch.setattr(af, "_assert_store_slot", lambda job: None)
+    monkeypatch.setattr(af, "_store_problem", problem)
+    monkeypatch.setattr(af, "_await_release", warten)
+
+    async def halt(*a, **kw):
+        raise AssertionError("Halt trotz Frist")
+    monkeypatch.setattr(af, "_hold_until_resumed", halt)
+    asyncio.run(af._store_gate({"slot": "1-1"}))
+
+
+def test_abgelehnte_fachaenderung_beendet_die_frist_nicht(monkeypatch):
+    from app.routers import rack_manager
+    beendet = []
+    monkeypatch.setattr(rack_manager.rack_store, "settle", lambda *a: beendet.append(a))
+    rack_manager.rack_store.save(rack_manager.rack_store.load())
+    with pytest.raises(HTTPException):
+        rack_manager.update_slot("1-1", {"status": "printing", "empty_plate": True})
+    assert beendet == []
 
 
 def test_fehlerklasse_hat_karte():
