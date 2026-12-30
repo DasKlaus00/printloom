@@ -560,18 +560,19 @@ def test_fehlerklasse_hat_karte():
 # ── Keine ungeschützte Sendestelle ───────────────────────────────────────────
 def test_jede_sendestelle_am_arm_ist_geschuetzt():
     """Wer G-code an den Arm schickt, prüft vorher den Besitzer. `moonraker_printer` spricht
-    nur mit Druckern (U1), nie mit dem Arm."""
+    nur mit Druckern (U1), nie mit dem Arm. `arm_accel` bekommt die Adresse von den Stellen hier,
+    die vorher geprüft haben; wer es aufruft, zählt darum selbst als Sendestelle."""
     app = pathlib.Path(__file__).resolve().parents[1] / "app"
     stellen = []
     for datei in app.rglob("*.py"):
-        if datei.name == "moonraker_printer.py":
+        if datei.name in ("moonraker_printer.py", "arm_accel.py"):
             continue
         quelle = datei.read_text(encoding="utf-8")
         for node in ast.walk(ast.parse(quelle)):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             text = ast.get_source_segment(quelle, node)
-            if "/printer/gcode/script\"" not in text:
+            if "/printer/gcode/script\"" not in text and "arm_accel.restore" not in text:
                 continue
             stellen.append(node.name)
             assert any(w in text for w in ("arm_owner.require(", "_assert_arm_ours(",
