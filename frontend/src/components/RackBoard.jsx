@@ -180,8 +180,8 @@ export default function RackBoard({ rackData, jobs, forecast, running, numbers, 
     <>
       <PlateTarget rackData={rackData} readOnly={readOnly} />
       {/* Schmal: Regale nebeneinander wischen statt Namen auf drei Zeichen kürzen */}
-      <div className={`overflow-x-auto -mx-1 px-1 ${racks.some(perSlot) ? 'rack-scroll' : ''}`}>
-        <div className="grid gap-3 items-stretch" style={{ gridTemplateColumns: `repeat(${racks.length}, minmax(7.5rem, 1fr))` }}>
+      <div className={`rack-box overflow-x-auto -mx-1 px-1 ${racks.some(perSlot) ? 'rack-scroll' : ''}`}>
+        <div className="rack-grid grid gap-3 items-stretch" style={{ gridTemplateColumns: `repeat(${racks.length}, minmax(var(--rack-col, 7.5rem), 1fr))` }}>
           {racks.map(r => (
             <section key={r.nr} className="flex flex-col gap-1 min-w-0" aria-label={tr('Regal {0}', r.nr)}>
               <header className="min-h-[2.5rem] sticky top-0 z-10 bg-surface-800">
