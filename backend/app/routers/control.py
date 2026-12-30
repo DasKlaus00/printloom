@@ -278,9 +278,11 @@ def _is_magnet() -> bool:
     return _motion.gripper_motion(_load_geometry()) == "magnet"
 
 
-# Zeilen, die mit einer Platte unbedenklich sind (Fahrten prüft Y). Alles andere kann vorfahren.
-_LOADED_LINE = re.compile(r"G[0-4]|G2[18]|G9[01]|M\d+|OTTOEJECT_HOME|FIRMWARE_RESTART|RESTART|RESPOND|STATUS|"
-                          r"SET_(?!KINEMATIC_POSITION)\w+")
+# Zeilen, die mit einer Platte unbedenklich sind (Fahrten prüft Y). Alles andere kann vorfahren,
+# auch ein Bogen (G2/G3): Er reicht weiter nach vorn als sein Endpunkt.
+_LOADED_LINE = re.compile(r"G[014]|G2[18]|G9[01]|M\d+|OTTOEJECT_HOME|FIRMWARE_RESTART|RESTART|RESPOND|STATUS|"
+                          r"GET_POSITION|QUERY_ENDSTOPS|HELP|#.*|"
+                          r"SET_(?!KINEMATIC_POSITION|GCODE_OFFSET)\w+")
 
 
 def _ends_touching(script: str, y=None) -> bool:
@@ -288,19 +290,23 @@ def _ends_touching(script: str, y=None) -> bool:
     das (wie beim Jog), auch wenn der Arm dort schon steht (`y`, None = unbekannt) und nur hoch
     oder quer fährt. Ein Ablegen macht den Greifer leer, danach zählen nur die Zeilen dahinter.
     Wohin eine relative Fahrt oder eine mit verschobenem Nullpunkt führt, ist unbekannt: Jede
-    nach vorn zählt."""
+    nach vorn zählt. Auch ein unbekannter Befehl zählt: Er kann überallhin fahren."""
     from app.routers import autofarm
     check = _geometry_check
     touched = relative = shifted = False
     for line in str(script or "").splitlines():
-        code, names = line.split(";", 1)[0], _command_names(line)
+        code, names = check.code_of(line), _command_names(line)
         if any(autofarm._macro_kind(n) in ("store", "place") for n in names):
             touched, y = False, JOG_FREE_Y_MM
         elif any(n in ("OTTOEJECT_HOME", "PARK_OTTOEJECT") for n in names) \
                 or "G28" in names and ("Y" in code.upper() or not re.search(r"[XZ]", code.upper())):
             y = 0.0
-        elif check._SETPOS_RE.match(code):
+        elif check._SETPOS_RE.match(code) or "SET_GCODE_OFFSET" in names:
+            if "MOVE" in code.upper() and ("Y" in code.upper() or y is None or y > JOG_FREE_Y_MM):
+                touched = True                   # MOVE=1 fährt den Versatz sofort
             shifted, y = True, None              # G90 hebt das nicht auf
+        elif re.match(r"\s*G[23](?![\d.])", code, re.IGNORECASE):      # auch „G2X220“
+            touched, y = True, None
         elif check._REL_RE.match(code):
             relative = True
         elif check._ABS_RE.match(code):
@@ -313,6 +319,8 @@ def _ends_touching(script: str, y=None) -> bool:
                 y = None if shifted or (relative and y is None) else y + v if relative else v
             if any(a != "y" for a, _v in ziel) and any(v is None or v > JOG_FREE_Y_MM for v in (davor, y)):
                 touched = True
+        elif any(not autofarm._macro_kind(n) and not _LOADED_LINE.fullmatch(n) for n in names):
+            touched, y = True, None
     return touched
 
 
@@ -621,17 +629,33 @@ async def emergency_state(db: Session = Depends(get_db)):
 
 
 # ── Klipper direkt ───────────────────────────────────────────────────────────
+NO_Y_SHIFT = ("Dieser Befehl verschiebt den Y-Nullpunkt des Arms. Danach stimmen die Sperren für den "
+              "Magnet-Greifer nicht mehr. Er wird nicht gesendet.")
+
+
 def _command_names(script: str) -> list:
     """Der Befehlsname jeder Zeile, wie Klipper ihn liest: groß, ohne Kommentar und
     Zeilennummer. Interne Macros (führender Unterstrich) zählen wie die äußeren."""
     names = []
     for line in str(script or "").splitlines():
-        words = line.split(";", 1)[0].upper().split()
-        if words and re.fullmatch(r"N\d+", words[0]):
-            words = words[1:]
+        words = _geometry_check.code_of(line).upper().split()
         if words:
             names.append(words[0].lstrip("_"))
     return names
+
+
+# Ganze Zeile ohne Leerzeichen. G92 ohne Achse setzt alle; SET_KINEMATIC_POSITION kann auch
+# ohne Y eine unbekannte Lage als referenziert ausgeben.
+_Y_SHIFT = re.compile(r"G92(?![\d.])(?:.*Y|(?!.*[XZE]))|SET_KINEMATIC_POSITION|"
+                      r"SET_GCODE_OFFSET.*Y(?!=[+-]?0*\.?0*(?:[A-Z]|$))")
+
+
+def _shifts_y(script: str) -> bool:
+    """Verschiebt eine Zeile den Y-Nullpunkt? Das gilt über den Aufruf hinaus: Ein späteres
+    „G1 Y50“ führe woanders hin, als jede Prüfung rechnet. Zurück auf 0 bleibt bei
+    leerem Greifer erlaubt."""
+    return any(_Y_SHIFT.match("".join(_geometry_check.code_of(line).upper().split()))
+               for line in str(script or "").splitlines())
 
 
 async def _guard_gcode_macros(db: Session, script: str) -> None:
@@ -663,11 +687,15 @@ async def send_klipper_gcode(request: dict, db: Session = Depends(get_db)):
     gcode = request.get("gcode", "").strip()
     if not gcode:
         raise HTTPException(400, "Kein GCode angegeben")
-    await _guard_gcode_macros(db, gcode)
     from app.routers import autofarm
-    names = _command_names(gcode)
-    _assert_free_way([autofarm._macro_kind(n) for n in names], gcode)
-    touches = _is_magnet() and _moves(gcode) and _ends_touching(gcode, await _arm_y(db))
+    y = await _arm_y(db) if _is_magnet() and _moves(gcode) else JOG_FREE_Y_MM
+    # Erst nach dem Lesen der Lage: Bis dahin kann ein Druck starten oder eine andere Fahrt
+    # eine Platte geholt haben.
+    await _guard_gcode_macros(db, gcode)
+    _assert_free_way([autofarm._macro_kind(n) for n in _command_names(gcode)], gcode)
+    if _is_magnet() and _shifts_y(gcode):
+        raise HTTPException(409, NO_Y_SHIFT)
+    touches = _is_magnet() and _moves(gcode) and _ends_touching(gcode, y)
     gcode, running = await _send_script(db, gcode, touches=touches)
     return {"success": True, "gcode": gcode, "running": running}
 

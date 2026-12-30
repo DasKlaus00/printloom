@@ -3136,6 +3136,7 @@ const EN_STRINGS = {
   "In der Kalibrierung „Platte aufnehmen“ niedriger einlernen, dann fortsetzen.": "Teach “Pick up plate” lower in the calibration, then resume.",
   "Fach {0}: Das Fach darunter ist belegt oder gesperrt, der Greifer passt nicht dazwischen — ein höheres Fach nehmen": "Slot {0}: the slot below is occupied or locked and the gripper does not fit in between — use a higher slot",
   "Einmal der Reihe nach einmessen, danach nur noch nachstellen. Eingemessene Werte sind sofort gespeichert, Feinjustierungen erst mit „Speichern“.": "Calibrate once in order, then only fine-tune. Measured values are stored immediately, fine adjustments only with “Save”.",
+  "Dieser Befehl verschiebt den Y-Nullpunkt des Arms. Danach stimmen die Sperren für den Magnet-Greifer nicht mehr. Er wird nicht gesendet.": "This command shifts the arm’s Y zero point. After that, the safety locks for the magnetic gripper would no longer be correct. It is not sent.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

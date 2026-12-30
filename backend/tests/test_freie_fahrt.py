@@ -729,6 +729,10 @@ async def test_moegliche_platte_ist_vor_der_fahrt_vermerkt(anlage, monkeypatch):
     ("MOVE_TO_PRINTER\nG1 Y340", True), ("G91\nG1 Y60", True), ("G91\nG1 Y-60", False),
     ("G91\nSTORE_TO_RACK RACK=1 SLOT=1\nG1 Y60", True), ("G91\nG90\nG1 Y60", False),
     ("G92 Y0\nG1 Y60", True), ("; G1 Y340", False), ("G92 Y0\nG90\nG1 Y60", True),
+    ("N10 G1 Y340", True), ("N10G1 Y340", True), ("n5 G91\nN6 G1 Y60", True), ("SET_GCODE_OFFSET Y=140\nG1 Y200", True),
+    ("MEIN_MACRO", True), ("MEIN_MACRO\nSTORE_TO_RACK RACK=1 SLOT=1", False), ("M117 Hallo\nSET_VELOCITY_LIMIT", False),
+    ("SET_GCODE_OFFSET Y=240 MOVE=1", True), ("SET_GCODE_OFFSET Z=0.1 MOVE=1", False), ("G2 X220 Y100 I60 J0", True), ("g3X220 Y100 I60 J0", True),
+    ("N 10 G1 Y340", True), ("GET_POSITION\n# Notiz\nQUERY_ENDSTOPS", False), ("SAVE_GCODE_STATE", True),
 ])
 def test_eigener_gcode_kann_eine_platte_beruehren(gcode, beruehrt):
     assert control._ends_touching(gcode, 100.0) is beruehrt
@@ -787,3 +791,44 @@ async def test_stopp_holt_keine_platte_mehr(stand, monkeypatch):
     monkeypatch.setitem(af._farm, "stopping", True)
     with pytest.raises(RuntimeError, match="Gestoppt"):
         await af._magazine_gate()
+
+
+@pytest.mark.parametrize("gcode", ["N10 G1 Y300", "N10G1 Y300", "N1 G91\nN2 G1 Y80", "SET_GCODE_OFFSET Y=250\nG1 Y50",
+                                   "N 10 G1 Y300", "G2 X600 Y25 I250 J0"])
+@run
+async def test_zeilennummer_und_versatz_umgehen_die_sperre_nicht(anlage, gcode):
+    mit({"_hand_plate": True})
+    await abgelehnt(control.send_klipper_gcode({"gcode": gcode}, anlage["db"]), anlage)
+
+
+@run
+async def test_platte_waehrend_der_lageabfrage_sperrt_noch(anlage, monkeypatch):
+    """Während die Lage gelesen wird, holt eine andere Fahrt eine Platte."""
+    async def lage(_db):
+        af._farm["_hand_plate"] = True
+        return 100.0
+    monkeypatch.setattr(control, "_arm_y", lage)
+    await abgelehnt(control.send_klipper_gcode({"gcode": "G1 Y300"}, anlage["db"]), anlage)
+
+
+@pytest.mark.parametrize("gcode, ok", [
+    ("SET_GCODE_OFFSET Y=250", False), ("set_gcode_offset y = 0.5", False), ("SET_GCODE_OFFSET Y_ADJUST=5", False),
+    ("N5 G92 Y0", False), ("G92Y0", False), ("G92", False), ("G92 F5", False), ("SET_KINEMATIC_POSITION X=0", False), ("SET_KINEMATIC_POSITION Y=0", False),
+    ("SET_GCODE_OFFSET Y=0", True), ("SET_GCODE_OFFSET X=0 Y=0.0 Z=0", True), ("SET_GCODE_OFFSET Z=0.2", True),
+    ("G92 E0", True), ("G92 X0", True), ("G1 Y50", True)])
+@pytest.mark.parametrize("magnet", [True, False])
+@run
+async def test_y_nullpunkt_bleibt_beim_magnet_greifer_fest(anlage, monkeypatch, gcode, ok, magnet):
+    """Der Versatz überdauert den Aufruf: Ein späteres „G1 Y50“ führe sonst auf 300."""
+    monkeypatch.setattr(control, "_is_magnet", lambda: magnet)
+    if ok or not magnet:
+        await control.send_klipper_gcode({"gcode": gcode}, anlage["db"])
+        assert len(anlage["sent"]) == 1
+    else:
+        await abgelehnt(control.send_klipper_gcode({"gcode": gcode}, anlage["db"]), anlage)
+
+
+def test_zeilennummern_zaehlen_in_der_achspruefung():
+    from app.services import geometry_check as check
+    assert check.script_coords("N10 G1 Y900\nN 20 G1X5") == [("y", 900.0), ("x", 5.0)]
+    assert check.script_relative("N 1 G91\nN 2 G1 Y60") and not check.script_relative("N1 G90\nN2 G1 Y60")

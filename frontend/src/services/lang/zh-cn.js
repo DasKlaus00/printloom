@@ -2773,4 +2773,5 @@ export default {
   "In der Kalibrierung „Platte aufnehmen“ niedriger einlernen, dann fortsetzen.": "在校准中将“拾取打印板”示教得更低，然后继续。",
   "Fach {0}: Das Fach darunter ist belegt oder gesperrt, der Greifer passt nicht dazwischen — ein höheres Fach nehmen": "格位 {0}：下方格位已占用或已锁定，夹爪无法伸入 — 请使用更高的格位",
   "Einmal der Reihe nach einmessen, danach nur noch nachstellen. Eingemessene Werte sind sofort gespeichert, Feinjustierungen erst mit „Speichern“.": "按顺序校准一次，之后只需微调。测量的数值立即保存，微调需点击“保存”后才生效。",
+  "Dieser Befehl verschiebt den Y-Nullpunkt des Arms. Danach stimmen die Sperren für den Magnet-Greifer nicht mehr. Er wird nicht gesendet.": "此命令会移动机械臂的 Y 轴零点，之后磁吸夹爪的安全锁将不再准确。命令未发送。",
 }

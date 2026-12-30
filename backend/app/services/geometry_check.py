@@ -119,6 +119,12 @@ def limits_known(limits: dict) -> bool:
 
 
 # ── G-code lesen ─────────────────────────────────────────────────────────────
+def code_of(line) -> str:
+    """Eine Zeile, wie Klipper sie liest: ohne Kommentar und ohne Zeilennummer („N10 G1 …“,
+    auch „N 10 G1“). Bis v1.1.104 fielen nummerierte Fahrten durch jede Prüfung."""
+    return re.sub(r"^\s*N(?![A-Z_])[^A-Z_]*", "", (line or "").split(";", 1)[0], flags=re.IGNORECASE)
+
+
 def script_coords(script) -> list:
     """Alle Zielkoordinaten eines G-code-Blocks: [(achse, wert), …].
 
@@ -129,7 +135,7 @@ def script_coords(script) -> list:
     out = []
     relative = False
     for line in lines:
-        code = (line or "").split(";", 1)[0]
+        code = code_of(line)
         # Nach G91 sind die Werte Abstände, keine Ziele: nicht als Ziel werten
         # (script_relative meldet sie als nicht prüfbar).
         if _REL_RE.match(code):
@@ -154,7 +160,7 @@ def script_relative(script) -> bool:
     lines = script if isinstance(script, list) else str(script or "").splitlines()
     relative = False
     for line in lines:
-        code = (line or "").split(";", 1)[0]
+        code = code_of(line)
         if _SETPOS_RE.match(code):
             return True
         if _REL_RE.match(code):

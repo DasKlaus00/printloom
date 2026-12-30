@@ -2773,4 +2773,5 @@ export default {
   "In der Kalibrierung „Platte aufnehmen“ niedriger einlernen, dann fortsetzen.": "Leer “Plaat oppakken” in de kalibratie lager in en ga daarna verder.",
   "Fach {0}: Das Fach darunter ist belegt oder gesperrt, der Greifer passt nicht dazwischen — ein höheres Fach nehmen": "Vak {0}: het vak eronder is bezet of vergrendeld en de grijper past er niet tussen — neem een hoger vak",
   "Einmal der Reihe nach einmessen, danach nur noch nachstellen. Eingemessene Werte sind sofort gespeichert, Feinjustierungen erst mit „Speichern“.": "Eén keer op volgorde inmeten, daarna alleen nog bijstellen. Ingemeten waarden zijn direct opgeslagen, fijnafstellingen pas met ‘Opslaan’.",
+  "Dieser Befehl verschiebt den Y-Nullpunkt des Arms. Danach stimmen die Sperren für den Magnet-Greifer nicht mehr. Er wird nicht gesendet.": "Deze opdracht verschuift het Y-nulpunt van de arm. Daarna kloppen de blokkeringen voor de magneetgrijper niet meer. De opdracht wordt niet verzonden.",
 }
