@@ -126,9 +126,13 @@ def _rack_knobs(g: dict, axis: str, rack: int, slot: int) -> list:
         out.append(_Knob("clamp_push_mm", _text(_CLAMP), motion._clamp_push(g), _set("clamp_push_mm"),
                          _drucker("common"), 0.0, offset=True))
     if axis == "z" and slot > 1:
-        out.append(_Knob("slot_gap", _text("Fachabstand von Regal {0} (gemessener Wert)", rack),
-                         block["slot_gap"], _set("rack_geo", str(rack), "slot_gap"),
-                         _page("fine", "pitch", rack, slot), offset=True, measured=True, divisor=slot - 1))
+        # Als Abstand von Fach zu Fach, wie die Seite ihn zeigt; gespeichert ist er ohne den Zuschlag.
+        def change(h, v):
+            _set("rack_geo", str(rack), "slot_gap")(h, round(v - motion.SLOT_Z_EXTRA, 3))
+
+        out.append(_Knob("pitch", _text("Fachabstand von Regal {0} (gemessener Wert)", rack),
+                         block["slot_gap"] + motion.SLOT_Z_EXTRA, change,
+                         _page("fine", "pitch", rack, slot), 0.0, offset=True, measured=True, divisor=slot - 1))
     return out
 
 

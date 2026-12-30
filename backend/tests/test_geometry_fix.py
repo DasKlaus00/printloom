@@ -51,8 +51,8 @@ def apply(g, step):
         h["slot_trim"][f"{t['rack']}-{t['slot']}"][ident[-1]] = new
     elif ident in motion.COMPACT_PATH:
         h["compact_path"][ident] = new
-    elif ident == "slot_gap":
-        h["rack_geo"][str(t["rack"])]["slot_gap"] = new
+    elif ident == "pitch":
+        h["rack_geo"][str(t["rack"])]["slot_gap"] = new - motion.SLOT_Z_EXTRA
     elif t.get("printer"):
         point, axis = ident.rsplit("_", 1)
         h["printers"] = motion.printer_list(h)
@@ -90,7 +90,7 @@ def test_obere_z_grenze_kompakt_nennt_zuerst_den_ablegehub():
                                "rack": 1, "slot": 1, "printer": None}
     assert p["fix"]["target"] == first["target"]
     assert [s["id"] for s in steps][1] == "rack_z"
-    assert "slot_gap" != first["id"]
+    assert "pitch" != first["id"]
 
 
 def test_fach_sperren_nur_als_hinweis():
@@ -130,7 +130,9 @@ def test_original_regal_obere_grenze():
     p = next(p for p in errors if p.get("axis") == "z" and p.get("rack") == 1)
     steps = proven(g, p)
     assert steps[0]["id"] in ("rack_z", "magnet_store_z_mm", "magnet_lift_mm")
-    assert steps[0]["id"] != "slot_gap" and steps[0]["delta"] < 0
+    assert steps[0]["id"] != "pitch" and steps[0]["delta"] < 0
+    # Der Fachabstand steht als Abstand von Fach zu Fach da (gespeichert 20 + 30), wie auf der Seite.
+    assert [s["value"] for s in steps if s["id"] == "pitch"] == [50]
 
 
 def test_x_grenze_am_regal():

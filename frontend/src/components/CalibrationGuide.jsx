@@ -12,14 +12,16 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { apiDetail, apiError } from '../services/apiError'
 import { calibrationService, controlService } from '../services/api'
 import { untilStill } from '../services/armStill'
-import { compactRacks, DOOR_POINTS, FLOW, PRINTER_POINTS, farSlot, farmOps, nextStep, pitchGroups, quickStops, rackSlots, realRacks,
+import { compactRacks, DOOR_POINTS, FLOW, PRINTER_POINTS, farSlot, farmOps, fixJump, nextStep, pitchGroups, quickStops, rackSlots, realRacks,
          signed, stagesOf, stepPoint } from '../services/calibrationFlow'
 import { MAX_DELTA, addTip, draftFor, draftState, loadDrafts, payload, preview, rebase, reconcile, shown,
          storeDrafts } from '../services/fineDraft'
 import { useLanguage, trProblem } from '../services/i18n'
+import { askSection } from '../services/pageTarget'
 import { usePageActive } from '../services/useAutoRefresh'
 import { CompactRackMeasure } from './CompactRack'
 import FirstCalibration from './FirstCalibration'
+import FixProblem from './FixProblem'
 import GlideTabs from './GlideTabs'
 import HoldButton from './HoldButton'
 import Icon from './Icon'
@@ -138,9 +140,10 @@ function SlotPicker({ data, rack, slot, onRack, onSlot, busy, tr, racks = realRa
    axes: [Achse, Name, Wert, flip, mitVorzeichen]. flip = die Zahl ist ein Abstand zum Fach und
    wird kleiner, wenn der Arm weiter vorfährt; „+“ soll trotzdem die Zahl erhöhen.
    `draft(achse)` = gesammelte, noch nicht gespeicherte Tipps. */
-function FineRow({ label, errorLabel = label, value, axes, onNudge, draft, busy, note }) {
+function FineRow({ id, marked, label, errorLabel = label, value, axes, onNudge, draft, busy, note }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 border-b border-surface-700 last:border-0">
+    <div data-row={id} tabIndex={-1} aria-current={marked ? 'true' : undefined}
+      className={`flex flex-wrap items-center gap-x-3 gap-y-1 py-2 border-b border-surface-700 last:border-0 ${marked ? 'bg-surface-900 outline outline-2 outline-edge px-2' : ''}`}>
       <div className="flex-1 min-w-[11rem]">
         <p className="text-sm text-surface-200">{label}</p>
         {note && <p className="text-[11px] text-surface-500">{note}</p>}
@@ -191,9 +194,18 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
   const [failed, setFailed] = useState(null)                // { n, text } nach einem Ladefehler
   const loadNr = useRef(0)                                  // überholte Antworten verwerfen
   const posNr = useRef(0)
+  const [jumped, setJumped] = useState(null)                // { row } nach dem Sprung von einer Meldung
+  const panel = useRef(null)
   const halt = useRef(false)
   const alive = useRef(true)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+  // Nach dem Sprung die gemeinte Zeile zeigen und den Fokus dorthin setzen (Tastatur).
+  useEffect(() => {
+    if (!jumped || !panel.current) return
+    const el = (jumped.row && panel.current.querySelector(`[data-row="${jumped.row}"]`)) || panel.current
+    el.focus({ preventScroll: true })
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [jumped])
   // Besuchte Seiten bleiben eingehängt: Beim Wechsel (auch Handy gesperrt) hält der Schnelltest an.
   useEffect(() => { if (!active) halt.current = true }, [active])
 
@@ -277,7 +289,9 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
       readPos()                        // im Hintergrund: Die Tasten sollen nicht darauf warten
       return r?.data || true
     } catch (e) {
-      say(apiError(e, tr('Bewegung abgelehnt')), true)
+      const solved = apiDetail(e)?.problems?.filter(q => q.fix)
+      if (solved?.length && alive.current) setMsg({ text: apiError(e), err: true, problems: solved })
+      else say(apiError(e, tr('Bewegung abgelehnt')), true)
       return false
     } finally {
       // Auch nach einer Ablehnung: Jede Fahrt kann ändern, was am Greifer hängt (hand_plate).
@@ -350,13 +364,35 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
   const cur = stages.find(s => s.id === stage) || stages[0]
   const real = realRacks(data)
   const goStage = (id) => {
-    setStage(id); setMsg(null); setAt({ grab: -1, store: -1 })
+    setStage(id); setMsg(null); setJumped(null); setAt({ grab: -1, store: -1 })
     // Diese Stufen fahren den Ablauf am Kompakt-Regal; ein gewähltes Original-Regal passt nicht.
     const own = compactRacks(data)
     if (FLOW[id] && !own.some(r => r.nr === rack)) { setRack(own[0].nr); setSlot(1) }
     setOpen(id === 'racks' ? `rack:${real.find(r => !r.calibrated)?.nr ?? real[0]?.nr ?? 1}`
       : id === 'printer' ? 'eject' : id === 'door' ? 'door_open' : '')
   }
+  /* Tipp auf eine rote Meldung. Die Meldung bleibt oben stehen, solange man dort nachstellt;
+     gesammelte, noch nicht gespeicherte Änderungen bleiben liegen. */
+  const jump = (problem) => {
+    const to = fixJump(data, problem.fix.target)
+    if (!to || busy) return
+    if (to.page !== 'kalibrierung') {
+      if (to.section) askSection(to.section)
+      setCurrentPage?.(to.page)
+      return
+    }
+    goStage(to.stage)
+    if (to.rack) setRack(to.rack)
+    if (to.slot) setSlot(to.slot)
+    if (to.printer) setPrinter(to.printer)
+    if (to.open) setOpen(to.open)
+    else if (to.stage === 'printer' || to.stage === 'door') setOpen(to.row)
+    setMsg({ text: trProblem(problem), err: true, problems: [problem] })
+    setJumped({ row: to.row })
+  }
+  // Ohne Seitenwechsel (eingebettet) führt nur ein Ziel auf dieser Seite irgendwohin.
+  const jumpFor = (q) => (q.fix?.target?.page === 'kalibrierung' || setCurrentPage ? jump : undefined)
+
   const after = stages[stages.indexOf(cur) + 1]
   const jogAxes = cur.id === 'grab' || cur.id === 'store'
     ? (FLOW[cur.id][Math.max(0, at[cur.id])]?.axes || ['x', 'y', 'z']) : ['x', 'y', 'z']
@@ -560,8 +596,9 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
     door: () => pointList(DOOR_POINTS, tr('Vorher: Drucker im Leerlauf. Fürs Öffnen die Tür zu, fürs Schließen die Tür auf.')),
     test: () => (
       <div className="space-y-4">
-        {[...data.check.errors, ...data.warnings, ...data.check.warnings].map((w, n) => (
-          <p key={n} className={`text-[13px] rounded border px-3 py-2 ${w.severity === 'error' ? 'border-red-700 bg-red-950 text-red-300' : 'border-amber-700 bg-amber-950 text-amber-300'}`}>{trProblem(w)}</p>
+        {data.check.errors.map((q, n) => <FixProblem key={`e${n}`} problem={q} onJump={jumpFor(q)} />)}
+        {[...data.warnings, ...data.check.warnings].map((w, n) => (
+          <p key={n} className="text-[13px] rounded border px-3 py-2 border-amber-700 bg-amber-950 text-amber-300">{trProblem(w)}</p>
         ))}
         <div className="space-y-2">
           <p className="section-label">{tr('Schnelltest ohne Greifen')}</p>
@@ -636,6 +673,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
         return { delta: d?.delta ?? 0, conflict: !!d && states[drafts.indexOf(d)].state !== 'ok' }
       }
       const fineProps = (key, extra) => ({
+        id: key, marked: jumped?.row === key,
         busy,
         draft: (axis) => {
           const own = entry(key, extra, axis)
@@ -707,9 +745,15 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
       </nav>
 
       <div className="sticky top-0 z-10 space-y-1">
+        {msg?.problems ? (
+          <div role="status" aria-live="polite" className="space-y-1 max-h-[45vh] overflow-y-auto">
+            {msg.problems.map((q, n) => <FixProblem key={n} problem={q} onJump={jumpFor(q)} />)}
+          </div>
+        ) : (
         <div role="status" aria-live="polite" className={`rounded border px-3 py-2 text-[13px] min-h-[44px] flex items-center ${msg?.err ? 'border-red-700 bg-red-950 text-red-300' : msg ? 'border-emerald-700 bg-emerald-950 text-emerald-300' : 'border-surface-700 bg-surface-950 text-surface-500'}`}>
           {msg?.text || (busy ? tr('Arbeite …') : tr('Bereit. Beim Einmessen immer daneben stehen.'))}
         </div>
+        )}
         <div className={`rounded border px-3 py-1 text-[13px] flex flex-wrap items-center gap-x-3 gap-y-1 ${dirty ? 'border-amber-700 bg-amber-950' : 'border-surface-700 bg-surface-950'}`}>
           <div role="status" className="flex-1 min-w-[12rem]">
             {dirty && (
@@ -768,7 +812,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
       )}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] items-start">
-        <section className="card p-4 space-y-3 min-w-0" aria-label={tr(cur.title)}>
+        <section ref={panel} tabIndex={-1} className="card p-4 space-y-3 min-w-0" aria-label={tr(cur.title)}>
           <h2 className="font-display text-xl font-semibold text-ink">{tr(cur.title)}</h2>
           {body[cur.id]()}
           {after && (
@@ -806,7 +850,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
             </fieldset>
           </>}
           {setCurrentPage && (
-            <button type="button" className="hit text-sm text-blue-400" onClick={() => setCurrentPage('drucker')}>{tr('Alle Werte als Zahlen: Drucker & Regale →')}</button>
+            <button type="button" className="hit block text-sm text-blue-400" onClick={() => setCurrentPage('drucker')}>{tr('Alle Werte als Zahlen: Drucker & Regale →')}</button>
           )}
         </div>
       )}

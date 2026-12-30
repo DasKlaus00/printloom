@@ -18,6 +18,7 @@ import { createSerialQueue } from '../services/serialQueue'
 import { findPrinter } from '../services/printers'
 import { PrinterBadge } from '../components/PrinterBadge'
 import TeachIn from '../components/TeachIn'
+import { SECTION_EVENT, takeSection } from '../services/pageTarget'
 import MoonrakerPrinterPanel from '../components/MoonrakerPrinterPanel'
 import FarmRail from '../components/FarmRail'
 import { isFarmPrinter } from '../services/farmPrinter'
@@ -986,6 +987,20 @@ function Drucker({ setCurrentPage, onReload } = {}) {
     setTimeout(() => document.getElementById(`sec-${id}`)?.scrollIntoView(
       { behavior: 'smooth', block: 'start' }), 30)
   }
+
+  // Sprung von einer roten Meldung der Kalibrierung. Drucker-Abschnitte gibt es erst nach dem Laden.
+  const [wanted, setWanted] = useState(null)
+  useEffect(() => {
+    const on = () => { const s = takeSection(); if (s) setWanted(s) }
+    on()
+    window.addEventListener(SECTION_EVENT, on)
+    return () => window.removeEventListener(SECTION_EVENT, on)
+  }, [])
+  useEffect(() => {
+    if (!wanted || !pageActive || !document.getElementById(`sec-${wanted}`)) return
+    jumpTo(wanted)
+    setWanted(null)
+  }, [wanted, pageActive, printers])   // eslint-disable-line react-hooks/exhaustive-deps
 
   // Werte eines Regals — fehlt der Block noch (frisch dazugestelltes Regal), gelten
   // die gemeinsamen Werte; die X kommt dann aus der alten Abstands-Formel.

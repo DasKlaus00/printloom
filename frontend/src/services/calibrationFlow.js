@@ -121,6 +121,20 @@ export function quickStops(data, printerId) {
   return out
 }
 
+/** Wohin der Tipp auf eine rote Meldung führt (`target` vom Backend, `fix.target`).
+ *  Auf dieser Seite: Stufe, Zeile, offener Punkt und die Auswahl; nur Genanntes wird gesetzt. */
+export function fixJump(data, target) {
+  if (!target) return null
+  if (target.page !== 'kalibrierung') return { page: target.page, section: target.section || null }
+  const out = { page: target.page, stage: target.stage, row: target.row || null, open: '' }
+  for (const key of ['rack', 'slot', 'printer']) if (target[key]) out[key] = target[key]
+  if (target.stage === 'racks') {
+    const n = pitchGroups(data).findIndex(g => !g.racks || g.racks.includes(target.rack))
+    out.open = `pitch:${Math.max(0, n)}`
+  }
+  return out
+}
+
 /** „+0,4“ — Zahl mit Vorzeichen für die Feinjustierung. */
 export const signed = (v) => (v > 0 ? `+${v}` : `${v}`).replace('-', '−')
 
