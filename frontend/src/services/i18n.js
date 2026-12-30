@@ -3246,6 +3246,19 @@ const EN_STRINGS = {
   "Was in Fach {0} liegt, hat keine bekannte Höhe — nicht in Fach {1} gelegt": "What lies in slot {0} has no known height — not put into slot {1}",
   "Rückgängig geht nur kurz nach der Entnahme. Liegt der Druck noch im Fach: Zeigt das Regal es als frei, markiere es als belegt, sonst pausiere die Farm und nimm ihn heraus.": "Undo only works shortly after removing. If the print is still in the slot: if the rack shows it as empty, mark it as occupied, otherwise pause the farm and take it out.",
   "Der Regal-Aufbau wurde inzwischen geändert, nichts zurückgenommen. Liegt der Druck noch im Regal, markiere nach Ablauf das Fach als belegt, in dem er jetzt liegt.": "The rack layout has been changed in the meantime, nothing was undone. If the print is still in the rack, then once the countdown has ended mark the slot it is in now as occupied.",
+  "Ein anderes Printloom ({0}) steuert den Arm. Hier ist nur Zusehen möglich.": "Another Printloom ({0}) controls the arm. Here you can only watch.",
+  "Wer den Arm steuert, ist nicht lesbar. Es fährt nichts — erst den Arm übernehmen.": "It cannot be read who controls the arm. Nothing moves — take over the arm first.",
+  "Seit {0}.": "Since {0}.",
+  "Dort läuft die Farm. Nach dem Übernehmen hält sie an.": "The farm is running there. It pauses after you take over.",
+  "Danach darf nur dieses Printloom den Arm bewegen. Vorher nachsehen: Der Arm steht still.": "Afterwards only this Printloom may move the arm. Check first: the arm is standing still.",
+  "Arm hier übernehmen": "Take over the arm here",
+  "Arm übernommen.": "Arm taken over.",
+  "Arm übernommen. Greifer und Drucker prüfen und im Hinweis bestätigen.": "Arm taken over. Check the gripper and the printer and confirm in the notice.",
+  "Ein anderes Printloom steuert den Arm. Hier ist nur Zusehen möglich — erst den Arm übernehmen.": "Another Printloom controls the arm. Here you can only watch — take over the arm first.",
+  "Dieser Moonraker hat keine Datenbank — wer den Arm steuert, lässt sich dort nicht hinterlegen.": "This Moonraker has no database — it cannot record who controls the arm.",
+  "Ein anderes Printloom hat den Arm bewegt — Greifer prüfen und Platte abnehmen": "Another Printloom has moved the arm — check the gripper and remove the plate",
+  "Ein anderes Printloom steuert den Arm": "Another Printloom controls the arm",
+  "Dort die Farm stoppen oder den Arm hier übernehmen, dann fortsetzen. Bis dahin fährt von hier nichts.": "Stop the farm there or take over the arm here, then resume. Until then nothing moves from here.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

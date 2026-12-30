@@ -69,6 +69,7 @@ import { TakenUndoList } from './components/Taken'
 import WhatsNew from './components/WhatsNew'
 import PowerToggle from './components/PowerToggle'
 import EmergencyStop from './components/EmergencyStop'
+import ArmOwnerBanner from './components/ArmOwnerBanner'
 import ThemeToggle from './components/ThemeToggle'
 import { learnFromAms } from './services/amsLearn'
 import { useLanguage } from './services/i18n'
@@ -470,6 +471,8 @@ function App() {
           </>)}
         </div>
       )}
+
+      <ArmOwnerBanner />
 
       {stuckVersion && (
         <div className="bg-amber-900 border-b border-amber-700 px-5 py-2 flex items-center gap-3 flex-shrink-0">

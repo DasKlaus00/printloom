@@ -66,3 +66,26 @@ def _kein_farmlauf_wirkt_nach():
     for key in ("_door_shut", "_bed_off", "_bed_load", "_bed_job", "_cycle", "_known_run", "_run_device",
                 "_own_files", "_other_beds", "_z_homed_on", "_printer_held", "_hand_plate", "_arm_was_empty"):
         autofarm._farm.pop(key, None)
+
+
+@pytest.fixture(autouse=True)
+def _arm_datenbank(monkeypatch):
+    """Wer den Arm steuert, liest Printloom vor jeder Fahrt aus Moonraker. Die gefälschten
+    Arme der Tests kennen die Datenbank nicht; hier steht eine im Speicher, je Test leer."""
+    try:
+        from app.services import arm_owner
+    except Exception:          # Tests ohne FastAPI
+        yield None
+        return
+    items: dict = {}
+
+    async def request(method, base, body=None):
+        if method == "GET":
+            if base not in items:
+                return 404, {"error": {"code": 404, "message": "Key 'arm_owner' not found"}}
+            return 200, {"result": {"namespace": "printloom", "key": "arm_owner", "value": items[base]}}
+        items[base] = body["value"]
+        return 200, {"result": body}
+
+    monkeypatch.setattr(arm_owner, "_request", request)
+    yield items

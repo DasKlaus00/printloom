@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.db.database import get_db
 from app.models.models import Device, PrinterType
 from app.schemas.schemas import MacroExecutionRequest, MacroExecutionResponse
+from app.services import arm_owner
 from app.services import geometry_check as _geometry_check
 from app.services import ottoeject_motion as _motion
 from app.services import printer_guard, printer_link, rack_logic, rack_store, start_checks
@@ -168,6 +169,30 @@ def _base(klipper: Device) -> str:
     return f"http://{klipper.ip_address}:{klipper.port}"
 
 
+async def _assert_arm_ours(base: str, claim: bool = False, lenient: bool = False) -> None:
+    """Nur EIN Printloom steuert den Arm (services/arm_owner). `claim`: unmittelbar vor dem
+    Senden. `lenient`: Vorab-Prüfung vor der eigenen Buchung; ist Moonraker nicht
+    erreichbar, meldet das der eigentliche Zugriff."""
+    from app.routers import autofarm
+    try:
+        await arm_owner.require(base, claim=claim, moves=claim,
+                                farm_running=bool(autofarm._farm.get("running")))
+    except arm_owner.ArmUnreachable as e:
+        if not lenient:
+            raise HTTPException(e.status, str(e))
+    except arm_owner.ArmRefused as e:
+        raise HTTPException(e.status, str(e))
+
+
+async def _assert_arm_ours_early(db: Session) -> None:
+    """Vor der Buchung einer Handfahrt. Ohne eingerichteten Arm meldet das `_klipper`."""
+    try:
+        klipper = _klipper(db)
+    except HTTPException:
+        return
+    await _assert_arm_ours(_base(klipper), lenient=True)
+
+
 def _moonraker_reason(r) -> str:
     """Warum Moonraker abgelehnt hat — als ein Satz. Moonraker antwortet mit
     {"error": {"code", "message"}}; bis v1.1.65 stand die ganze Antwort (JSON) in der
@@ -235,6 +260,7 @@ async def _fire_moonraker_script(url: str, script: str) -> bool:
     still running when the wait window elapsed, False if it already finished. Raises
     HTTPException on a real failure (Klipper rejected it, or the host is unreachable)."""
     script = _force_absolute(script)
+    await _assert_arm_ours(url.rsplit("/printer/gcode/script", 1)[0], claim=_moves(script))
     try:
         async with httpx.AsyncClient(timeout=_MOONRAKER_TRIGGER_TIMEOUT) as client:
             r = await client.post(url, json={"script": script})
@@ -357,6 +383,7 @@ async def _send_script(db: Session, script: str, kind: Optional[str] = None,
     `touches`: Der Magnet kann am Ende eine Platte berühren. Vermerkt wird das vor dem Senden:
     Bricht die Verbindung ab, fährt der Arm trotzdem."""
     from app.routers import autofarm
+    await _assert_arm_ours_early(db)
     klipper = _klipper(db, bewegt=True, greift=not _only_xz(script), faehrt=_moves(script))
     kinds = [kind, *(autofarm._macro_kind(name) for name in _command_names(script))]
     autofarm.hand_plate(kinds)
@@ -392,6 +419,7 @@ async def execute_macro(request: MacroExecutionRequest, db: Session = Depends(ge
     from app.routers import autofarm
     kinds = [autofarm._macro_kind(request.macro_name)]
     _assert_free_way(kinds, request.macro_name)
+    await _assert_arm_ours_early(db)
     klipper = _klipper(db, bewegt=True)
     stand = autofarm.hand_moves()
     autofarm.hand_plate(kinds)
@@ -408,9 +436,15 @@ async def execute_macro(request: MacroExecutionRequest, db: Session = Depends(ge
         return MacroExecutionResponse(success=ok, macro_name=request.macro_name,
                                       message=msg, timestamp=datetime.now(timezone.utc))
     try:
+        await arm_owner.require(_base(klipper), claim=True, moves=True,
+                                farm_running=bool(autofarm._farm.get("running")))
         async with httpx.AsyncClient(timeout=120.0) as client:
             response = await client.post(f"{_base(klipper)}/printer/gcode/script",
                                          json={"script": script})
+    except arm_owner.ArmUnreachable as e:
+        return antwort(False, f"Moonraker nicht erreichbar: {e}")
+    except arm_owner.ArmRefused as e:
+        raise HTTPException(e.status, str(e))
     except Exception as e:
         return antwort(False, f"Moonraker nicht erreichbar: {e}")
     if response.status_code == 200:
@@ -579,6 +613,17 @@ async def emergency_stop(db: Session = Depends(get_db)):
     }
 
 
+async def _runs_for_other(klipper: Device) -> bool:
+    """Arbeitet dieser Arm gerade für ein anderes Printloom? Unbekannt zählt als nein."""
+    try:
+        if (await arm_owner.read(_base(klipper))).kind != "foreign":
+            return False
+        info = await _moonraker_get(klipper, "/printer/info")
+        return (info.json().get("result") or {}).get("state") == "ready"
+    except (arm_owner.ArmRefused, HTTPException, ValueError, AttributeError):
+        return False
+
+
 @router.post("/resume")
 async def resume_operations(db: Session = Depends(get_db)):
     """Nach dem Notaus wieder freigeben.
@@ -590,8 +635,15 @@ async def resume_operations(db: Session = Depends(get_db)):
     logger.warning("Resume after emergency stop requested (firmware restart of the arm)")
     from app.services.moonraker import MoonrakerAPI
     arme = db.query(Device).filter(Device.device_type == PrinterType.KLIPPER).all()
-    neu = await asyncio.gather(*(MoonrakerAPI(d).firmware_restart() for d in arme),
-                               return_exceptions=True)
+
+    async def neustart(d):
+        # Läuft Klipper schon wieder und steuert ihn ein anderes Printloom, risse der
+        # Neustart dessen Fahrt ab. Dann wird hier nur freigegeben.
+        if await _runs_for_other(d):
+            return True
+        return await MoonrakerAPI(d).firmware_restart()
+
+    neu = await asyncio.gather(*(neustart(d) for d in arme), return_exceptions=True)
     fehlgeschlagen = [d.name for d, r in zip(arme, neu) if r is not True]
 
     # Nur freigeben, wenn jeder Arm neu gestartet ist. Bis v1.1.42 gab Printloom auch
@@ -626,6 +678,29 @@ async def emergency_state(db: Session = Depends(get_db)):
     """Ist ein Notaus aktiv? Steht in der Datenbank — sonst wüsste die Oberfläche nach
     dem Neuladen der Seite nichts davon, und „Fortsetzen" bliebe ausgegraut."""
     return {"active": notaus_aktiv(db)}
+
+
+# ── Wer steuert den Arm ──────────────────────────────────────────────────────
+@router.get("/arm-owner")
+async def get_arm_owner(db: Session = Depends(get_db)):
+    """Steuert ein anderes Printloom den Arm? Liest nur."""
+    klipper = db.query(Device).filter(Device.device_type == PrinterType.KLIPPER).first()
+    if not klipper:
+        return {"state": "none", "foreign": False}
+    return await arm_owner.status(_base(klipper))
+
+
+@router.post("/arm-owner/take-over")
+async def take_over_arm(db: Session = Depends(get_db)):
+    """Den Arm bewusst hierher holen. Bewegt nichts."""
+    from app.routers import autofarm
+    klipper = _klipper(db)
+    try:
+        stale = await arm_owner.take_over(_base(klipper), bool(autofarm._farm.get("running")))
+    except arm_owner.ArmRefused as e:
+        raise HTTPException(e.status, str(e))
+    autofarm.arm_taken_over(stale)
+    return {"success": True, "check_gripper": stale}
 
 
 # ── Klipper direkt ───────────────────────────────────────────────────────────
@@ -915,6 +990,7 @@ async def jog_ottoeject(request: dict, db: Session = Depends(get_db)):
         raise HTTPException(400, "Einzelschritt beim Einmessen ist auf 100 mm begrenzt")
 
     from app.routers import autofarm
+    await _assert_arm_ours_early(db)
     magnet = _is_magnet()
     loaded = bool(request.get("loaded")) or (magnet and not autofarm.gripper_empty_known())
     klipper = _klipper(db, bewegt=True, greift=axis == "y")
