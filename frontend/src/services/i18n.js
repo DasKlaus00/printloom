@@ -3163,6 +3163,19 @@ const EN_STRINGS = {
   "Nicht umgelegt, Platten bleiben eingetragen": "Not moved, keep the plates as entered",
   "Bett senken, während die Tür aufgeht": "Lower the bed while the door opens",
   "Nach dem Druck laufen „Tür öffnen“ und eine direkt davor oder danach stehende Bettfahrt auf mindestens Z200 gleichzeitig; steht ein anderer Schritt dazwischen (wie im Standard-Zyklus), ändert sich nichts. Noch nicht an deiner Anlage getestet.": "After the print, \"Open door\" and a bed move to at least Z200 placed directly before or after it run at the same time; if another step sits in between (as in the default cycle), nothing changes. Not yet tested on your machine.",
+  "Schrittdauer": "Step duration",
+  "Wird geladen…": "Loading…",
+  "Nicht geladen: {0}": "Not loaded: {0}",
+  "Noch kein Plattenwechsel gemessen. Gemessen wird vom Druckende bis zum nächsten Druckstart.": "No plate change measured yet. Timing runs from the end of a print to the start of the next one.",
+  "Letzter Wechsel: {0}": "Last change: {0}",
+  "zusätzlich gewartet: {0}": "waited in addition: {0}",
+  "Noch kein Schnitt: Es wurde noch kein Wechsel abgeschlossen.": "No average yet: no change has been completed.",
+  "Schnitt: {0} (Anzahl Wechsel: {1})": "Average: {0} (number of changes: {1})",
+  "Nicht abgeschlossen: zählt nicht in den Schnitt.": "Not completed: not counted in the average.",
+  "Start nach {0}": "starts after {0}",
+  "zuletzt {0}": "last {0}",
+  "Schnitt —": "average —",
+  "Schnitt {0} (aus {1})": "average {0} (of {1})",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

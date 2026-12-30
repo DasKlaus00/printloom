@@ -38,7 +38,7 @@ from app.services import (bed_check, crash_check, end_height, farm_help, forecas
 from app.services import geometry_check as _geometry_check
 from app.services import ottoeject_motion as _motion
 from app.services import rack_logic as _rack_logic
-from app.services import sequence_steps, start_checks
+from app.services import sequence_steps, start_checks, step_times
 from app.services import stress_test as _stress_service
 from app.services.bambu_ftp import BambuFTP
 from app.services.rack_logic import (
@@ -276,6 +276,7 @@ async def _job_filament_g(job: dict):
 
 
 def _record_failure(error_msg: str = ""):
+    step_times.abort()               # auch ein Fehler zwischen zwei Schritten bricht den Wechsel ab
     s = _read_stats()
     s["total_jobs"]  = s.get("total_jobs", 0) + 1
     s["failed_jobs"] = s.get("failed_jobs", 0) + 1
@@ -3372,6 +3373,7 @@ async def _wait_operating_window():
     if _now_in_operating_window():
         return
     shown = None
+    _farm["_waits_for_window"] = True
     try:
         while not _farm["stopping"] and not _now_in_operating_window():
             nxt = _next_operating_start()
@@ -3384,6 +3386,7 @@ async def _wait_operating_window():
             await asyncio.sleep(5)
             _refresh_live_settings()     # Zeiten geändert oder ausgeschaltet
     finally:
+        _farm["_waits_for_window"] = False
         if (_farm.get("error") or "").startswith("Außerhalb der Betriebszeit"):
             _clear_error()
     if not _farm["stopping"]:
@@ -5598,17 +5601,29 @@ async def _run_step_checked(st: dict, job: dict, device: Device, use_ams: bool, 
       Bis v1.1.45 liefen sie als ValueError an der Job-Behandlung vorbei und beendeten
       die ganze Farm."""
     label = st.get("label") or st.get("type") or "?"
-    try:
-        await _exec_step(st, job, device, use_ams, poll_sec, min_min, prep_steps, fail_steps)
-    except (_MoveTimeout, _RestartJob, _TakenByHand, _EjectRecovered, _PlateSwapped,
-            asyncio.CancelledError):
-        raise
-    except RuntimeError as e:
-        if str(e) == "Gestoppt" or not st.get("optional"):
+    done = False
+    with step_times.step(st):
+        try:
+            await _exec_step(st, job, device, use_ams, poll_sec, min_min, prep_steps, fail_steps)
+            done = True
+        except (_MoveTimeout, _RestartJob, _TakenByHand, _EjectRecovered, _PlateSwapped,
+                asyncio.CancelledError):
             raise
-        _log(f"⚠ '{label}' fehlgeschlagen (optional) — als fertig gewertet", en=f"⚠ '{label}' failed (optional) — counted as done")
-    except (ValueError, TypeError, KeyError) as e:
-        raise RuntimeError(f"Schritt '{label}': ungültiger Wert ({e})") from e
+        except RuntimeError as e:
+            if str(e) == "Gestoppt" or not st.get("optional"):
+                raise
+            _log(f"⚠ '{label}' fehlgeschlagen (optional) — als fertig gewertet", en=f"⚠ '{label}' failed (optional) — counted as done")
+        except (ValueError, TypeError, KeyError) as e:
+            raise RuntimeError(f"Schritt '{label}': ungültiger Wert ({e})") from e
+    if done and st.get("type") == "wait_print" and _farm.get("running"):
+        step_times.begin(_waiting_for_people)
+    elif done and st.get("type") == "send_file":
+        step_times.print_started()
+
+
+def _waiting_for_people() -> bool:
+    """Pause, leere Warteschlange, zurückgestellte Jobs, Betriebszeit: keine Zeit des Wechsels."""
+    return any(_farm.get(k) for k in ("paused", "idle", "_deferred_waiting", "_waits_for_window"))
 
 
 async def _run_group(group: list, job: dict, device: Device, use_ams: bool, poll_sec: int,
@@ -5757,6 +5772,7 @@ async def _exec_sequence(steps: list, job: dict, device: Device, use_ams: bool,
         else:
             await _run_group(group, job, device, use_ams, poll_sec, min_min, prep_steps, fail_steps)
 
+        step_times.close()
         after_print = after_print or any(s.get("type") == "wait_print" for s in group)
 
         # Druck ist durch → wurde die Sequenz in der Zwischenzeit geändert, läuft der
@@ -6004,6 +6020,7 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
         job.pop("deferred", None)     # dieser Lauf prüft neu
 
     _farm["_run_device"], _farm["_own_files"] = device, []
+    step_times.reset()
     # Bis der Drucker den letzten Druck sicher nennt, ist jeder unbekannt: lieber einmal nachfragen.
     _farm["_known_run"] = (None, None)
     try:
@@ -6382,6 +6399,7 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
             _release_reserved(cur_slot)
 
     finally:
+        step_times.abort()      # ohne folgenden Druck zählt der Wechsel nicht in den Schnitt
         # Zuerst: Ein offener Neustart-Vermerk würde sonst auch das Parken verhindern.
         _farm.pop("_restart_job", None)
         # Nie abgeholten Homing-Monitor (nowait ohne wait_homing / Abbruch) beenden.
@@ -8703,6 +8721,11 @@ async def save_sequences(payload: SequencesPayload, request: Request):
     data["schema_version"] = SEQ_SCHEMA_VERSION
     _write_config(SEQ_PATH, data)
     return {"success": True, "revision": storage.etag(data)}
+
+@router.get("/step-times")
+async def get_step_times():
+    """Dauer je Schritt des letzten Plattenwechsels und der Schnitt der letzten zehn."""
+    return step_times.summary()
 
 @router.get("/settings")
 async def get_settings():

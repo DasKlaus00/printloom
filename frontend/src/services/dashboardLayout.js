@@ -21,7 +21,12 @@ export const PANELS = [
   { id: 'step',     label: 'Aktueller Schritt' },
   { id: 'rack',     label: 'Regal' },
   { id: 'activity', label: 'Aktivität' },
+  { id: 'times',    label: 'Schrittdauer' },
 ]
+
+/* Später dazugekommene Panels: In einer gespeicherten Anordnung gehören sie UNTER alles,
+   sonst schöbe das Raster die eingerichteten Panels weg. */
+const ADDED_PANELS = ['times']
 
 /* Standard-Layout (24 Spalten) — die frühere 3-Spalten-Ansicht. minW/minH
    verhindern, dass ein Panel unbrauchbar klein gezogen wird. */
@@ -32,6 +37,7 @@ export const DEFAULT_LAYOUT = [
   { i: 'step',     x: 18, y: 0,  w: 6,  h: 6,  minW: 4, minH: 4  },
   { i: 'rack',     x: 18, y: 6,  w: 6,  h: 24, minW: 4, minH: 10 },
   { i: 'activity', x: 18, y: 30, w: 6,  h: 16, minW: 4, minH: 8  },
+  { i: 'times',    x: 0,  y: 46, w: 24, h: 20, minW: 6, minH: 10 },
 ]
 
 /* ── Startseite: Fassung je Bildschirmbreite ────────────────────────────────── */
@@ -93,9 +99,14 @@ const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : Number.NaN
 export function sanitizeLayout(items, defaults, cols) {
   const byId = new Map((Array.isArray(items) ? items : [])
     .filter(l => l && typeof l === 'object' && typeof l.i === 'string').map(l => [l.i, l]))
+  const bottom = Math.max(0, ...defaults.filter(d => !ADDED_PANELS.includes(d.i) && byId.has(d.i))
+    .map(d => {
+      const s = byId.get(d.i)
+      return (num(s.y) || d.y) + (num(s.h) || d.h)
+    }))
   return defaults.map(def => {
     const s = byId.get(def.i)
-    if (!s) return def
+    if (!s) return ADDED_PANELS.includes(def.i) ? { ...def, y: Math.max(def.y, bottom) } : def
     const pick = (k) => (Number.isFinite(num(s[k])) ? Math.round(num(s[k])) : def[k])
     const w = Math.min(Math.max(pick('w'), def.minW ?? 1), cols)
     const h = Math.max(pick('h'), def.minH ?? 1)
@@ -172,6 +183,7 @@ export const FARM_LAYOUTS = {
     { i: 'step',     x: 16, y: 0,  w: 8,  h: 6  },
     { i: 'rack',     x: 16, y: 6,  w: 8,  h: 24 },
     { i: 'activity', x: 16, y: 30, w: 8,  h: 16 },
+    { i: 'times',    x: 0,  y: 46, w: 24, h: 20 },
   ]),
   md: fm([
     { i: 'step',     x: 0, y: 0,  w: 12, h: 6  },
@@ -180,6 +192,7 @@ export const FARM_LAYOUTS = {
     { i: 'queue',    x: 0, y: 36, w: 12, h: 40 },
     { i: 'phases',   x: 0, y: 76, w: 6,  h: 16 },
     { i: 'activity', x: 6, y: 76, w: 6,  h: 16 },
+    { i: 'times',    x: 0, y: 92, w: 12, h: 24 },
   ]),
   // Handy: eine Spalte in der Reihenfolge, die man unterwegs braucht.
   xs: fm([
@@ -189,6 +202,7 @@ export const FARM_LAYOUTS = {
     { i: 'rack',     x: 0, y: 70,  w: 1, h: 26 },
     { i: 'activity', x: 0, y: 96,  w: 1, h: 16 },
     { i: 'phases',   x: 0, y: 112, w: 1, h: 16 },
+    { i: 'times',    x: 0, y: 128, w: 1, h: 30 },
   ]),
 }
 
