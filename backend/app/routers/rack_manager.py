@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.db.database import get_db
 from app.models.models import UploadedFile
-from app.services import print_file, rack_logic, rack_store
+from app.services import print_file, rack_logic, rack_setup, rack_store, storage
 from app.services.rack_logic import DEFAULT_SLOT_TOLERANCE_MM, DEFAULT_STACKED_PCT
 
 
@@ -53,6 +53,22 @@ def _finite(slot):
     return {k: None if isinstance(v, float) and not math.isfinite(v) else v for k, v in slot.items()}
 
 
+def _rack_view(data: dict, r: int) -> dict:
+    """Bauart und Inhalt EINES Regals, fertig aufgelöst: Die Oberfläche rechnet nicht selbst
+    aus, was abweicht."""
+    view = rack_logic.rack_cfg(data, r)
+    compact, mag = rack_logic.is_compact(view), rack_logic.magazine_slot_of(view)
+    defs, slots = data["magazine_defaults"], rack_logic.slots_of(view, r)
+    out = {"nr": r, "rack_type": rack_logic.COMPACT if compact else "standard",
+           "content": rack_logic.content_of(view, r), "slots": slots,
+           "slot_height_mm": rack_logic.slot_height_of(view, r), "magazine_slot": mag,
+           "plates_total": 0 if not rack_logic.holds_empty_plates(data, r) else defs[r - 1] if mag else slots}
+    if compact:
+        out.update(compact_clearance_mm=rack_logic.compact_clearance(view),
+                   compact_top_open=rack_logic.compact_top_open(view))
+    return out
+
+
 @router.get("/")
 def get_all():
     data = rack_store.load()
@@ -61,14 +77,20 @@ def get_all():
     # Ohne Magazin zählen die MARKIERTEN Fächer als Bestand (nicht die Zähler) —
     # so zeigt das Badge in der Farm-Ansicht in beiden Aufbauten dasselbe: wie
     # viele leere Platten noch bereitliegen.
-    no_mag = rack_logic.magazine_slot_of(data) <= 0
+    # Die Felder oben sind die gemeinsamen Werte; was je Regal gilt, steht in `racks`.
+    mixed = rack_logic.is_mixed(data)
+    shared = {k: v for k, v in data.items() if k != "rack_overrides"}
+    racks = [_rack_view(data, r) for r in rack_logic.rack_numbers(data)]
+    no_mag = rack_logic.magazine_slot_of(shared) <= 0
     empty_plates = [f"{r}-{s}" for r, s in rack_logic.marked_empty_plates(data)]
     return {
         # Grenzen der Eingaben (dieselben, mit denen apply_config klemmt).
         "limits":             rack_store.LIMITS,
         "num_racks":          nr,
         "slots_per_rack":     spr,
-        "num_slots":          nr * spr,
+        "num_slots":          sum(r["slots"] for r in racks),
+        "mixed":              mixed,
+        "racks":              racks,
         "slot_height_mm":     data["slot_height_mm"],
         "slot_tolerance_mm":  data.get("slot_tolerance_mm", DEFAULT_SLOT_TOLERANCE_MM),
         "slot_stacked_pct":   data.get("slot_stacked_pct", DEFAULT_STACKED_PCT),
@@ -77,20 +99,22 @@ def get_all():
         "stack_slot":         data.get("stack_slot", rack_store.DEFAULT_MAGAZINE_SLOT),
         "magazine_slot":      data["magazine_slot"],
         "magazine_counts":    mag_counts,
-        "magazine_count":     len(empty_plates) if no_mag else max(0, sum(mag_counts)),
+        "magazine_count":     rack_logic.empty_plate_count(data) if mixed
+                              else len(empty_plates) if no_mag else max(0, sum(mag_counts)),
         # Fest konfigurierte Sollwerte + deren Summe (Badge-Nenner „X / magazine_total").
         "magazine_defaults":  mag_defs,
-        "magazine_total":     (nr * spr) if no_mag else max(0, sum(mag_defs)),
+        "magazine_total":     sum(r["plates_total"] for r in racks) if mixed
+                              else (nr * spr) if no_mag else max(0, sum(mag_defs)),
         # Ohne Magazin: welche Fächer halten eine leere Platte (Markierung des Nutzers).
         "empty_plates":       empty_plates,
         "max_plates":         data.get("max_plates", 4),
         # Bauart (seit v1.1.80) und die Kompakt-Werte; siehe rack_logic „Kompakt-Regal".
         "rack_type":          data.get("rack_type") or "standard",
-        "compact_clearance_mm": rack_logic.compact_clearance(data),
-        "compact_top_open":   rack_logic.compact_top_open(data),
+        "compact_clearance_mm": rack_logic.compact_clearance(shared),
+        "compact_top_open":   rack_logic.compact_top_open(shared),
         # Schon im Schritt „Regal" gespeichert? Vorher sind die Werte oben nur Rückfälle,
         # und der Assistent zeigt seine eigenen Vorgaben.
-        "compact_configured": rack_logic.is_compact(data) and "compact_top_open" in data,
+        "compact_configured": rack_logic.is_compact(shared) and "compact_top_open" in data,
         # NaN/Unendlich aus älteren Ständen kann JSON nicht senden: als unbekannt zeigen.
         "slots":              {k: _finite(s) for k, s in data["slots"].items()},
         "statuses":           STATUSES,
@@ -112,8 +136,34 @@ def compact_empty_plates(body: Optional[dict] = None):
     return {"success": True, "empty_plates": marked, "count": len(marked)}
 
 
+@router.put("/racks")
+def update_racks(body: dict):
+    """Bauart und Inhalt je Regal. Body: {"racks": {"3": {"rack_type": "compact", …,
+    "content": "empty"}}} — der ganze Stand; ein Regal, das fehlt, ist wie die gemeinsamen
+    Werte. Eine neue Bauart verlangt ein leeres Regal und danach neues Einmessen."""
+    racks = (body or {}).get("racks")
+    if not isinstance(racks, dict):
+        raise HTTPException(400, "racks fehlt")
+    from app.routers import autofarm, control
+    grund = autofarm.motion_owner()
+    if grund:
+        raise HTTPException(409, grund)
+    try:
+        rack_setup.rebuild(racks, control.GEOMETRY_PATH)
+    except rack_store.RackShrinkConflict as e:
+        raise HTTPException(409, detail={"detail": str(e), "slots": e.slots})
+    except storage.Conflict:
+        raise HTTPException(409, "Geometrie wurde an anderer Stelle geändert")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"success": True, **{k: v for k, v in get_all().items() if k in ("mixed", "racks")}}
+
+
 @router.put("/config")
 def update_config(body: dict):
+    if "rack_overrides" in (body or {}):
+        # Nur über /racks: Dort zieht die Geometrie mit.
+        raise HTTPException(400, "Bauart je Regal über /racks ändern")
     # Aufbau (Regale, Fächer, Höhe, Magazin-Fach) nicht während Farm oder Stresstest:
     # Die Fachwahl des laufenden Jobs rechnet mit dem alten Raster.
     struktur = {"num_racks", "slots_per_rack", "slot_height_mm", "magazine_slot",
@@ -132,7 +182,7 @@ def update_config(body: dict):
         "success":           True,
         "num_racks":         data["num_racks"],
         "slots_per_rack":    data["slots_per_rack"],
-        "num_slots":         data["num_racks"] * data["slots_per_rack"],
+        "num_slots":         len(data["slots"]),
         "slot_height_mm":    data["slot_height_mm"],
         "height_margin_pct": data.get("height_margin_pct", 15.0),
     }
@@ -152,6 +202,8 @@ def refill_magazine(body: Optional[dict] = None):
         else:
             counts = list(data["magazine_defaults"])
         data["magazine_counts"] = counts
+        rack_store.no_plates_without_magazine(data)
+        counts = data["magazine_counts"]
     return {"success": True, "magazine_counts": counts, "magazine_count": sum(counts)}
 
 
@@ -238,7 +290,9 @@ def update_slot(slot_id: str, body: dict):
         for field in ("status", "file_id", "file_name", "object_height_mm", "note"):
             if field in body:
                 slot[field] = body[field]
-        no_mag = rack_logic.magazine_slot_of(data) <= 0
+        rack = int(slot_id.split("-")[0])
+        view, mixed = rack_logic.rack_cfg(data, rack), rack_logic.is_mixed(data)
+        no_mag, supply = rack_logic.magazine_slot_of(view) <= 0, rack_logic.holds_empty_plates(data, rack)
         if "empty_plate" in body:
             # „Hier liegt eine leere Platte" — nur ohne Magazin sinnvoll, sonst käme der
             # Nachschub aus zwei Quellen. Ein Fach mit Druck drin kann keine leere Platte
@@ -247,10 +301,12 @@ def update_slot(slot_id: str, body: dict):
             if want and not no_mag:
                 raise HTTPException(400, "Leerplatten-Markierung gibt es nur im Aufbau ohne "
                                          "Magazin (alle Fächer = Lagerfächer)")
+            if want and not supply:
+                raise HTTPException(400, f"Regal {rack} ist nicht für leere Platten vorgesehen (Setup → Regal)")
             if want and slot.get("status", "free") != "free":
                 raise HTTPException(400, f"Fach {slot_id} ist nicht frei — dort liegt keine "
                                          f"leere Platte")
-            if want and rack_logic.is_compact(data):
+            if want and rack_logic.is_compact(view):
                 below = rack_logic.compact_covered(data).get(slot_id)
                 if below:
                     grund = ("dessen Höhe unbekannt ist" if below[1] is None
@@ -269,8 +325,10 @@ def update_slot(slot_id: str, body: dict):
                 # Ohne Magazin bleibt die Platte im Regal: Druck abnehmen, dieselbe
                 # Platte zurücklegen — das Fach hält wieder eine LEERE Platte.
                 if "empty_plate" not in body:
-                    slot["empty_plate"] = True
-            else:
+                    slot["empty_plate"] = supply
+            elif not mixed:
+                # Bei verschieden gebauten Regalen kann die Platte aus einem anderen Regal
+                # stammen: Den Bestand trägt der Mensch ein, sonst griffe der Arm ins Leere.
                 _refill_one(data, slot_id)
         # Entsperrt: Der Sperrgrund gilt nicht mehr.
         if slot.get("status") == "free" and old_status == "locked" and "note" not in body:
@@ -297,7 +355,7 @@ def clear_slots(body: Optional[dict] = None):
             ids = [k for k, s in slots.items() if s.get("status") == status]
         cleared = 0
         touched_racks = set()
-        no_mag = rack_logic.magazine_slot_of(data) <= 0
+        mixed = rack_logic.is_mixed(data)
         for k in ids:
             if k not in slots:
                 continue
@@ -308,9 +366,11 @@ def clear_slots(body: Optional[dict] = None):
                              "file_name": None, "object_height_mm": None})
             cleared += 1
             if prev in _PLATE_BACK:
-                if no_mag:
-                    slots[k]["empty_plate"] = True   # Platte bleibt im Fach, jetzt leer
-                else:
+                rack = int(k.split("-")[0])
+                if rack_logic.magazine_slot_of(rack_logic.rack_cfg(data, rack)) <= 0:
+                    # Platte bleibt im Fach, jetzt leer
+                    slots[k]["empty_plate"] = rack_logic.holds_empty_plates(data, rack)
+                elif not mixed:              # sonst wie in update_slot: keine Gutschrift
                     _refill_one(data, k)
                     touched_racks.add(k.split("-")[0])
         # Ist ein Regal nach dem Entnehmen KOMPLETT leer, steht sein Magazin exakt auf

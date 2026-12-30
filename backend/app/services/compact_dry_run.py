@@ -203,7 +203,7 @@ def plan_slots(data: dict, source: Optional[str] = None) -> tuple:
     """→ (Quelle, Ziel) als „Regal-Fach", None = es gibt keins.
 
     Quelle wie in der Farm (compact_plate_source), Ziel wie ein Druck ohne Höhe,
-    aber nur in Regal 1. `source` nennt die schon gegriffene Platte: Dann wird nur
+    aber nur in Regal 1 (bei verschieden gebauten Regalen: wo auch die Farm ablegt). `source` nennt die schon gegriffene Platte: Dann wird nur
     das Ziel neu gerechnet."""
     if source is None:
         src = rack_logic.compact_plate_source(data)
@@ -212,7 +212,10 @@ def plan_slots(data: dict, source: Optional[str] = None) -> tuple:
         source = f"{src[0]}-{src[1]}"
     slots = dict((data or {}).get("slots") or {})
     slots[source] = {**(slots.get(source) or {}), "empty_plate": False}
-    target = rack_logic.compact_store_slot({**data, "slots": slots, "num_racks": 1}, 0)
+    after = {**data, "slots": slots}
+    if rack_logic.is_mixed(data):
+        return source, rack_logic.store_slot(after, 0)
+    target = rack_logic.compact_store_slot({**after, "num_racks": 1}, 0)
     return source, target
 
 

@@ -27,6 +27,89 @@ DEFAULT_SLOT_TOLERANCE_MM = 20.0
 DEFAULT_STACKED_PCT = 50.0
 
 
+# ── Verschieden gebaute Regale in einer Anlage ───────────────────────────────
+# `rack_overrides` nennt je Regal nur, was von den Werten der Anlage abweicht:
+#   {"2": {"content": "none"}, "3": {"rack_type": "compact", "slots_per_rack": 23, …}}
+# Ohne diesen Schlüssel gilt überall dasselbe, und jede Funktion rechnet wie zuvor.
+#
+# Wer Bauart, Fachzahl, Fachhöhe oder Magazin EINES Regals braucht, nimmt die Sicht
+# `rack_cfg(data, r)`. Mit den Daten der ganzen Anlage lehnen is_compact & Co. bei
+# Abweichungen ab: Eine vergessene Stelle soll stehen bleiben, statt mit der Bauart des
+# falschen Regals zu rechnen oder zu fahren.
+CONTENT_BOTH, CONTENT_EMPTY, CONTENT_PRINTS, CONTENT_NONE = "both", "empty", "prints", "none"
+CONTENTS = (CONTENT_BOTH, CONTENT_EMPTY, CONTENT_PRINTS, CONTENT_NONE)
+
+
+def is_mixed(data) -> bool:
+    """Weicht mindestens ein Regal von den Werten der Anlage ab?"""
+    return bool((data or {}).get("rack_overrides"))
+
+
+def rack_count(data) -> int:
+    return int((data or {}).get("num_racks", 3) or 3)
+
+
+def rack_numbers(data) -> range:
+    return range(1, rack_count(data) + 1)
+
+
+def rack_cfg(data: dict, rack: int) -> dict:
+    """Die Regal-Daten, wie sie für EIN Regal gelten. Ohne Abweichungen die Daten selbst."""
+    seen = (data or {}).get("_rack")
+    if seen is not None:
+        if seen != int(rack):
+            raise ValueError(f"Sicht auf Regal {seen} nach Regal {rack} gefragt")
+        return data
+    if not is_mixed(data):
+        return data
+    own = data["rack_overrides"].get(str(int(rack))) or {}
+    shared = {k: v for k, v in data.items() if k != "rack_overrides"}
+    return {**shared, **own, "_rack": int(rack)}
+
+
+def _one_kind(data) -> dict:
+    if is_mixed(data):
+        raise ValueError("Die Regale sind verschieden gebaut — hier fehlt, um welches Regal es geht")
+    return data or {}
+
+
+def content_of(data: dict, rack: int) -> str:
+    """Was in dieses Regal kommt: Drucke und Leerplatten (Vorgabe), nur eins davon, oder
+    „none": An dieser Stelle steht kein Regal."""
+    v = (rack_cfg(data, rack) or {}).get("content")
+    return v if v in CONTENTS else CONTENT_BOTH
+
+
+def takes_prints(data: dict, rack: int) -> bool:
+    return content_of(data, rack) in (CONTENT_BOTH, CONTENT_PRINTS)
+
+
+def holds_empty_plates(data: dict, rack: int) -> bool:
+    return content_of(data, rack) in (CONTENT_BOTH, CONTENT_EMPTY)
+
+
+def slots_of(data: dict, rack: int) -> int:
+    """Lagerfächer dieses Regals."""
+    view = rack_cfg(data, rack)
+    return int((view or {}).get("slots_per_rack") or (DEFAULT_COMPACT_SLOTS if is_compact(view) else 6))
+
+
+def slot_height_of(data: dict, rack: int) -> float:
+    return float((rack_cfg(data, rack) or {}).get("slot_height_mm") or 50)
+
+
+def any_compact(data: dict) -> bool:
+    """Steht irgendwo ein Kompakt-Regal?"""
+    return any(is_compact(rack_cfg(data, r)) for r in rack_numbers(data)
+               if content_of(data, r) != CONTENT_NONE)
+
+
+def source_is_magazine(data: dict, rack: int, slot) -> bool:
+    """Ist dieses Fach das Magazin DIESES Regals?"""
+    mag = magazine_slot_of(rack_cfg(data, rack))
+    return mag > 0 and int(slot) == mag
+
+
 def tolerance_of(data: dict) -> float:
     """Konfigurierte Fächer-Toleranz (mm) aus der Regal-Config; Default 20."""
     try:
@@ -105,6 +188,15 @@ def storable(height_mm: float, data: dict) -> dict:
     liegt aber das Magazin (falls vorhanden), dort gilt nur der Stapel-Anteil. Die
     Farm pausiert bei einem höheren Objekt („im Drucker lassen"); das OrcaSlicer-
     Plugin warnt schon beim Slicen. Beide fragen hier, damit sie gleich urteilen."""
+    if is_mixed(data):
+        each = [storable(height_mm, rack_cfg(data, r)) for r in rack_numbers(data) if takes_prints(data, r)]
+        if not each:
+            return {"ok": False, "slots_needed": 1, "max_height_mm": 0.0}
+        # Das erste Regal, in das er passt, sonst das mit dem meisten Platz.
+        best = next((e for e in each if e["ok"]), None) or max(each, key=lambda e: e["max_height_mm"])
+        tallest = None if any(e["max_height_mm"] is None for e in each) \
+            else max(e["max_height_mm"] for e in each)
+        return {**best, "max_height_mm": tallest}
     if is_compact(data):
         return compact_storable(height_mm, data)
     slot_h = float((data or {}).get("slot_height_mm", 50) or 50)
@@ -149,6 +241,54 @@ def is_blocked_from_below(rack: int, slot_num: int, slots: dict, slot_h: float,
     return False
 
 
+def _original_target(data: dict, rack: int, height_mm: float, taken: set) -> str | None:
+    """Ablagefach in EINEM Original-Regal: das unterste passende. `data` ist die Sicht
+    dieses Regals, `taken` enthält auch die Fächer mit leeren Platten."""
+    slots, spr = data.get("slots", {}), slots_of(data, rack)
+    slot_h, tol, pct = float(data.get("slot_height_mm", 50)), tolerance_of(data), stacked_pct_of(data)
+    mag = magazine_slot_of(data)
+    needed = slots_needed(height_mm, slot_h, tol)
+    for s in range(1, spr - needed + 2):
+        # Liegt über dem obersten belegten Fach schon eine Platte (Magazin, Leerplatte,
+        # eingelagerter Druck), passt nur noch ein Bruchteil der Fachhöhe: die Platte
+        # fährt erhöht ein und braucht die Luft.
+        if not fits_below(height_mm, needed, slot_has_plate(rack, s + needed, slots, mag, taken),
+                          slot_h, tol, pct):
+            continue
+        # Nie ins Magazin-Fach: Ältere Anlagen können es innerhalb der Fächer
+        # gespeichert haben (seit v1.1.50 verbietet apply_config das).
+        if mag and any(s + i == mag for i in range(needed)):
+            continue
+        if all(slots.get(f"{rack}-{s+i}", {}).get("status", "free") in ("free", "ready")
+               and f"{rack}-{s+i}" not in taken
+               and not is_blocked_from_below(rack, s + i, slots, slot_h, tol, pct)
+               for i in range(needed)):
+            return f"{rack}-{s}"
+    return None
+
+
+def store_slot(data: dict, height_mm: float, taken=None) -> str | None:
+    """Ablagefach für einen fertigen Druck: Regal 1 zuerst, je Regal nach den Regeln seiner
+    Bauart. `taken`: Fächer, die andere Jobs schon beanspruchen."""
+    taken = set(taken or ())
+    # Ohne Magazin liegen in normalen Fächern noch LEERE Platten als Nachschub. Sie sind
+    # physisch belegt, obwohl ihr Status „free" ist. Das Kompakt-Regal erkennt sie an der
+    # Marke selbst: Dort zählen sie als leere Platten, sonst rückte der Abstand falsch.
+    full = taken | reserved_source_slots(data)
+    for r in rack_numbers(data):
+        if not takes_prints(data, r):
+            continue
+        view = rack_cfg(data, r)
+        if is_compact(view):
+            s = _compact_target(view, r, compact_span(height_mm, view), taken - {"1-0"})
+            hit = f"{r}-{s}" if s else None
+        else:
+            hit = _original_target(view, r, height_mm, full)
+        if hit:
+            return hit
+    return None
+
+
 # ── Woher kommt die nächste LEERE Platte? ────────────────────────────────────
 # Zwei Aufbauten (Komponenten-Auswahl im Setup-Assistenten):
 #
@@ -173,8 +313,9 @@ def is_blocked_from_below(rack: int, slot_num: int, slots: dict, slot_h: float,
 
 def magazine_slot_of(data: dict) -> int:
     """Konfiguriertes Magazin-Fach; 0 = KEIN Magazin."""
+    data = _one_kind(data)
     try:
-        return max(0, int((data or {}).get("magazine_slot", 7)))
+        return max(0, int(data.get("magazine_slot", 7)))
     except (TypeError, ValueError):
         return 7
 
@@ -197,7 +338,7 @@ def uses_marks(data: dict) -> bool:
     hängen — sonst würde nach dem Griff der letzten Platte wieder der Zähler gelten
     und Platten melden, die längst weg sind (die Farm griffe ins Leere).
     """
-    if (data or {}).get("empty_plates_migrated"):
+    if (data or {}).get("empty_plates_migrated") or is_mixed(data):
         return True
     return bool(marked_empty_plates(data))
 
@@ -221,6 +362,8 @@ def marked_empty_plates(data: dict) -> list:
 def empty_plate_count(data: dict) -> int:
     """Wie viele leere Platten liegen bereit? Mit Magazin die Summe der Zähler,
     ohne Magazin die Zahl der markierten Fächer (Rückfall: Zähler)."""
+    if is_mixed(data):
+        return sum(_plates_in(data, r) for r in rack_numbers(data))
     if magazine_slot_of(data) > 0:
         return sum(_counts(data))
     if uses_marks(data):
@@ -228,8 +371,40 @@ def empty_plate_count(data: dict) -> int:
     return sum(_counts(data))
 
 
+def _plates_in(data: dict, rack: int) -> int:
+    """Leere Platten, die der Arm aus diesem Regal einer gemischten Anlage holen darf."""
+    if not holds_empty_plates(data, rack):
+        return 0
+    if magazine_slot_of(rack_cfg(data, rack)) > 0:
+        counts = _counts(data)
+        return counts[rack - 1] if rack <= len(counts) else 0
+    return sum(1 for r, _ in marked_empty_plates(data) if r == rack)
+
+
+def _mixed_source(data: dict) -> tuple:
+    """Zuerst die Kompakt-Regale (dort liegt der Vorrat), dann die Magazine ab Regal 1,
+    zuletzt markierte Fächer in Original-Regalen ohne Magazin."""
+    src = compact_plate_source(data)
+    if src:
+        return src[0], src[1], False
+    holding = [r for r in rack_numbers(data) if holds_empty_plates(data, r)]
+    magazines = [r for r in holding if magazine_slot_of(rack_cfg(data, r)) > 0]
+    for r in magazines:
+        if _plates_in(data, r):
+            return r, magazine_slot_of(rack_cfg(data, r)), True
+    for r, s in marked_empty_plates(data):
+        if r in holding and r not in magazines and not is_compact(rack_cfg(data, r)):
+            return r, s, False
+    # Alles leer: wie bei einer einzigen Bauart ein neutraler Platz, geprüft wird der Bestand.
+    if magazines:
+        return magazines[0], magazine_slot_of(rack_cfg(data, magazines[0])), True
+    return (holding or [1])[0], 1, False
+
+
 def plate_source(data: dict) -> tuple:
     """→ (rack, slot, from_magazine) für den nächsten Griff einer LEEREN Platte."""
+    if is_mixed(data):
+        return _mixed_source(data)
     if is_compact(data):
         src = compact_plate_source(data)
         return (src[0], src[1], False) if src else (1, 1, False)
@@ -255,6 +430,8 @@ def plate_source(data: dict) -> tuple:
 
 def reserved_source_slots(data: dict) -> set:
     """Fächer, in denen (ohne Magazin) noch eine LEERE Platte liegt — nie Ablageziel."""
+    if is_mixed(data):
+        return {f"{r}-{s}" for r, s in marked_empty_plates(data)}
     if magazine_slot_of(data) > 0:
         return set()                 # mit Magazin sind alle normalen Fächer vergebbar
     if uses_marks(data):
@@ -278,10 +455,14 @@ def free_slots_for_empty_plate(data: dict) -> list:
         if slot.get("status", "free") != "free":
             continue
         try:
-            r, s = str(key).split("-")
-            out.append((int(r), int(s)))
+            r, s = (int(x) for x in str(key).split("-"))
         except (ValueError, TypeError):
             continue
+        # In einem gemischten Aufbau nur dort, wo leere Platten auch geholt werden: nicht in
+        # einem Regal nur für Drucke und nicht unter einem Magazin (dort zählt der Stapel).
+        if is_mixed(data) and (not holds_empty_plates(data, r) or magazine_slot_of(rack_cfg(data, r)) > 0):
+            continue
+        out.append((r, s))
     out.sort()
     return out
 
@@ -323,13 +504,14 @@ DEFAULT_COMPACT_CLEARANCE_MM = 8.0
 
 
 def is_compact(data) -> bool:
-    return str((data or {}).get("rack_type") or "").strip().lower() == COMPACT
+    return str(_one_kind(data).get("rack_type") or "").strip().lower() == COMPACT
 
 
 def compact_pitch(data) -> float:
     """Abstand von Fach zu Fach (mm). Beim Kompakt-Regal steht er in slot_height_mm —
     eine Zahl für Fachwahl und Anzeige; die Bewegung rechnet mit slot_gap + 30 in der
     Geometrie, beide schreibt die Einrichtung aus derselben Eingabe."""
+    data = _one_kind(data)
     try:
         v = float((data or {}).get("slot_height_mm") or DEFAULT_COMPACT_PITCH_MM)
     except (TypeError, ValueError):
@@ -339,6 +521,7 @@ def compact_pitch(data) -> float:
 
 def compact_clearance(data) -> float:
     """Zugabe über dem Druck (mm): Plattenstärke + Hub beim Tragen + Luft."""
+    data = _one_kind(data)
     try:
         v = float((data or {}).get("compact_clearance_mm", DEFAULT_COMPACT_CLEARANCE_MM))
     except (TypeError, ValueError):
@@ -348,7 +531,7 @@ def compact_clearance(data) -> float:
 
 def compact_top_open(data) -> bool:
     """Ist über dem obersten Fach frei? Ohne Angabe: NEIN (unbekannt ist nicht offen)."""
-    return bool((data or {}).get("compact_top_open", False))
+    return bool(_one_kind(data).get("compact_top_open", False))
 
 
 def compact_span(height_mm, data) -> int:
@@ -364,7 +547,7 @@ def compact_span(height_mm, data) -> int:
 
 
 def compact_covered(data: dict) -> dict:
-    """Fächer, in die ein Druck von unten hineinragt: {Fach-ID: (Druck-Fach, Höhe)}.
+    """Fächer eines Kompakt-Regals, in die ein Druck von unten hineinragt: {Fach-ID: (Druck-Fach, Höhe)}.
     Dort liegt keine leere Platte, sonst griffe der Arm in den Druck. Höhe None =
     unbekannt: Wie weit der Druck reicht, weiß niemand, also gelten alle Fächer
     darüber als betroffen (unbekannt ist nicht flach)."""
@@ -379,7 +562,10 @@ def compact_covered(data: dict) -> dict:
             r, fach = (int(x) for x in str(key).split("-"))
         except ValueError:
             continue
-        top = max(1, fach - compact_span(height, data) + 1) if height else 1
+        view = rack_cfg(data, r)
+        if is_mixed(data) and not is_compact(view):
+            continue
+        top = max(1, fach - compact_span(height, view) + 1) if height else 1
         for above in range(top, fach):
             out.setdefault(f"{r}-{above}", (str(key), height or None))
     return out
@@ -436,11 +622,12 @@ def _compact_target(data: dict, rack: int, span: int, taken) -> int | None:
 
 
 def compact_store_slot(data: dict, height_mm, taken=None) -> str | None:
-    """Ablagefach für einen fertigen Druck: Regal 1 zuerst, von oben nach unten."""
-    span = compact_span(height_mm, data)
-    nr = int((data or {}).get("num_racks", 3) or 3)
-    for r in range(1, nr + 1):
-        s = _compact_target(data, r, span, taken or set())
+    """Ablagefach im Kompakt-Regal: Regal 1 zuerst, von oben nach unten."""
+    for r in rack_numbers(data):
+        view = rack_cfg(data, r)
+        if is_mixed(data) and not (is_compact(view) and takes_prints(data, r)):
+            continue
+        s = _compact_target(view, r, compact_span(height_mm, view), taken or set())
         if s:
             return f"{r}-{s}"
     return None
@@ -458,10 +645,16 @@ def compact_storable(height_mm, data: dict) -> dict:
             "max_height_mm": round(max_h, 1)}
 
 
+def _compact_supply(data: dict, rack: int) -> bool:
+    return is_compact(rack_cfg(data, rack)) and holds_empty_plates(data, rack)
+
+
 def compact_plate_source(data: dict) -> tuple | None:
     """Nächste LEERE Platte: oberste (kleinste Fachnummer) des höchsten Regals,
     das noch welche hat."""
     marks = marked_empty_plates(data)
+    if is_mixed(data):
+        marks = [m for m in marks if _compact_supply(data, m[0])]
     if not marks:
         return None
     return sorted(marks, key=lambda rs: (-rs[0], rs[1]))[0]
@@ -471,6 +664,8 @@ def compact_fill_order(data: dict) -> list:
     """Wo leere Platten eingelegt werden, in dieser Reihenfolge: letztes Regal ab
     Fach 1 (oben) nach unten, dann das Regal davor (bei 23 Fächern und 18 Platten:
     Regal 3, Fächer 1–18, die unteren fünf bleiben frei)."""
-    nr = int((data or {}).get("num_racks", 3) or 3)
+    if is_mixed(data):
+        return [(r, s) for r in reversed(rack_numbers(data)) if _compact_supply(data, r)
+                for s in range(1, slots_of(data, r) + 1)]
     spr = int((data or {}).get("slots_per_rack") or DEFAULT_COMPACT_SLOTS)
-    return [(r, s) for r in range(nr, 0, -1) for s in range(1, spr + 1)]
+    return [(r, s) for r in reversed(rack_numbers(data)) for s in range(1, spr + 1)]

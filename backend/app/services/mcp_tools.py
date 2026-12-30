@@ -244,6 +244,7 @@ async def _rack(api: Api, a: dict) -> dict:
     r = await api.get("/rack-manager/")
     return {**_pick(r, "num_racks", "slots_per_rack", "rack_type", "slot_height_mm",
                     "magazine_count", "magazine_total", "empty_plates"),
+            **({"racks": r["racks"]} if r.get("mixed") else {}),      # sonst gelten die Werte oben überall
             "slots": {k: _pick(s, "status", "file_name", "object_height_mm", "note", "empty_plate")
                       for k, s in (r.get("slots") or {}).items()}}
 

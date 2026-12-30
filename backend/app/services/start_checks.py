@@ -5,7 +5,7 @@ Vorlage (z. B. Tür bei Geräte-Macros) darf eine laufende Anlage nicht aussperr
 Und unlesbar heißt nicht in Ordnung: Was sich nicht erzeugen oder prüfen lässt,
 ist ein Fehler.
 """
-from app.services import geometry_check, stress_test
+from app.services import geometry_check, rack_logic, stress_test
 from app.services import ottoeject_motion as motion
 
 # Fach-Fahrten, die Werte des Regals brauchen
@@ -27,7 +27,7 @@ def driven_ops(steps: list, geom: dict, printer, kind_of) -> set:
         op = step_op(st, kind_of)
         if op and (st.get("type") == "app_op" or motion.op_uses_gcode(geom, op, printer)):
             ops.add(op)
-    if motion.is_compact(geom):     # Greifen und Ablegen fahren dort immer als G-code
+    if motion.any_compact(geom):    # Greifen und Ablegen fahren dort immer als G-code
         ops |= {"grab", "store"}
     return ops
 
@@ -37,19 +37,21 @@ def calls_for(ops: set, geom: dict) -> list:
 
     Bewusst alle statt nur der gerade freien: Ein unerreichbares Fach fiele sonst
     erst mit der fertigen Platte im Greifer auf."""
-    racks = motion.rack_numbers(geom)
-    spr = int(geom.get("storage_slots") or 0)
-    mag = motion.magazine_slot(geom)
-    stock = [s for s in range(1, spr + 1) if s != mag]
-    calls = []
+    source, target, calls = [], [], []
+    for r in motion.real_racks(geom):
+        view, content = motion.for_rack(geom, r), motion.content_of(geom, r)
+        mag = motion.magazine_slot(view)
+        stock = [s for s in range(1, int(view.get("storage_slots") or 0) + 1) if s != mag]
+        if content != rack_logic.CONTENT_PRINTS:
+            # ohne Magazin liegen die leeren Platten in den Lagerfächern
+            source += [(None, r, mag)] if mag > 0 else [("grab", r, s) for s in stock]
+        if content != rack_logic.CONTENT_EMPTY:
+            target += [(r, s) for s in stock]
     for op in sorted(ops):
         if op in ("grab", "grab_magazine"):
-            if mag > 0:
-                calls += [(op, r, mag) for r in racks]
-            else:       # ohne Magazin liegen die leeren Platten in den Lagerfächern
-                calls += [("grab", r, s) for r in racks for s in stock]
+            calls += [(fixed or op, r, s) for fixed, r, s in source]
         elif op == "store":
-            calls += [(op, r, s) for r in racks for s in stock]
+            calls += [(op, r, s) for r, s in target]
         else:
             calls.append((op, 1, 1))
     return calls
@@ -58,7 +60,8 @@ def calls_for(ops: set, geom: dict) -> list:
 def _count_variants(geom: dict, op: str) -> list:
     """Beim Klemm-Greifer hängt die Magazin-Höhe vom Füllstand ab: eine und volle
     Belegung prüfen, damit nicht der zufällige Bestand beim Start entscheidet."""
-    if op not in ("grab", "grab_magazine") or motion.magazine_slot(geom) <= 0:
+    if op not in ("grab", "grab_magazine") or not any(
+            motion.magazine_slot(motion.for_rack(geom, r)) > 0 for r in motion.real_racks(geom)):
         return [geom]
     from app.services import rack_store
     data = rack_store.load()
@@ -103,6 +106,42 @@ def structure_problems(geom: dict, ops: set, printer) -> list:
         elif not str(code).startswith("compact_") and not builtin_rack:
             continue
         out.append(p["message"])
+    return out
+
+
+def mixed_problems(geom: dict, data: dict) -> list:
+    """Verschieden gebaute Regale: Was die Achsprüfung nicht sehen kann.
+
+    Eine Verwechslung der Bauart bleibt oft innerhalb der Achsen (eine Original-Ablage fährt
+    am Kompakt-Regal zwei Platten zu hoch ein). Darum muss hier alles belegt sein."""
+    if not rack_logic.is_mixed(data):
+        return []
+    out = []
+    if motion.gripper_motion(geom) != "magnet":
+        out.append("Verschieden gebaute Regale gehen nur mit dem Magnet-Greifer")
+    if not geometry_check.limits_known(geometry_check.limits_from(geom)):
+        out.append("Achsgrenzen unbekannt — im Drucker-Tab „Grenzen vom Gerät holen“")
+    racks = motion.real_racks(geom)
+    if not any(rack_logic.takes_prints(data, r) for r in racks):
+        out.append("Kein Regal nimmt Drucke auf")
+    if not any(rack_logic.holds_empty_plates(data, r) for r in racks):
+        out.append("In keinem Regal liegen leere Platten")
+    store_z = motion._magnet_z(geom)[1]
+    for r in racks:
+        if f"rack:{r}" not in (geom.get("calibrated") or {}) or r in (geom.get("remeasure") or []):
+            out.append(f"Regal {r} ist noch nicht eingemessen (Kalibrierung)")
+            continue
+        planned, driven = rack_logic.slot_height_of(data, r), motion.rack_block(geom, r)["slot_gap"] + motion.SLOT_Z_EXTRA
+        if rack_logic.is_compact(rack_logic.rack_cfg(data, r)):
+            fits = abs(planned - driven) <= 0.5
+        else:
+            fits = planned <= driven + 0.5
+            if driven < store_z + 4:
+                out.append(f"Regal {r}: Fachabstand {driven:g} mm ist zu klein für ein Original-Regal, "
+                           f"die Platte fährt {store_z:g} mm über dem Fach ein")
+        if not fits:
+            out.append(f"Regal {r}: Der Platz je Fach ist mit {planned:g} mm eingetragen, "
+                       f"der Arm fährt aber {driven:g} mm von Fach zu Fach")
     return out
 
 

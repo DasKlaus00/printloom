@@ -31,6 +31,7 @@ from __future__ import annotations
 import re
 
 from app.services import ottoeject_motion as motion
+from app.services import rack_logic
 
 AXES = ("x", "y", "z")
 
@@ -279,6 +280,10 @@ def _structure_problems(g: dict) -> list:
     if racks < 1:
         out.append(problem("no_racks", "error",
                            "Regalzahl ist kleiner als 1 — mindestens ein Regal wird gebraucht."))
+    # Je Regal die Werte, die dort gelten; bei lauter gleichen reicht eine Sicht.
+    mixed = motion.is_mixed(g)
+    here = motion.real_racks(g) if mixed else range(1, max(1, racks) + 1)
+    views = [(r, motion.for_rack(g, r)) for r in here] if mixed else [(1, g)]
     if slots < 1:
         out.append(problem("no_slots", "error", "Fächer pro Regal ist kleiner als 1."))
 
@@ -286,7 +291,7 @@ def _structure_problems(g: dict) -> list:
     # haben, also reicht ein Blick auf die gemeinsamen Werte nicht mehr.
     y_pull = _f(s.get("y_pullback_limit"))
     seen_x = {}
-    for r in range(1, max(1, racks) + 1):
+    for r in here:
         try:
             rb = motion.rack_block(g, r)
         except (KeyError, TypeError, ValueError):
@@ -321,12 +326,13 @@ def _structure_problems(g: dict) -> list:
                 [seen_x[key], r, f"{key:g}"], rack=r))
         else:
             seen_x[key] = r
-    mag = motion.magazine_slot(g)
-    if slots and mag > slots + 1:
-        out.append(problem("magazine_above_rack", "warning",
-                           "Magazin-Fach {0} liegt über dem letzten Fach ({1} Lagerfächer + 1) — "
-                           "prüfe die Regal-Konfiguration.",
-                           [mag, slots]))
+    for r, view in views:
+        mag, slots = motion.magazine_slot(view), int(_f(view.get("storage_slots"), 0))
+        if slots and mag > slots + 1:
+            out.append(problem("magazine_above_rack", "warning",
+                               "Magazin-Fach {0} liegt über dem letzten Fach ({1} Lagerfächer + 1) — "
+                               "prüfe die Regal-Konfiguration.",
+                               [mag, slots], **({"rack": r} if mixed else {})))
     push = _f(g.get("clamp_push_mm"), 30)
     # Der Magnet-Greifer fährt beim Greifen und Ablegen NICHT mehr in X — der
     # Andruck-Weg gilt dort nur noch für Auswurf/Einlegen am Drucker. Ohne diese
@@ -364,7 +370,7 @@ def _structure_problems(g: dict) -> list:
     if push > 0:
         limits = limits_from(g)
         # Regale nur beim KLEMM-Greifer prüfen: nur er fährt dort in X.
-        for r in (() if magnet else range(1, max(1, racks) + 1)):
+        for r in (() if magnet else here):
             try:
                 rx = motion.rack_x(g, r)
             except (KeyError, TypeError, ValueError):
@@ -404,19 +410,22 @@ def _structure_problems(g: dict) -> list:
 
     # Kompakt-Regal (seit v1.1.80): Ohne diese zwei Dinge gibt es keine Bewegung —
     # build_op wirft dann, und check_op würde das still übergehen.
-    if motion.is_compact(g):
+    compact = [r for r, view in views if motion.is_compact(view)]
+    if compact:
         if not magnet:
             out.append(problem(
                 "compact_needs_magnet", "error",
                 "Das Kompakt-Regal ist für den Magnet-Greifer gebaut — im Setup-Assistenten "
                 "unter Komponenten den Magnet-Greifer wählen."))
-        if motion.compact_entry(g) is None:
+        # Nur wo Drucke hineinkommen: Aus einem Regal nur für leere Platten holt der Arm bloß.
+        if motion.compact_entry(g) is None and any(
+                motion.content_of(g, r) in (rack_logic.CONTENT_BOTH, rack_logic.CONTENT_PRINTS) for r in compact):
             out.append(problem(
                 "compact_entry_missing", "error",
                 "Kompakt-Regal: Der Einlege-Punkt ist noch nicht eingemessen — ohne ihn kann "
                 "die Farm keine Platte ablegen (Kalibrierung)."))
         path = motion.compact_path(g)
-        pitch = motion.rack_block(g, 1)["slot_gap"] + motion.SLOT_Z_EXTRA
+        pitch = min(motion.rack_block(g, r)["slot_gap"] for r in compact) + motion.SLOT_Z_EXTRA
         if path and path["store_high"] > pitch - COMPACT_HEAD_MM:
             out.append(problem(
                 "compact_high_near_plate", "warning",
@@ -437,13 +446,12 @@ def check_geometry(g: dict, *, max_problems: int = 40) -> dict:
     problems = _structure_problems(g)
 
     racks = max(1, min(20, int(_int(g.get("racks"), 1))))
-    slots = max(1, min(40, int(_int(g.get("storage_slots"), 6))))
-    mag = motion.magazine_slot(g)
-
     printers = [p["id"] for p in motion.printer_list(g)]
     for op in _CHECK_OPS:
         if op in _SLOT_OPS:
-            for rack in range(1, racks + 1):
+            for rack in (motion.real_racks(g) if motion.is_mixed(g) else range(1, racks + 1)):
+                view = motion.for_rack(g, rack)
+                slots, mag = max(1, min(40, int(_int(view.get("storage_slots"), 6)))), motion.magazine_slot(view)
                 for slot in _test_slots(op, slots, mag):
                     problems += check_op(g, op, rack=rack, slot=slot)
         elif motion.canon_op(op) in motion.PRINTER_OPS:

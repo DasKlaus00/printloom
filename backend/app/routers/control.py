@@ -272,7 +272,7 @@ async def execute_macro(request: MacroExecutionRequest, db: Session = Depends(ge
     if (request.macro_name in BAMBU_PRINTER_MACROS
             and db.query(Device).filter(Device.device_type == PrinterType.BAMBU_LAB).first() is None):
         raise HTTPException(409, NO_BAMBU_FOR_MACRO.format(request.macro_name))
-    if request.macro_name in OLD_RACK_MACROS and rack_logic.is_compact(_rack_config()):
+    if request.macro_name in OLD_RACK_MACROS and rack_logic.any_compact(_rack_config()):
         raise HTTPException(409, NO_OLD_MACRO_FOR_COMPACT.format(request.macro_name))
     if request.macro_name in BAMBU_PRINTER_MACROS:
         await _assert_printer_free(db, types=(PrinterType.BAMBU_LAB,))
@@ -530,7 +530,7 @@ async def _guard_gcode_macros(db: Session, script: str) -> None:
     kinds = [(name, autofarm._macro_kind(name)) for name in _command_names(script)]
     old = [name for name, kind in kinds
            if kind in ("grab", "store") or name == "TEST_STORAGE_RACK_CONFIGURATION"]
-    if old and rack_logic.is_compact(_rack_config()):
+    if old and rack_logic.any_compact(_rack_config()):
         raise HTTPException(409, NO_OLD_MACRO_FOR_COMPACT.format(old[0]))
     touching = [name for name, kind in kinds if kind in PRINTER_TOUCHING_KINDS]
     if not touching:

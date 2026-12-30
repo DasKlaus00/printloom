@@ -34,7 +34,8 @@ _RACK_CONFIG_KEYS = ("num_racks", "slots_per_rack", "slot_height_mm", "slot_tole
                      # Bauart: fehlte bis v1.1.93. Ein Profil vom Standard-Regal setzte ein
                      # Kompakt-Regal auf 50 mm je Fach, und die Farm plante für einen
                      # 40-mm-Druck ein Fach statt drei.
-                     "rack_type", "compact_clearance_mm", "compact_top_open")
+                     "rack_type", "compact_clearance_mm", "compact_top_open",
+                     "rack_overrides")
 
 # Darunter kann es kein Standard-Regal sein: Dessen Halter allein sind 30 mm hoch
 # (ottoeject_motion.SLOT_Z_EXTRA). Nur zum Einordnen von Profilen ohne Bauart.
@@ -166,6 +167,25 @@ def rack_body(incoming: dict, current: dict, *, from_backup: bool = False) -> di
     body = {k: incoming[k] for k in _RACK_CONFIG_KEYS if incoming.get(k) is not None}
     if not body:
         return {}
+    own = current.get("rack_overrides") or {}
+    if not from_backup and (own or body.get("rack_overrides")):
+        if (body.get("rack_overrides") or {}) != own:
+            raise ValueError("Welches Regal wie gebaut ist, ändert ein Profil nicht. "
+                             "Zuerst im Setup-Assistenten einrichten.")
+        # Dieselbe Anlage: Maße und Bauart bleiben, wie sie eingemessen sind.
+        return {k: v for k, v in body.items() if k not in ("rack_overrides", "rack_type", "num_racks",
+                                                           "slots_per_rack", "slot_height_mm", "magazine_slot")}
+    if from_backup and (own or body.get("rack_overrides")):
+        body.setdefault("rack_type", "standard")
+        body.setdefault("rack_overrides", {})        # sonst bliebe die Anlage gemischt
+        # Wo bisher kein Magazin war, hat niemand den Bestand gezählt. Belegte Regale, deren
+        # Bauart wechselt, lehnt apply_config ab.
+        counts = list(current.get("magazine_counts") or [])
+        body["magazine_counts"] = [
+            counts[r - 1] if r <= min(len(counts), rack_logic.rack_count(current))
+            and rack_logic.magazine_slot_of(rack_logic.rack_cfg(current, r)) else 0
+            for r in range(1, rack_store.LIMITS["num_racks"][1] + 1)]
+        return body
     compact_now = rack_logic.is_compact(current)
     if not from_backup:
         if body.get("rack_type"):

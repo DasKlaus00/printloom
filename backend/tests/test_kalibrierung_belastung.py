@@ -55,7 +55,7 @@ def test_im_fach_nur_eine_achse_und_nie_seitlich(rack, gripper, neu):
     g = geo(rack, gripper) if neu else eingemessen(rack, gripper)
     gefahren = 0
     for r in (1, 3):
-        for s in range(1, max(cal._slots(g), motion.magazine_slot(g)) + 1):
+        for s in range(1, max(cal._slots(g, r), motion.magazine_slot(g)) + 1):
             x, y, z, _ = motion.slot_position(g, r, s)
             for dz in (-8, -5, 0, 1, 5, 8):
                 pos = {"x": x, "y": y, "z": z + dz}

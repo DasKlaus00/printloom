@@ -1,0 +1,54 @@
+"""Regale umbauen: Bauart und Inhalt je Regal ändern, Regal-Datei und Geometrie gemeinsam.
+
+Beide Dateien kennen den Fachabstand (Regal: Platz je Druck, Geometrie: Fahrweg). Wer nur
+eine schreibt, lässt den Arm mit einem anderen Abstand fahren, als die Farm plant. Diese
+Datei rechnet und schreibt; Prüfungen auf laufende Farm gehören in den Router.
+"""
+import copy
+import logging
+
+from app.services import geometry_store, rack_logic, rack_store
+from app.services import ottoeject_motion as motion
+
+logger = logging.getLogger(__name__)
+
+
+def rebuilt_geometry(raw: dict | None, before: dict, after: dict) -> dict:
+    """Geometrie nach dem Umbau. Nur Regale, deren Bauart oder Fachhöhe sich ändert, bekommen
+    neue Werte; bei neuer Bauart verlieren sie Messung und Fach-Korrekturen (motion.expand)."""
+    old = motion.expand(motion.apply_rack_config(motion.merge_defaults(raw), before))
+    known = {r for r in motion.real_racks(old)}
+    kind = {r: motion.is_compact(motion.for_rack(old, r)) for r in motion.rack_numbers(old)}
+    g = motion.expand(motion.apply_rack_config(motion.merge_defaults(old), after))
+    for r in motion.real_racks(g):
+        height = rack_logic.slot_height_of(after, r)
+        new_kind = r not in known or kind[r] != rack_logic.is_compact(rack_logic.rack_cfg(after, r))
+        if not new_kind and height == rack_logic.slot_height_of(before, r):
+            continue
+        block = {**g["rack_geo"][str(r)], "slot_gap": round(height - motion.SLOT_Z_EXTRA, 2)}
+        if new_kind:
+            # Fach 1 wechselt die Seite: Die alte Höhe wäre für ein Original-Regal die Decke.
+            block["first_z"] = float(motion.DEFAULT_GEOMETRY["storage"]["first_z_flat"])
+        g["rack_geo"][str(r)] = block
+        g["calibrated"].pop(f"pitch:{r}", None)
+    return g
+
+
+def rebuild(overrides: dict, geometry_path: str) -> dict:
+    """`overrides` ist der ganze neue Stand (leer = wieder alle gleich). → Regal-Daten.
+    Beide Dateien oder keine. RackShrinkConflict bei belegten Fächern, ValueError bei Unsinn."""
+    saved = None
+    try:
+        with rack_store.edit() as data:
+            before = copy.deepcopy(data)
+            rack_store.apply_config(data, {"rack_overrides": overrides})
+            raw = geometry_store.load_raw(geometry_path)
+            g = rebuilt_geometry(raw, before, data)
+            saved = raw, geometry_store.save(g, geometry_store.revision(raw), geometry_path)
+    except Exception:
+        # Hat inzwischen jemand anderes die Geometrie gespeichert, bleibt dessen Stand (Conflict).
+        if saved:
+            geometry_store.save(saved[0] or {}, saved[1], geometry_path)
+            logger.error("Rack rebuild: rack file not writable, geometry restored")
+        raise
+    return data

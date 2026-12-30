@@ -917,6 +917,23 @@ def _magazine_slot_cfg(data: dict = None) -> int:
     return _rack_logic.magazine_slot_of(_rack_data() if data is None else data)
 
 
+def _grab_op(op: str, rack, slot, data: dict = None) -> str:
+    """Magazin-Griff nur am Magazin DES Regals, aus dem gegriffen wird: Er greift flach,
+    für einen Stapel. Eine Platte im Lagerfach braucht den normalen Fach-Griff."""
+    data = _rack_data() if data is None else data
+    if op == "grab_magazine" and not _rack_logic.source_is_magazine(data, int(rack), slot):
+        return "grab"
+    return op
+
+
+def _levels(data: dict, slot, height_mm: float) -> int:
+    """Wie viele Fächer dieses Regals belegt ein Druck dieser Höhe?"""
+    view = _rack_logic.rack_cfg(data, int(str(slot).split("-")[0]))
+    if _rack_logic.is_compact(view):
+        return _rack_logic.compact_span(height_mm, view)
+    return _slots_needed(height_mm, float(view.get("slot_height_mm") or 50))
+
+
 def _plate_source(data: dict = None) -> tuple:
     """Woher kommt die NÄCHSTE leere Platte? → (rack, slot, from_magazine).
     Siehe rack_logic.plate_source (mit/ohne Magazin, Griff von oben nach unten)."""
@@ -966,15 +983,6 @@ def _slots_needed(height_mm: float, slot_h: float, tol: float = None) -> int:
     return _slots_needed_base(height_mm, slot_h, tol)
 
 
-def _is_blocked_from_below(rack: int, slot_num: int, slots: dict, slot_h: float,
-                           tol: float = None, pct: float = None) -> bool:
-    if tol is None:
-        tol = _slot_tolerance()
-    if pct is None:
-        pct = _stacked_pct()
-    return _is_blocked_base(rack, slot_num, slots, slot_h, tol, pct)
-
-
 class _SlotLookupError(RuntimeError):
     """Die Fachsuche selbst ist gescheitert (kaputte Daten) — nicht „kein Platz"."""
 
@@ -985,54 +993,12 @@ def _find_slot_for_height(height_mm: float, exclude_job_id: int = None,
         data = _rack_data() if data is None else data
         if not data:
             return None
-        slots  = data.get("slots", {})
-        nr     = int(data.get("num_racks", 3))
-        spr    = int(data.get("slots_per_rack", 6))
-        slot_h = float(data.get("slot_height_mm", 50))
-        tol    = _slot_tolerance(data)
-        pct    = _stacked_pct(data)
-        mag    = _rack_logic.magazine_slot_of(data)
-        needed = _slots_needed(height_mm, slot_h, tol)
-
         # Exclude the current job so its placeholder slot isn't locked against itself
         taken = {j["slot"] for j in _farm.get("jobs", [])
                  if j.get("status") not in ("done", "error")
                  and j.get("slot")
                  and j.get("id") != exclude_job_id}
-        if _rack_logic.is_compact(data):
-            # Kompakt-Regal: eigene Regeln (Regal 1 von oben, nur anhängen, Zugabe über
-            # dem Druck). Die Leerplatten-Fächer kennt sie selbst — sie zählen dort als
-            # leere Platten, nicht als Drucke (sonst rückte der Abstand falsch).
-            return _rack_logic.compact_store_slot(data, height_mm, taken - {"1-0"})
-        # Ohne Magazin liegen in den unteren Fächern noch LEERE Platten als Nachschub —
-        # die sind physisch belegt, obwohl ihr Status „free" ist. Niemals als Ziel
-        # vergeben, sonst legt der Arm den fertigen Druck auf eine liegende Platte.
-        taken |= _reserved_source_slots(data)
-
-        for r in range(1, nr + 1):
-            for s in range(1, spr - needed + 2):
-                if s + needed - 1 > spr:
-                    break
-                # Liegt über dem obersten belegten Fach schon eine Platte (Magazin,
-                # Leerplatte, eingelagerter Druck), passt nur noch ein Bruchteil der
-                # Fachhöhe: die Platte fährt erhöht ein und braucht die Luft.
-                if not _rack_logic.fits_below(
-                        height_mm, needed,
-                        _rack_logic.slot_has_plate(r, s + needed, slots, mag, taken),
-                        slot_h, tol, pct):
-                    continue
-                # Nie ins Magazin-Fach: Ältere Anlagen können es innerhalb der Fächer
-                # gespeichert haben (seit v1.1.50 verbietet apply_config das).
-                if mag and any(s + i == mag for i in range(needed)):
-                    continue
-                if all(
-                    slots.get(f"{r}-{s+i}", {}).get("status", "free") in ("free", "ready")
-                    and f"{r}-{s+i}" not in taken
-                    and not _is_blocked_from_below(r, s + i, slots, slot_h, tol, pct)
-                    for i in range(needed)
-                ):
-                    return f"{r}-{s}"
-        return None
+        return _rack_logic.store_slot(data, height_mm, taken)
     except (TypeError, ValueError, KeyError, AttributeError) as e:
         # Kaputte Fachdaten sind kein „Regal voll": Der echte Grund geht an den Nutzer.
         raise _SlotLookupError(f"Fachsuche fehlgeschlagen ({e})") from e
@@ -1407,8 +1373,6 @@ async def _assign_slot_for_height(job: dict, height_mm: float):
                 await _wait_while_paused()
                 continue
             raise RuntimeError("Keine Regal-Daten — kein Fach zuweisbar")
-        slot_h  = float(data.get("slot_height_mm", 50))
-
         # Was maximal in EIN Regal passt (rack_logic.storable). Ohne diese Grenze
         # würde ein zu hohes Objekt endlos auf ein Fach warten, das es nie geben
         # kann („Regal voll", obwohl das Regal leer ist).
@@ -1441,7 +1405,7 @@ async def _assign_slot_for_height(job: dict, height_mm: float):
             # Standard: Regal voll → die fertige Platte WARTET IM DRUCKER, bis genug
             # zusammenhängende Fächer übereinander frei sind. Sobald Platz da ist,
             # geht es automatisch weiter — KEIN manuelles Fortsetzen nötig.
-            boeden = _slots_needed(height_mm, slot_h)
+            boeden = fit["slots_needed"]
             if not _farm.get("_no_slot_logged"):
                 _log(f"📦 Regal voll — {height_mm:.0f}mm braucht {boeden} freie Fächer übereinander. "
                      f"Druck wartet im Drucker, bis Platz frei ist…", en=f"📦 Rack full — {height_mm:.0f}mm needs {boeden} free slots stacked. "
@@ -1480,7 +1444,7 @@ async def _assign_slot_for_height(job: dict, height_mm: float):
         if _farm.get("current_job_id") == job.get("id"):
             _farm["_current_job_slot"] = new_slot
             _persist_state()
-        boeden = _slots_needed(height_mm, slot_h)
+        boeden = _levels(data, new_slot, height_mm)
         _log(f"📏 Objekt {height_mm:.0f}mm → Fach {new_slot} reserviert ({boeden} {'Boden' if boeden == 1 else 'Böden'})", en=f"📏 Object {height_mm:.0f}mm → slot {new_slot} reserved ({boeden} {'level' if boeden == 1 else 'levels'})")
         return
     raise RuntimeError("Gestoppt")
@@ -2335,7 +2299,7 @@ async def _magazine_gate() -> tuple:
     sonst z. B. zu R3, obwohl nur R1 aufgefüllt wurde)."""
     was_empty = False
     while _magazine_count() <= 0:
-        with_mag = _magazine_slot_cfg() > 0
+        with_mag = _plate_source()[2]
         if was_empty:
             # Fortgesetzt, ohne etwas einzutragen: Bis v1.1.102 galt der Job dann als Fehler.
             _log("📦 Weiter kein Bestand eingetragen — die Farm wartet", en="📦 Still no stock entered — the farm keeps waiting")
@@ -2381,7 +2345,13 @@ def _decrement_magazine(rack: int = None, slot: int = None):
 def _take_plate(rack, slot) -> None:
     meldung = meldung_en = None
     with rack_store.edit() as d:
-        if _rack_logic.magazine_slot_of(d) <= 0:
+        if _rack_logic.is_mixed(d):
+            if rack in (None, "") or slot in (None, ""):
+                rack, slot, _ = _rack_logic.plate_source(d)
+            stack = _rack_logic.source_is_magazine(d, int(rack), slot)
+        else:
+            stack = _rack_logic.magazine_slot_of(d) > 0
+        if not stack:
             if rack is None or slot is None:
                 rack, slot, _ = _rack_logic.plate_source(d)
             key = f"{int(rack)}-{int(slot)}"
@@ -3448,8 +3418,7 @@ async def _wait_print(job: dict, device: Device, poll_sec: int, min_min: int,
                             else:
                                 # Use pre-planned slot — just update height
                                 _rack_update(job["slot"], "printing", job.get("fileName", ""), object_height_mm=actual_h)
-                                _sh = float(_rack_data().get("slot_height_mm", 50) or 50)
-                                boeden = _slots_needed(actual_h, _sh)
+                                boeden = _levels(_rack_data(), job["slot"], actual_h)
                                 _log(f"📏 Fach {job['slot']}: {actual_h:.0f}mm ({boeden} {'Boden' if boeden == 1 else 'Böden'})", en=f"📏 Slot {job['slot']}: {actual_h:.0f}mm ({boeden} {'level' if boeden == 1 else 'levels'})")
                         elif total_layers == 0 and rem > 0:
                             # total_layer_num not yet available — wait for next poll
@@ -3658,12 +3627,16 @@ def _load_farm_geometry() -> dict:
     # Streng: Bei kaputter Datei fiele die Farm still auf die Geräte-Macros zurück
     # (andere Bewegung als eingemessen). → BrokenFile, die Farm pausiert.
     g = _motion.merge_defaults(storage.read_json_checked(GEOMETRY_PATH, None, expect=dict))
+    rack = None
     try:
-        _motion.apply_rack_config(g, rack_store.load())
+        rack = rack_store.load()
+        _motion.apply_rack_config(g, rack)
     except storage.BrokenFile:
         # Sonst führe die Farm mit Regalzahl/Fächern aus den Vorgaben statt der eigenen.
         raise
     except (OSError, ValueError, TypeError, KeyError) as e:
+        if _rack_logic.is_mixed(rack):
+            raise         # ohne Bauart je Regal führe der Arm alle wie Regal 1
         logger.warning(f"Rack configuration not applicable to the geometry: {e}")
     # Seit v1.1.8 gibt es keine zweite X-Quelle mehr: das Farm-Layout wird aus
     # genau dieser Geometrie abgeleitet, statt sie zu überlagern. Damit fahren
@@ -3789,8 +3762,8 @@ def _assert_drivable(bambu_id, seq_data: dict) -> Optional[str]:
         geom = _load_farm_geometry()
         printer = _farm_printer_of(_motion.printer_list(geom), bambu_id)
         ops = start_checks.driven_ops(steps_new + steps_next, geom, printer, _macro_kind)
-        problems = []
-        if ops:
+        problems = start_checks.mixed_problems(geom, rack_store.load())
+        if ops and not problems:
             # Erst die echten Fahrten: Sie benennen auch eine Bewegung, die sich gar
             # nicht erzeugen lässt; die Strukturprüfung ergänzt, was keine Achse zeigt.
             problems = (start_checks.motion_problems(geom, start_checks.calls_for(ops, geom), printer)
@@ -3813,7 +3786,9 @@ def _assert_compact_entry() -> None:
     """Kompakt-Regal ohne Einlege-Punkt: Das Ablegen scheiterte erst nach dem Auswerfen,
     mit der Platte im Greifer. Darum schon beim Start."""
     geom = _load_farm_geometry()
-    if _motion.is_compact(geom) and _motion.compact_entry(geom) is None:
+    stores = any(_motion.is_compact(_motion.for_rack(geom, r)) for r in _motion.real_racks(geom)
+                 if _motion.content_of(geom, r) != _rack_logic.CONTENT_EMPTY)
+    if stores and _motion.compact_entry(geom) is None:
         raise HTTPException(400, "Kompakt-Regal: Der Einlege-Punkt ist noch nicht eingemessen. "
                                  "Auf der Seite „Kalibrierung“ setzen, dann erneut starten.")
 
@@ -3991,8 +3966,11 @@ def _assert_store_slot(job: dict) -> None:
     data = _rack_data() or {}
     if slot in ("", "1-0") or slot not in (data.get("slots") or {}):
         raise RuntimeError(f"Kein gültiges Ablagefach ({slot or 'keins'}) — Platte bleibt im Greifer")
-    if int(slot.split("-")[1]) == _rack_logic.magazine_slot_of(data):
+    rack, fach = (int(x) for x in slot.split("-"))
+    if _rack_logic.source_is_magazine(data, rack, fach):
         raise RuntimeError(f"Fach {slot} ist das Magazin — Platte bleibt im Greifer")
+    if not _rack_logic.takes_prints(data, rack):
+        raise RuntimeError(f"Regal {rack} nimmt keine Drucke auf — Platte bleibt im Greifer")
     status = (data.get("slots") or {}).get(slot, {}).get("status")
     if status != "printing":
         # Nur in ein Fach, das für genau diesen Druck reserviert ist.
@@ -4014,6 +3992,7 @@ def _blocked_above(job: dict) -> Optional[str]:
         return None
     if not height:
         return None
+    data = _rack_logic.rack_cfg(data, rack)
     if _rack_logic.is_compact(data):              # Fach 1 ist oben
         above = range(fach - 1, max(0, fach - _rack_logic.compact_span(height, data)), -1)
         return next((f"{rack}-{f}" for f in above if _rack_logic.slot_has_plate(rack, f, slots)), None)
@@ -4085,7 +4064,7 @@ def _door_note() -> Optional[str]:
     try:
         if not _has_door():
             return None
-    except (storage.BrokenFile, ValueError) as e:      # die Karte selbst muss erscheinen
+    except (storage.BrokenFile, ValueError, RuntimeError) as e:      # die Karte selbst muss erscheinen
         logger.warning(f"Door note not possible, geometry unreadable: {e}")
         return None
     return farm_help.NOTE_DOOR_CLOSE if _cycle_opens_door_first(_farm.get("_cycle") or []) \
@@ -4412,7 +4391,7 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
         _mark_in_motion(kind)
         await _drive_step(kind, send_val, job)
         _book_op(kind, job, stack_rack, stack_slot)
-        if kind is None and val.strip().upper() not in sequence_steps.PREP_MACROS:
+        if kind is None and (val.split() or [""])[0].upper() not in sequence_steps.PREP_MACROS:
             _farm["_door_shut"] = False      # unbekanntes Macro: kann sie geöffnet haben
 
     elif t == "app_op":
@@ -4444,9 +4423,9 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
             # Ohne Magazin (Setup: „alle Fächer = Lagerfächer") liegen die leeren
             # Platten in normalen Fächern → NORMALER Fach-Griff statt Magazin-Griff
             # (grab_magazine greift flach/NOLIFT für einen Stapel, das passt hier nicht).
-            if op == "grab_magazine" and _magazine_slot_cfg() <= 0:
-                op = "grab"
-                _log("📥 Kein Magazin konfiguriert — greife die leere Platte aus dem Lagerfach", en="📥 No magazine configured — grabbing the empty plate from the storage slot")
+            wanted, op = op, _grab_op(op, stack_rack, stack_slot)
+            if op != wanted:
+                _log("📥 Leere Platte liegt in einem Lagerfach — normaler Griff statt Magazin-Griff", en="📥 The empty plate is in a storage slot — normal grab instead of the magazine grab")
         rk, sl = (int(stack_rack), int(stack_slot)) if is_grab else \
                  (int(rack_num), int(slot_num)) if is_store else (1, 1)
         geom = _farm.get("geometry") or _load_farm_geometry()
@@ -5023,13 +5002,13 @@ def _rack_after_grab(data: dict) -> dict:
     """Ohne Magazin wird das Fach der nächsten Leerplatte durch den Griff frei, bevor
     ein Ablagefach gewählt wird. Ohne diese Vorausschau wartete ein fast volles Regal
     für immer, obwohl der Ablauf selbst Platz schafft."""
-    if _farm.get("_plate_ready") or _rack_logic.magazine_slot_of(data) > 0:
+    if _farm.get("_plate_ready"):
         return data
-    if not _rack_logic.marked_empty_plates(data):
-        return data
-    rack, slot, _ = _rack_logic.plate_source(data)
+    rack, slot, magazine = _rack_logic.plate_source(data)
     key = f"{rack}-{slot}"
     slots = dict(data.get("slots") or {})
+    if magazine or not (slots.get(key) or {}).get("empty_plate"):
+        return data
     slots[key] = {**(slots.get(key) or {}), "empty_plate": False}
     return {**data, "slots": slots}
 
@@ -5182,6 +5161,14 @@ async def _check_before_job(job: dict, device: Device, use_ams: bool, cycle: lis
 
 
 # ── Main farm coroutine (continuous loop) ────────────────────
+def _warn_risky_bed_moves(cycle: list) -> None:
+    if end_height.risky_after_print(cycle):
+        _log("⚠ Der Zyklus referenziert das Bett oder fährt es relativ (G91), solange der Druck darauf "
+             "steht. Diese Fahrten prüft Printloom nicht auf die Druckhöhe",
+             en="⚠ The cycle homes the bed or moves it relatively (G91) while the print is still on it. "
+                "Printloom does not check these moves against the print height")
+
+
 async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
                      seq_new: list, seq_next: list, adopt=None):
     """`adopt`: ID eines Jobs, dessen Druck nach einem Neustart von Printloom noch läuft."""
@@ -5203,14 +5190,6 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
     first_start_done = adopt is not None
     _farm["_bed_off"] = True      # Bettlage unbekannt, bis eine Bettfahrt lief (_bed_to_handover)
     _farm["_door_shut"] = adopt is not None and _cycle_shuts_door(seq_next)
-    if adopt is None and _has_door() and not _cycle_opens_door_first([*seq_new, *seq_next]):
-        _log("ℹ Keine Sequenz öffnet die Tür des Druckers vor dem ersten Einlegen — sie muss offen sein",
-             en="ℹ No sequence opens the printer door before the first load — it has to be open")
-    if end_height.risky_after_print(seq_next):
-        _log("⚠ Der Zyklus referenziert das Bett oder fährt es relativ (G91), solange der Druck darauf "
-             "steht. Diese Fahrten prüft Printloom nicht auf die Druckhöhe",
-             en="⚠ The cycle homes the bed or moves it relatively (G91) while the print is still on it. "
-                "Printloom does not check these moves against the print height")
     # Reste aus einem früheren Lauf entsorgen (Greifer-Merker, Homing-Monitor).
     _farm.pop("_plate_ready", None)
     _farm["_in_first_start"] = False
@@ -5226,6 +5205,10 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
 
     try:
         _log("═══ Auto Farm aktiv — wartet auf Jobs ═══", en="═══ Auto Farm active — waiting for jobs ═══")
+        if adopt is None and _has_door() and not _cycle_opens_door_first([*seq_new, *seq_next]):
+            _log("ℹ Keine Sequenz öffnet die Tür des Druckers vor dem ersten Einlegen — sie muss offen sein",
+                 en="ℹ No sequence opens the printer door before the first load — it has to be open")
+        _warn_risky_bed_moves(seq_next)
 
         while not _farm["stopping"]:
             # Geänderte Einstellungen übernehmen (nur bei geänderter Datei).
@@ -5238,6 +5221,7 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
             if _neu is not None and (_neu["seq_next"] != seq_next or _neu["seq_new"] != seq_new):
                 seq_new, seq_next = _neu["seq_new"], _neu["seq_next"]
                 _log("↻ Sequenzen neu geladen — gelten ab diesem Job", en="↻ Sequences reloaded — they apply from this job")
+                _warn_risky_bed_moves(seq_next)
 
             # Respect pause
             while _farm["paused"] and not _farm["stopping"]:
@@ -6413,10 +6397,10 @@ def _return_target(quiet: bool = False) -> tuple:
         return nein
     rack_store._normalize(data)
     rack, fach = (int(x) for x in slot.split("-"))
-    mag = _rack_logic.magazine_slot_of(data)
-    if mag > 0 and fach == mag:
+    here = _rack_logic.rack_cfg(data, rack)
+    if _rack_logic.source_is_magazine(data, rack, fach):
         return None, farm_help.NOTE_MAGAZINE
-    compact = _rack_logic.is_compact(data)
+    compact = _rack_logic.is_compact(here)
     if not compact and not _rack_logic.uses_marks(data):
         return nein                           # ohne Marken wüsste keiner, dass dort etwas liegt
     slots = data.get("slots") or {}
@@ -6439,9 +6423,9 @@ def _return_target(quiet: bool = False) -> tuple:
         if _motion.compact_entry(geom) is None or slot in _rack_logic.compact_covered(data):
             return nein
         # Der Magnet senkt sich beim Lösen unter die Fachhöhe: darunter muss frei sein.
-        if below in slots and _rack_logic._compact_state(data, rack, fach + 1, None) != "free":
+        if below in slots and _rack_logic._compact_state(here, rack, fach + 1, None) != "free":
             return nein
-    elif _is_blocked_base(rack, fach, slots, float(data.get("slot_height_mm", 50)),
+    elif _is_blocked_base(rack, fach, slots, float(here.get("slot_height_mm", 50)),
                           _slot_tolerance(data), _stacked_pct(data)):
         return nein
     if motion_owner() or (_notaus_silent() if quiet else _notaus_aktiv()):
@@ -7069,10 +7053,19 @@ async def _run_stress_test(moves: list, include_printer: bool = False,
 STRESS_NOT_COMPACT = "Den Stresstest gibt es für das Kompakt-Regal nicht — er legt Platten in zufällige Fächer, und bei 16 mm Abstand träfe der Magnet beim Lösen die Platte darunter"
 
 
+STRESS_NOT_MIXED = "Den Stresstest gibt es nur, wenn alle Regale gleich gebaut sind"
+
+
+def _no_stress_reason(data: dict) -> Optional[str]:
+    if _rack_logic.is_mixed(data):
+        return STRESS_NOT_MIXED
+    return STRESS_NOT_COMPACT if _rack_logic.is_compact(data) else None
+
+
 def _stress_plan(seed=None, include_printer: bool = False) -> dict:
     data = _rack_data()
-    if _rack_logic.is_compact(data):
-        raise ValueError(STRESS_NOT_COMPACT)
+    if _no_stress_reason(data):
+        raise ValueError(_no_stress_reason(data))
     geom = _stress_geometry()
     return _stress_service.plan(_rack_data(), geom, seed=seed,
                                 printer=_farm_printer(geom),
@@ -7121,8 +7114,9 @@ async def _start_stress_test(body: Optional[StressStartBody]):
         _farm["recovery"] = _load_recovery() or _farm.get("recovery")
         raise HTTPException(409, "Laut letztem Stand liegt noch eine Platte im Greifer oder "
                                  "Drucker — nachsehen und im Hinweis bestätigen")
-    if _rack_logic.is_compact(_rack_data()):
-        raise HTTPException(409, STRESS_NOT_COMPACT)
+    nein = _no_stress_reason(_rack_data())
+    if nein:
+        raise HTTPException(409, nein)
     device = _stress_bambu(body.device_id) if body.include_printer else None
     if device is not None:
         # Am U1 auch im Test nur eingemessene, bestätigte Positionen (wie beim Farm-Start).
@@ -7242,6 +7236,8 @@ def _printer_pool() -> list:
             try:
                 r = int(str(key).split("-")[0])
             except (ValueError, IndexError):
+                continue
+            if not _rack_logic.takes_prints(data, r):
                 continue
             if legacy and r not in legacy:
                 continue
@@ -7519,7 +7515,7 @@ async def dry_run(payload: Optional[dict] = None):
                 if op in ("grab", "grab_magazine"):
                     rack, slot = src_rack, src_slot
                     # Ohne Magazin wird der Magazin-Griff zum normalen Fach-Griff.
-                    if op == "grab_magazine" and _magazine_slot_cfg() <= 0:
+                    if _grab_op(op, rack, slot, rack_data) != op:
                         op = "grab"
                         entry["note"] = "kein Magazin — greift aus dem Lagerfach"   # tr-Schlüssel
                 elif op == "store":

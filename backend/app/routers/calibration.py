@@ -195,7 +195,14 @@ def _store_pitch(change) -> None:
     try:
         with rack_store.edit() as rack:
             g = _store(change, merken)
-            if motion.is_compact(g):
+            if motion.is_mixed(g):
+                # Jedes Kompakt-Regal bekommt seinen gemessenen Abstand; die Original-Regale
+                # planen weiter mit ihrer Fachhöhe.
+                rack_store.apply_config(rack, {"rack_overrides": {
+                    **rack["rack_overrides"],
+                    **{str(r): {**(rack["rack_overrides"].get(str(r)) or {}), "slot_height_mm": cal.pitch_of(g, r)}
+                       for r in motion.real_racks(g) if motion.is_compact(motion.for_rack(g, r))}}})
+            elif motion.is_compact(g):
                 # Bei verschieden gebauten Regalen zählt der kleinste Abstand: Die Platzplanung
                 # kennt nur einen, und zu wenig Platz wäre ein Zusammenstoß.
                 enge = min(cal.pitch_of(g, r) for r in motion.rack_numbers(g))
