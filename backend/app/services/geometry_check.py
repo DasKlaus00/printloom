@@ -389,7 +389,7 @@ def _structure_problems(g: dict) -> list:
                     "Null und käme auf X {3} mm. Das Regal braucht mindestens {2} mm "
                     "Abstand zum Endschalter (X 0); „Anfahren“ geht trotzdem, weil es "
                     "diese Bewegung nicht macht.",
-                    [r, f"{rx:g}", f"{push:g}", f"{rx - push:g}"]))
+                    [r, f"{rx:g}", f"{push:g}", f"{rx - push:g}"], rack=r))
         for pb in motion.printer_list(g):
             px = _f((pb.get("eject") or {}).get("x"))
             if limits.get("x") and px + push > limits["x"]:
@@ -441,14 +441,9 @@ def _structure_problems(g: dict) -> list:
     return out
 
 
-def check_geometry(g: dict, *, max_problems: int = 40) -> dict:
-    """Ganze Geometrie prüfen: Struktur + alle Operationen über alle Regale und die
-    Randfächer (erstes, letztes, Magazin — dort liegen die Extremwerte).
-
-    → {ok, errors, warnings, limits, limits_known}
-    """
-    g = motion.merge_defaults(g or {})
-    limits = limits_from(g)
+def all_problems(g: dict, cap: int = 160) -> list:
+    """Jede Meldung EINZELN (je Operation, Regal und Randfach), noch nicht zusammengefasst.
+    `g` muss mit Defaults gefüllt sein. Auch geometry_fix rechnet damit nach."""
     problems = _structure_problems(g)
 
     racks = max(1, min(20, int(_int(g.get("racks"), 1))))
@@ -467,10 +462,21 @@ def check_geometry(g: dict, *, max_problems: int = 40) -> dict:
                 problems += check_op(g, op, printer=pid)
         else:
             problems += check_op(g, op)
-        if len(problems) > max_problems * 4:
+        if len(problems) > cap:
             break       # Notbremse: bei völlig kaputter Geometrie nicht endlos sammeln
 
-    problems = _dedupe(problems)[:max_problems]
+    return problems
+
+
+def check_geometry(g: dict, *, max_problems: int = 40) -> dict:
+    """Ganze Geometrie prüfen: Struktur + alle Operationen über alle Regale und die
+    Randfächer (erstes, letztes, Magazin — dort liegen die Extremwerte).
+
+    → {ok, errors, warnings, limits, limits_known}
+    """
+    g = motion.merge_defaults(g or {})
+    limits = limits_from(g)
+    problems = _dedupe(all_problems(g, cap=max_problems * 4))[:max_problems]
     known = limits_known(limits)
     if not known:
         missing = ", ".join(a.upper() for a in AXES if not limits.get(a))
