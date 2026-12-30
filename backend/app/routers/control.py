@@ -680,12 +680,25 @@ def _load_geometry() -> dict:
     return _motion.expand(_motion.apply_layout(g, None))
 
 
+def _whole(request: dict, key: str, default: int = 1) -> int:
+    """Ganze Zahl aus dem Request; leer oder 0 = Vorgabe, alles andere 422."""
+    v = request.get(key, default) or default
+    try:
+        n = int(v)
+        float(n)                 # riesige Zahlen scheiterten erst beim Rechnen
+        return n
+    except (TypeError, ValueError, OverflowError):
+        raise HTTPException(422, f"{key}: keine ganze Zahl")
+
+
 def _geometry_from_request(request: dict) -> dict:
     """Geometrie aus dem Request (Vorschau/Test mit ungespeicherten Werten) ODER die
     gespeicherte — in beiden Fällen Regalzahl/Fächer/Magazin global überlagern."""
     geom = request.get("geometry")
     if geom is None:
         return _load_geometry()
+    if not isinstance(geom, dict):
+        raise HTTPException(422, "geometry: falsche Form")
     return _motion.apply_layout(_motion.apply_rack_config(geom, _rack_config()), None)
 
 
@@ -859,15 +872,16 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
     `printer` = id des Druckers bei Drucker-Operationen (ohne Angabe: der erste).
     `force` = Achsprüfung übergehen (nur für den bewussten Ausnahmefall).
     """
-    op = (request.get("op") or "").strip()
+    op = str(request.get("op") or "").strip()
     if not op:
         raise HTTPException(400, "Keine Operation angegeben")
+    rack, slot = _whole(request, "rack"), _whole(request, "slot")
     geom = _geometry_from_request(request)
     try:
         script = _motion.build_op(
             geom, op,
-            rack=int(request.get("rack", 1) or 1),
-            slot=int(request.get("slot", 1) or 1),
+            rack=rack,
+            slot=slot,
             nolift=request.get("nolift"),
             check=not request.get("force"),
             printer=request.get("printer"),
@@ -887,7 +901,7 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
     stand = autofarm.hand_moves() + 1                  # _send_script zählt diese Fahrt mit
     script, running = await _send_script(
         db, script, _motion.canon_op(op),
-        f"{int(request.get('rack', 1) or 1)}-{int(request.get('slot', 1) or 1)}")
+        f"{rack}-{slot}")
     # Eine selbst geschriebene Referenzfahrt darf danach weiterfahren, auch in den Drucker.
     if not running and [z.upper() for z in _move_lines(script)] == ["OTTOEJECT_HOME"]:
         autofarm.homed_by_hand(stand)
@@ -897,12 +911,11 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
 @router.post("/ottoeject/preview")
 async def preview_ottoeject_op(request: dict):
     """Nur die G-code-Sequenz zeigen (ohne zu senden) — für die Anzeige."""
-    op = (request.get("op") or "").strip()
+    op = str(request.get("op") or "").strip()
     if not op:
         raise HTTPException(400, "Keine Operation angegeben")
     geom = _geometry_from_request(request)
-    rack = int(request.get("rack", 1) or 1)
-    slot = int(request.get("slot", 1) or 1)
+    rack, slot = _whole(request, "rack"), _whole(request, "slot")
     printer = request.get("printer")
     # `template` = die eingebaute Bewegung MIT Platzhaltern statt fertiger
     # Koordinaten — Startpunkt zum Bearbeiten, der über alle Regale/Fächer gilt.

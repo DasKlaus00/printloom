@@ -103,9 +103,22 @@ def read_backup(name: str) -> dict:
     return storage.read_json_checked(path, None, expect=dict)
 
 
-def _prune(keep: int, fresh: str) -> None:
+def _keep_days() -> int:
+    """Wie viele tägliche Sicherungen bleiben. Ist die Einstellung unlesbar, so viele wie
+    erlaubt: Auf Verdacht wird keine Sicherung gelöscht."""
+    try:
+        data = storage.read_json_checked(SETTINGS_PATH, {}, expect=dict)
+    except storage.BrokenFile as e:
+        logger.warning(f"Backup settings unreadable, keeping all allowed backups: {e}")
+        return KEEP_RANGE[1]
+    keep = data.get("backup_keep", DEFAULTS["backup_keep"])
+    return keep if _valid("backup_keep", keep) else KEEP_RANGE[1]
+
+
+def _prune(keep: int, fresh: str, wanted: str = "") -> None:
     """Nur eigene Dateien, und erst, nachdem die neue (`fresh`) geschrieben ist. Die bleibt
-    immer: Ging die Uhr einmal vor, wäre sie sonst nach Datum die älteste und fiele sofort."""
+    immer: Ging die Uhr einmal vor, wäre sie sonst nach Datum die älteste und fiele sofort.
+    Ebenso `wanted`, die gerade zurückgeholt wird."""
     kinds = {None: keep, **KEEP}
     all_, old = [b for b in backups() if b["name"] != fresh], []
     for kind, n in kinds.items():
@@ -114,20 +127,22 @@ def _prune(keep: int, fresh: str) -> None:
             same.sort(key=lambda b: b["date"], reverse=True)
         old += same[n - (_ANY.fullmatch(fresh)[1] == kind):]
     for b in old:
+        if b["name"] == wanted:
+            continue
         try:
             os.remove(os.path.join(BACKUP_DIR, b["name"]))
         except OSError as e:
             logger.warning(f"Old automatic backup not removed ({b['name']}): {e}")
 
 
-def write_backup(now: datetime, kind: str = "") -> str:
+def write_backup(now: datetime, kind: str = "", wanted: str = "") -> str:
     """Den jetzigen Stand sichern → Dateiname. Wirft, wenn eine Datendatei unlesbar ist
     (HTTPException aus system._build_backup): Dann bleibt der letzte gute Stand der neueste."""
     from app.routers import system
     data = system._build_backup(False, None)
     name = f"printloom-{now:%Y-%m-%d}" + (f"{kind}-{now:%H%M%S}" if kind else "") + ".json"
     storage.write_json(os.path.join(BACKUP_DIR, name), data)
-    _prune(settings()["backup_keep"], name)
+    _prune(_keep_days(), name, wanted)
     return name
 
 

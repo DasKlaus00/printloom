@@ -411,6 +411,7 @@ def apply_config(data: dict, body: dict) -> dict:
     Die übrigen Felder sind die gemeinsamen Werte."""
     was_mixed = rack_logic.is_mixed(data)
     before = {r: rack_logic.is_compact(rack_logic.rack_cfg(data, r)) for r in rack_logic.rack_numbers(data)}
+    had_magazine = was_mixed or int(data.get("magazine_slot") or 0) > 0
     overrides = body.get("rack_overrides", data.get("rack_overrides")) or {}
     data.pop("rack_overrides", None)       # bis zum Schluss geht es um die gemeinsamen Werte
     if "num_racks" in body:
@@ -525,7 +526,12 @@ def apply_config(data: dict, body: dict) -> dict:
     defs = (defs + [DEFAULT_MAGAZINE_DEFAULT] * nr)[:nr]
     data["magazine_defaults"] = defs
     cnts = [max(0, int(c)) for c in data.get("magazine_counts", [])]
-    cnts = (cnts + [defs[i] for i in range(len(cnts), nr)])[:nr]
+    if not had_magazine and mag and not isinstance(body.get("magazine_counts"), list) \
+            and body.get("reset_counts") is not True:
+        cnts = []                # der alte Zähler stammt von vor dem Umbau, niemand hat gezählt
+    # Neues Magazin: 0, nicht die Sollzahl. Bis v1.1.102 galten nie eingelegte Platten als
+    # vorhanden, und der Arm griff ins Leere.
+    cnts = (cnts + [0] * nr)[:nr]
     # Sinkt in DIESER Eingabe die Sollzahl, wird der Bestand darauf gekappt. Sonst
     # bleibt er, wie er ist — auch über der Sollzahl, wenn der Nutzer ihn so
     # eingetragen hat (ein stilles Kappen wäre wieder eine Änderung ohne Auftrag).
@@ -548,7 +554,7 @@ def place_empty_plates(data: dict, count: int) -> list:
         raise ValueError("Leere Platten nach Reihenfolge einlegen gibt es nur beim Kompakt-Regal")
     try:
         count = int(count)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ValueError(f"count: keine Zahl ({count!r})")
     if count < 0:
         raise ValueError("count: darf nicht negativ sein")

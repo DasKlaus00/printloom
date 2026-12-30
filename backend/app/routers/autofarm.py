@@ -8,6 +8,7 @@ The loop idles when the queue is empty and picks up new jobs automatically.
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 import threading
@@ -7925,7 +7926,9 @@ async def dry_run(payload: Optional[dict] = None):
     which = str(payload.get("which") or "both")
     try:
         height = max(0.0, float(payload.get("height_mm", 40)))
-    except (TypeError, ValueError):
+        if not math.isfinite(height):
+            raise ValueError(height)
+    except (TypeError, ValueError, OverflowError):
         height = 40.0
 
     seq_data = _read_checked(SEQ_PATH, {"seq_new": [], "seq_next": []})
@@ -7934,7 +7937,8 @@ async def dry_run(payload: Optional[dict] = None):
     check = _geometry_check.check_geometry(geom)
 
     # Simulierte Ausgangslage: Fach für die Objekthöhe + Quelle der leeren Platte.
-    target_slot = _find_slot_for_height(height) or ""
+    # Wie in der Farm: Der Griff macht sein Fach frei, bevor das Ablagefach gewählt wird.
+    target_slot = _find_slot_for_height(height, data=_rack_after_grab(rack_data) if rack_data else None) or ""
     rack_num, slot_num = _slot_vars(target_slot or "1-1")
     src_rack, src_slot, from_mag = _rack_logic.plate_source(rack_data)
     stack_rack, stack_slot = str(src_rack), str(src_slot)

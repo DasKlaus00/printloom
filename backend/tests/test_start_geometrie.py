@@ -134,7 +134,8 @@ def test_kompakt_regal_prueft_greifen_und_ablegen_auch_bei_macros(anlage):
                                    "slot_height_mm": 16})
     rack_store.save(data)
     zyklus = [_macro("GRAB_FROM_RACK RACK={stack_rack}"), _schritt("send_file"), _schritt("wait_print")]
-    anlage(geom={"gripper": "magnet", "compact_entry_mm": 300, "machine_limits": {**WEIT, "z": 1}},
+    anlage(geom={"gripper": "magnet", "compact_entry_mm": 300, "storage": {"slot_gap": -14},
+                 "machine_limits": {**WEIT, "z": 1}},
            neu=[], zyklus=zyklus)
     assert "Achsgrenze" in _abgelehnt()
 

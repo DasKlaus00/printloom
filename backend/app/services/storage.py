@@ -12,12 +12,13 @@ directly.
 import hashlib
 import json
 import logging
+import math
 import os
 import shutil
 import threading
 import time
 from datetime import datetime
-from typing import Any
+from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +87,33 @@ def read_json_checked(path: str, default: Any = None, expect: type = dict) -> An
     if os.path.exists(path) and expect is not None and not isinstance(data, expect):
         raise BrokenFile(path, f"{type(data).__name__} statt {expect.__name__}")
     return data
+
+
+def finite(data: Any) -> Any:
+    """NaN und Unendlich durch None (= unbekannt) ersetzen. Alte Stände konnten sie enthalten;
+    als JSON-Antwort lassen sie sich nicht verschicken."""
+    if isinstance(data, dict):
+        return {k: finite(v) for k, v in data.items()}
+    if isinstance(data, list):
+        return [finite(v) for v in data]
+    return None if isinstance(data, float) and not math.isfinite(data) else data
+
+
+def put_back(path: str, raw: Optional[bytes]) -> None:
+    """Den vorher gelesenen Inhalt einer Datei wiederherstellen (None = es gab sie nicht)."""
+    with _lock_for(path):
+        if raw is None:
+            if os.path.exists(path):
+                os.remove(path)
+            return
+        tmp = f"{path}.tmp.{os.getpid()}.{threading.get_ident()}"
+        try:
+            with open(tmp, "wb") as f:
+                f.write(raw)
+            _replace(tmp, path)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
 
 
 def backup_broken(path: str) -> str:

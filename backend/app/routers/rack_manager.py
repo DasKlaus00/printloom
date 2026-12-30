@@ -207,7 +207,10 @@ def refill_magazine(body: Optional[dict] = None):
     with rack_store.edit() as data:
         nr = data["num_racks"]
         if body.get("value") is not None:
-            counts = [max(0, int(body["value"]))] * nr
+            try:
+                counts = rack_store._counts([body["value"]] * nr, "value")
+            except ValueError as e:
+                raise HTTPException(400, str(e))
         else:
             counts = list(data["magazine_defaults"])
         data["magazine_counts"] = counts
@@ -224,6 +227,8 @@ def take_from_magazine(body: Optional[dict] = None):
     body = body or {}
     try:
         rack = int(body.get("rack", 1))
+    except OverflowError:
+        raise HTTPException(400, "Ungültiges Regal")
     except (TypeError, ValueError):
         rack = 1
     with rack_store.edit() as data:
@@ -283,9 +288,17 @@ def _check_slot_body(body: dict) -> None:
         raise HTTPException(422, f"Unbekannter Fach-Status {body['status']!r}")
     h = body.get("object_height_mm")
     if h is not None and (isinstance(h, bool) or not isinstance(h, (int, float))
-                          or not math.isfinite(h) or not 0 <= h <= MAX_OBJECT_HEIGHT_MM):
+                          or not 0 <= h <= MAX_OBJECT_HEIGHT_MM):      # auch NaN und Unendlich
         raise HTTPException(422, f"Höhe muss eine Zahl von 0 bis {MAX_OBJECT_HEIGHT_MM:g} mm sein "
                                  f"({h!r})")
+    for field in ("note", "file_name", "file_id"):
+        v = body.get(field)
+        if v is None or (field == "file_id" and isinstance(v, int)):
+            continue
+        # Ein halbes Zeichen (einzelnes Surrogat) ließe sich speichern, aber nie wieder ausgeben:
+        # Die ganze Regalseite antwortete danach mit 500.
+        if not isinstance(v, str) or any("\ud800" <= c <= "\udfff" for c in v):
+            raise HTTPException(422, f"{field}: kein gültiger Text")
 
 
 @router.put("/slots/{slot_id}")
@@ -308,7 +321,10 @@ def update_slot(slot_id: str, body: dict):
             # „Hier liegt eine leere Platte" — nur ohne Magazin sinnvoll, sonst käme der
             # Nachschub aus zwei Quellen. Ein Fach mit Druck drin kann keine leere Platte
             # halten, deshalb nur auf freien Fächern setzbar.
-            want = bool(body["empty_plate"])
+            try:
+                want = rack_store._flag(body["empty_plate"], "empty_plate")
+            except ValueError as e:
+                raise HTTPException(422, str(e))
             if want and not no_mag:
                 raise HTTPException(400, "Leerplatten-Markierung gibt es nur im Aufbau ohne "
                                          "Magazin (alle Fächer = Lagerfächer)")
@@ -364,6 +380,8 @@ def clear_slots(body: Optional[dict] = None):
         if ids is None:
             status = body.get("status", "done")
             ids = [k for k, s in slots.items() if s.get("status") == status]
+        if not isinstance(ids, list) or not all(isinstance(k, str) for k in ids):
+            raise HTTPException(422, "slot_ids: keine Liste von Fächern")
         cleared = 0
         touched_racks = set()
         mixed = rack_logic.is_mixed(data)

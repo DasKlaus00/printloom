@@ -289,6 +289,9 @@ def regal(w, magazin=True, hoehe=50):
             d["slots"][k]["empty_plate"] = True
             w.faecher[k] = "leer"
     rack_store.save(d)
+    if hoehe > 55:       # der Arm muss so weit fahren, wie geplant wird, sonst startet nichts
+        geo = storage.read_json(af.GEOMETRY_PATH, {}) or {}
+        storage.write_json(af.GEOMETRY_PATH, {**geo, "storage": {**(geo.get("storage") or {}), "slot_gap": hoehe - 30}})
 
 
 def faecher():

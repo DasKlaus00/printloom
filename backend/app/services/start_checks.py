@@ -119,8 +119,12 @@ def rack_problems(geom: dict, data: dict, ops: set = None) -> list:
         if ops is not None and not ops & {"grab", "grab_magazine", "store"}:
             return []
         # Auch lauter gleiche Regale: Nach einem Umbau gelten die alten Werte nicht mehr.
-        return [f"Regal {r} ist noch nicht eingemessen (Kalibrierung)"
-                for r in motion.real_racks(geom) if r in (geom.get("remeasure") or [])]
+        out = [f"Regal {r} ist noch nicht eingemessen (Kalibrierung)"
+               for r in motion.real_racks(geom) if r in (geom.get("remeasure") or [])]
+        # Regal-Datei und Geometrie werden nacheinander gespeichert: Bricht es dazwischen ab,
+        # plante die Farm mit einem anderen Abstand, als der Arm fährt.
+        wrong = next((p for r in motion.real_racks(geom) if (p := _pitch_problem(geom, data, r))), None)
+        return out or ([wrong] if wrong else [])
     out = []
     if motion.gripper_motion(geom) != "magnet":
         out.append("Verschieden gebaute Regale gehen nur mit dem Magnet-Greifer")
@@ -136,18 +140,29 @@ def rack_problems(geom: dict, data: dict, ops: set = None) -> list:
         if f"rack:{r}" not in (geom.get("calibrated") or {}) or r in (geom.get("remeasure") or []):
             out.append(f"Regal {r} ist noch nicht eingemessen (Kalibrierung)")
             continue
-        planned, driven = rack_logic.slot_height_of(data, r), motion.rack_block(geom, r)["slot_gap"] + motion.SLOT_Z_EXTRA
-        if rack_logic.is_compact(rack_logic.rack_cfg(data, r)):
-            fits = abs(planned - driven) <= 0.5
-        else:
-            fits = planned <= driven + 0.5
-            if driven < store_z + 4:
-                out.append(f"Regal {r}: Fachabstand {driven:g} mm ist zu klein für ein Original-Regal, "
-                           f"die Platte fährt {store_z:g} mm über dem Fach ein")
-        if not fits:
-            out.append(f"Regal {r}: Der Platz je Fach ist mit {planned:g} mm eingetragen, "
-                       f"der Arm fährt aber {driven:g} mm von Fach zu Fach")
+        driven = _driven_pitch(geom, r)
+        if not rack_logic.is_compact(rack_logic.rack_cfg(data, r)) and driven < store_z + 4:
+            out.append(f"Regal {r}: Fachabstand {driven:g} mm ist zu klein für ein Original-Regal, "
+                       f"die Platte fährt {store_z:g} mm über dem Fach ein")
+        wrong = _pitch_problem(geom, data, r)
+        if wrong:
+            out.append(wrong)
     return out
+
+
+def _driven_pitch(geom: dict, r: int) -> float:
+    return motion.rack_block(geom, r)["slot_gap"] + motion.SLOT_Z_EXTRA
+
+
+def _pitch_problem(geom: dict, data: dict, r: int):
+    """Passt der geplante Platz je Fach zu dem Abstand, den der Arm fährt? Kompakt genau;
+    beim Original-Regal darf der Arm weiter fahren als geplant, nie enger."""
+    planned, driven = rack_logic.slot_height_of(data, r), _driven_pitch(geom, r)
+    compact = rack_logic.is_compact(rack_logic.rack_cfg(data, r))
+    if planned <= driven + 0.5 and (not compact or planned >= driven - 0.5):
+        return None
+    return (f"Regal {r}: Der Platz je Fach ist mit {planned:g} mm eingetragen, "
+            f"der Arm fährt aber {driven:g} mm von Fach zu Fach")
 
 
 def closes_door(steps: list, kind_of) -> bool:

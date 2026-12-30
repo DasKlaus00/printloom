@@ -230,9 +230,14 @@ async def capture_snapshot(device_id: int, prefix: str = "snap") -> Optional[str
         if not img_bytes or not img_bytes.startswith(b"\xff\xd8\xff"):
             return None
         fname = f"{prefix}_{device_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
-        (SNAP_DIR / fname).write_bytes(img_bytes)
-        if prefix == "err":
-            _prune_error_photos()
+        try:
+            (SNAP_DIR / fname).write_bytes(img_bytes)
+        except OSError:
+            (SNAP_DIR / fname).unlink(missing_ok=True)      # Speicher voll: kein halbes Bild
+            raise
+        finally:
+            if prefix == "err":
+                _prune_error_photos()
         return fname
     except Exception as e:
         logger.warning(f"capture_snapshot failed: {scrub(e)}")

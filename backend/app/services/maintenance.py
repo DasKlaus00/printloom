@@ -38,8 +38,13 @@ def _number(v, lo=0.0) -> float:
 def _load() -> dict:
     """Streng: Eine kaputte Datei wird nie durch Nullen ersetzt (storage.BrokenFile)."""
     data = storage.read_json_checked(PATH, None, expect=dict)
-    if data is None:
-        return default_data()
+    return default_data() if data is None else check(data)
+
+
+def check(data: dict) -> dict:
+    """Inhalt prüfen und in Form bringen. BrokenFile, wenn ein Zähler keiner ist."""
+    if not isinstance(data.get("items") or [], list):
+        raise storage.BrokenFile(PATH, "items is not a list")
     for key in UNITS:
         if key in data and _number(data[key], -1) != data[key] or isinstance(data.get(key), bool):
             raise storage.BrokenFile(PATH, f"{key} is not a number")

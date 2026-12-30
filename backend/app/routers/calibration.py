@@ -30,7 +30,7 @@ def _int(request: dict, key: str, default: int = 1) -> int:
     v = request.get(key, default)
     try:
         f = float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise HTTPException(422, f"{key}: keine Zahl")
     if isinstance(v, bool) or not math.isfinite(f) or f != int(f):
         raise HTTPException(422, f"{key}: keine ganze Zahl")
@@ -217,7 +217,7 @@ async def nudge(request: dict):
     axis = str(request.get("axis") or "").lower()
     try:
         delta = float(request.get("delta"))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise HTTPException(400, "Kein gültiger Weg (delta)")
     if axis not in ("x", "y", "z") or not math.isfinite(delta) or not 0 < abs(delta) <= 10:
         raise HTTPException(400, "Kein gültiger Weg (delta)")
