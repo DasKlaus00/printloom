@@ -3161,6 +3161,11 @@ const EN_STRINGS = {
   "Danach gelten als leer: {0}. Nimm dort liegende Platten vorher heraus und leg alle genau in die angezeigten Fächer.": "After this, these count as empty: {0}. First remove any plates lying there and put all plates exactly in the slots shown.",
   "Die Fächer haben sich seit deiner Bestätigung geändert. Bitte neu entscheiden.": "The slots have changed since you confirmed. Please decide again.",
   "Nicht umgelegt, Platten bleiben eingetragen": "Not moved, keep the plates as entered",
+  "Arm unbekannt": "Arm unknown",
+  "Ansicht": "View",
+  "Eigene": "Custom",
+  "Bearbeitet wird „Eigene“. „Standard“ bleibt, wie es ist.": "You are editing “Custom”. “Default” stays as it is.",
+  "iPad": "iPad",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

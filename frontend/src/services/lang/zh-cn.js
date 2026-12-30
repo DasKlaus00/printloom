@@ -2798,4 +2798,9 @@ export default {
   "Danach gelten als leer: {0}. Nimm dort liegende Platten vorher heraus und leg alle genau in die angezeigten Fächer.": "之后以下位置视为空：{0}。请先取出那里的打印板，并将所有打印板准确放入所示的槽位。",
   "Die Fächer haben sich seit deiner Bestätigung geändert. Bitte neu entscheiden.": "自您确认后槽位已变更。请重新决定。",
   "Nicht umgelegt, Platten bleiben eingetragen": "未移动，保留已登记的打印板",
+  "Arm unbekannt": "机械臂状态未知",
+  "Ansicht": "视图",
+  "Eigene": "自定义",
+  "Bearbeitet wird „Eigene“. „Standard“ bleibt, wie es ist.": "正在编辑“自定义”。“默认”保持不变。",
+  "iPad": "iPad",
 }

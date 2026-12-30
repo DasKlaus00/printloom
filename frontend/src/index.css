@@ -374,6 +374,9 @@
 
 /* ── Auto-Farm-Dashboard (react-grid-layout) ───────────────── */
 /* Jedes Panel füllt seine Rasterzelle; langer Inhalt scrollt intern. */
+/* iPad-Ansicht der Auto Farm: volle Fingerflächen auch dort, wo das Gerät eine Maus meldet. */
+.ansicht-ipad { --hit-sm: 44px; }
+.ansicht-ipad [draggable="true"] { min-width: var(--hit); min-height: var(--hit); }
 /* Jedes Panel füllt seine Rasterzelle (sonst ist es nur inhaltshoch, und neben-
    einander liegende Panels wirken trotz gleicher Zellhöhe verschieden groß). Das
    ERSTE Kind füllt die Zelle und scrollt selbst, falls der Inhalt höher ist. Bis

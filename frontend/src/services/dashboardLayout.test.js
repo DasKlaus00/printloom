@@ -3,6 +3,8 @@ import {
   mergeLayout, mergeHomeLayouts, migrateLayout, acceptWidth, mergeChange, mergeVisible,
   shouldPersist, DEFAULT_LAYOUT, HOME_LAYOUTS, GRID_VERSION,
   FARM_LAYOUTS, FARM_COLS, FARM_BREAKPOINTS, migrateFarmLayout, breakpointFor, sanitizeLayout,
+  PANELS, STANDARD_LAYOUTS, IPAD_LAYOUTS, IPAD_BREAKPOINTS, IPAD_HIDDEN,
+  viewState, pickView, hasOwnLayout, savePayload, resetPayload, applyPayload,
 } from './dashboardLayout'
 
 describe('Raster-Layouts', () => {
@@ -89,5 +91,126 @@ describe('Auto Farm je Breite', () => {
     for (const bp of Object.keys(FARM_LAYOUTS)) {
       expect(sanitizeLayout(FARM_LAYOUTS[bp], FARM_LAYOUTS[bp], FARM_COLS[bp])).toEqual(FARM_LAYOUTS[bp])
     }
+  })
+})
+
+/* Form, wie system.py sie bis v1.1.106 geschrieben hat: vier Breiten, `layout` = lg. */
+const altEigen = () => {
+  const layouts = {}
+  for (const bp of Object.keys(FARM_LAYOUTS)) {
+    layouts[bp] = FARM_LAYOUTS[bp].map(({ i, x, y, w, h }) => ({ i, x, y, w, h }))
+  }
+  // Kamera und Regal getauscht, wie selbst gezogen
+  layouts.xl = layouts.xl.map(l => (l.i === 'camera' ? { ...l, x: 18, y: 0, h: 24 }
+    : l.i === 'rack' ? { ...l, x: 0, y: 0, h: 30 } : l.i === 'step' ? { ...l, y: 24 } : l))
+  return { layout: layouts.lg, layouts, hidden: ['phases'], grid_v: 3 }
+}
+const places = (list, ids) => Object.fromEntries(list.filter(l => !ids || ids.includes(l.i))
+  .map(l => [l.i, [l.x, l.y, l.w, l.h]]))
+const overlaps = (list) => list.flatMap((a, n) => list.slice(n + 1)
+  .filter(b => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h)
+  .map(b => `${a.i}/${b.i}`))
+
+describe('Fertige Anordnungen', () => {
+  for (const [name, set] of [['Standard', STANDARD_LAYOUTS], ['iPad', IPAD_LAYOUTS]]) {
+    for (const bp of Object.keys(set)) {
+      it(`${name} ${bp}: alle Panels, nichts überdeckt, nichts über den Rand, keine Lücke`, () => {
+        const list = set[bp]
+        expect(list.map(l => l.i)).toEqual(PANELS.map(p => p.id))
+        expect(overlaps(list)).toEqual([])
+        expect(list.filter(l => l.x < 0 || l.x + l.w > FARM_COLS[bp])).toEqual([])
+        expect(sanitizeLayout(list, list, FARM_COLS[bp])).toEqual(list)
+        // Das Raster rückt nach oben: Eine Lücke würde es selbst anders legen.
+        const floating = list.filter(a => a.y > 0 && !list.some(b => b.y + b.h === a.y
+          && b.x < a.x + a.w && a.x < b.x + b.w))
+        expect(floating.map(l => l.i)).toEqual([])
+      })
+    }
+  }
+  it('16:9: Kamera, Regal und Warteschlange nebeneinander; 21:9: vierte Spalte', () => {
+    const xl = places(STANDARD_LAYOUTS.xl)
+    expect([xl.camera[0], xl.rack[0], xl.queue[0]]).toEqual([0, 7, 15])
+    expect(xl.camera[1] + xl.rack[1]).toBe(0)
+    // 1920, 2560x1080 und 3440 ohne Breitengrenze (Fenster minus Menü und Rand)
+    expect(breakpointFor(1640, FARM_BREAKPOINTS)).toBe('xl')
+    expect(breakpointFor(2280, FARM_BREAKPOINTS)).toBe('uw')
+    expect(breakpointFor(3160, FARM_BREAKPOINTS)).toBe('uw')
+    expect(new Set(STANDARD_LAYOUTS.uw.map(l => l.x))).toEqual(new Set([0, 6, 12, 18]))
+  })
+  it('iPad: quer und hochkant zwei Spalten, Regal links und groß', () => {
+    for (const width of [520, 700, 880, 1040, 1230]) {
+      const bp = breakpointFor(width, IPAD_BREAKPOINTS)
+      const p = places(IPAD_LAYOUTS[bp])
+      expect(p.rack[0]).toBe(0)
+      expect(p.step[0]).toBeGreaterThanOrEqual(p.rack[2])
+      expect(p.queue[0]).toBe(p.step[0])
+    }
+  })
+})
+
+describe('Ansichten', () => {
+  it('eine alte eigene Anordnung bleibt genau stehen und ist vorgewählt', () => {
+    const data = altEigen()
+    expect(hasOwnLayout(data)).toBe(true)
+    expect(pickView(null, data)).toBe('custom')
+    const { layouts, hidden } = viewState(data, 'custom')
+    expect(hidden).toEqual(['phases'])
+    // Drucker-Balken wie bisher oben, darunter alles unverändert
+    expect(places(layouts.xl).printers).toEqual([0, 0, 24, 5])
+    for (const l of data.layouts.xl) expect(places(layouts.xl)[l.i]).toEqual([l.x, l.y + 5, l.w, l.h])
+    // Breiter Schirm: bisher galt dort die xl-Anordnung
+    expect(layouts.uw).toEqual(layouts.xl)
+    for (const bp of Object.keys(layouts)) expect(overlaps(layouts[bp])).toEqual([])
+  })
+  it('auch das eine alte Layout (Raster-Version 1) gilt als eigenes', () => {
+    const v1 = { layout: [{ i: 'queue', x: 3, y: 0, w: 6, h: 23 }], hidden: [] }
+    expect(pickView(null, v1)).toBe('custom')
+    expect(places(viewState(v1, 'custom').layouts.xl).queue).toEqual([6, 5, 12, 46])
+  })
+  it('nichts oder nur der gespeicherte alte Standard: „Standard“', () => {
+    const reset = { layouts: FARM_LAYOUTS, layout: FARM_LAYOUTS.lg, hidden: [], grid_v: 3 }
+    for (const data of [{}, reset, null]) {
+      expect(pickView(null, data)).toBe('standard')
+      expect(viewState(data, 'custom').layouts).toEqual(STANDARD_LAYOUTS)
+    }
+  })
+  it('die Wahl des Geräts geht vor, Unsinn nicht', () => {
+    expect(pickView('ipad', altEigen())).toBe('ipad')
+    expect(pickView('standard', altEigen())).toBe('standard')
+    expect(pickView('quatsch', {})).toBe('standard')
+  })
+  it('je Ansicht getrennt: iPad speichern lässt „Eigene“ stehen und umgekehrt', () => {
+    let data = altEigen()
+    const before = viewState(data, 'custom')
+    const ipad = viewState(data, 'ipad')
+    expect(ipad.hidden).toEqual(IPAD_HIDDEN)
+    const payload = savePayload('ipad', ipad.layouts, ['camera'])
+    expect(Object.keys(payload)).toEqual(['views'])       // nur der eigene Teil geht zum Server
+    data = applyPayload(data, payload)
+    expect(viewState(data, 'custom')).toEqual(before)
+    expect(viewState(data, 'ipad').hidden).toEqual(['camera'])
+
+    const custom = savePayload('custom', before.layouts, ['queue'])
+    expect(custom.views).toBeUndefined()
+    data = applyPayload(data, custom)
+    expect(viewState(data, 'ipad').hidden).toEqual(['camera'])
+    expect(viewState(data, 'custom').layouts).toEqual(before.layouts)   // zweimal lesen = gleich
+  })
+  it('„↺ Standard“ setzt nur die gewählte Ansicht zurück', () => {
+    let data = applyPayload(altEigen(), savePayload('ipad', IPAD_LAYOUTS, ['rack']))
+    data = applyPayload(data, resetPayload('custom'))
+    expect(viewState(data, 'custom').layouts).toEqual(STANDARD_LAYOUTS)
+    expect(viewState(data, 'ipad').hidden).toEqual(['rack'])
+    data = applyPayload(applyPayload(altEigen(), savePayload('ipad', IPAD_LAYOUTS, ['rack'])), resetPayload('ipad'))
+    expect(viewState(data, 'ipad').hidden).toEqual(IPAD_HIDDEN)
+    expect(viewState(data, 'custom').hidden).toEqual(['phases'])
+    expect(savePayload('standard', STANDARD_LAYOUTS, [])).toBeNull()
+    expect(resetPayload('standard')).toBeNull()
+  })
+  it('ein später dazugekommenes Panel hängt unten, der Rest bleibt', () => {
+    const layouts = { xl: STANDARD_LAYOUTS.xl.filter(l => l.i !== 'activity') }
+    const out = viewState({ layouts, hidden: ['x'], grid_v: 3 }, 'custom').layouts.xl
+    expect(places(out, layouts.xl.map(l => l.i))).toEqual(places(layouts.xl))
+    expect(places(out).activity[1]).toBe(Math.max(...layouts.xl.map(l => l.y + l.h)))
   })
 })

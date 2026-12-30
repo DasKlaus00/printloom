@@ -115,3 +115,51 @@ def test_ungueltige_layout_eintraege_fallen_weg(tmp_path, monkeypatch):
     assert d["layout"] == [{"i": "rack", "x": 18, "y": 6, "w": 6, "h": 24}]
     assert d["layouts"] == {"lg": [{"i": "status", "x": 0, "y": 0, "w": 9, "h": 10}], "md": []}
     assert d["hidden"] == [] and d["grid_v"] == 1
+
+
+# ── Weitere Ansichten der Auto Farm (iPad) ──────────────────────────────────
+
+IPAD = {"views": {"ipad": {"layouts": {"md": [{"i": "rack", "x": 0, "y": 0, "w": 6, "h": 30}]},
+                           "hidden": ["phases"], "grid_v": 3}}}
+EIGENE = {"layout": [{"i": "queue", "x": 6, "y": 0, "w": 10, "h": 46}],
+          "layouts": {"lg": [{"i": "queue", "x": 6, "y": 0, "w": 10, "h": 46}]},
+          "hidden": ["camera"], "grid_v": 3}
+
+
+def test_ipad_speichern_laesst_die_eigene_anordnung_stehen(client):
+    put(client, EIGENE, "farm")
+    put(client, IPAD, "farm")
+    d = get(client, "farm")
+    assert {k: d[k] for k in EIGENE} == EIGENE
+    assert d["views"]["ipad"]["hidden"] == ["phases"]
+
+
+def test_eigene_speichern_laesst_die_ipad_ansicht_stehen(client):
+    """Auch eine ältere Oberfläche, die `views` nicht kennt, löscht sie nicht."""
+    put(client, IPAD, "farm")
+    put(client, EIGENE, "farm")
+    d = get(client, "farm")
+    assert d["views"]["ipad"]["layouts"] == IPAD["views"]["ipad"]["layouts"]
+    assert d["layout"] == EIGENE["layout"]
+
+
+def test_ipad_zuruecksetzen_trifft_nur_die_ipad_ansicht(client):
+    put(client, EIGENE, "farm")
+    put(client, IPAD, "farm")
+    put(client, {"views": {"ipad": None}}, "farm")
+    assert get(client, "farm") == EIGENE
+
+
+def test_unbekannte_und_kaputte_ansichten_werden_nicht_gespeichert(client):
+    put(client, EIGENE, "farm")
+    put(client, {"views": {"quatsch": {"layouts": {}}, "ipad": "kaputt"}}, "farm")
+    assert get(client, "farm") == EIGENE
+    put(client, {"views": "kaputt"}, "farm")
+    assert get(client, "farm") == EIGENE
+
+
+def test_kaputte_datei_bleibt_als_kopie(client, tmp_path):
+    (tmp_path / "dashboard_layout.json").write_text("{kaputt", encoding="utf-8")
+    put(client, IPAD, "farm")
+    kopien = list(tmp_path.glob("dashboard_layout.json.broken-*"))
+    assert [k.read_text(encoding="utf-8") for k in kopien] == ["{kaputt"]
