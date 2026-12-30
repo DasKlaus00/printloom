@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react'
 import PageHeader from '../components/PageHeader'
 import { apiError, apiDetail } from '../services/apiError'
 import { DEFAULT_SEQ_NEW, DEFAULT_SEQ_NEXT } from '../services/sequenceData'
-import { doorClosedAtEject, prepAllowed } from '../services/sequenceRules'
+import { bedHomedUnderPrint, doorClosedAtEject, prepAllowed } from '../services/sequenceRules'
 import { autofarmService, controlService } from '../services/api'
 import { useLanguage, tr as translate, currentLang, trProblem } from '../services/i18n'
 import { decideSequenceLoad, validateImportedSequences } from '../services/sequenceLoad'
@@ -909,7 +909,11 @@ function SequenceEditor() {
           addTypes={CYCLE_ADD_TYPES}
           allowPrep
           handoverId={handoverId}
-          footer={hasDoor && doorClosedAtEject(nextSteps) ? (
+          footer={bedHomedUnderPrint(nextSteps) ? (
+            <p role="alert" className="text-[12px] text-red-300 bg-red-950 border border-red-700 rounded px-3 py-2 -mt-1">
+              {tr('Schritt {0} referenziert das Druckbett (G28), während der fertige Druck noch darauf steht. So startet die Farm nicht, der Druck würde gegen die Düse fahren. Schieb den Schritt hinter „Auswerfen“ oder lösche ihn.', bedHomedUnderPrint(nextSteps))}
+            </p>
+          ) : hasDoor && doorClosedAtEject(nextSteps) ? (
             <p role="alert" className="text-[12px] text-red-300 bg-red-950 border border-red-700 rounded px-3 py-2 -mt-1">
               {tr('Beim Auswerfen ist die Tür noch zu: Vor „Auswerfen“ fehlt der Schritt „Tür öffnen“. So startet die Farm nicht, der Arm würde gegen die Tür fahren.')}
             </p>

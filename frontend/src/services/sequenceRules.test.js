@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { prepAllowed } from './sequenceRules'
-import { doorClosedAtEject } from './sequenceRules'
+import { bedHomedUnderPrint, doorClosedAtEject } from './sequenceRules'
 import { DEFAULT_SEQ_NEXT } from './sequenceData'
 
 describe('Vorziehen (⏱)', () => {
@@ -32,5 +32,24 @@ describe('Tür beim Auswerfen', () => {
     expect(doorClosedAtEject([op('close_door'), op('open_door', { disabled: true }), op('eject')])).toBe(true)
     expect(doorClosedAtEject([op('eject'), op('close_door')])).toBe(true)
     expect(doorClosedAtEject([op('place'), op('eject')])).toBe(false)
+  })
+})
+
+describe('Bett referenzieren mit Druck darauf', () => {
+  const g28 = { type: 'gcode', value: 'G28' }, eject = { type: 'app_op', value: 'eject' }, print = { type: 'wait_print' }
+  it('der mitgelieferte Ablauf tut das nicht', () => {
+    expect(bedHomedUnderPrint(DEFAULT_SEQ_NEXT)).toBe(0)
+  })
+  it('nennt den Schritt zwischen Druckende und Auswerfen', () => {
+    expect(bedHomedUnderPrint([print, g28, eject])).toBe(2)
+    expect(bedHomedUnderPrint([print, { type: 'delay', disabled: true }, { type: 'send_homing_file' }, eject])).toBe(3)
+    expect(bedHomedUnderPrint([print, { type: 'macro', value: 'PARK_OTTOEJECT' }, g28])).toBe(3)
+  })
+  it('sonst nicht', () => {
+    expect(bedHomedUnderPrint([g28, print, eject, g28])).toBe(0)
+    expect(bedHomedUnderPrint([print, { ...g28, disabled: true }, eject])).toBe(0)
+    expect(bedHomedUnderPrint([print, { type: 'gcode', value: 'G28 X Y' }, eject])).toBe(0)
+    expect(bedHomedUnderPrint([print, { type: 'macro', value: 'EJECT_FROM_X' }, g28])).toBe(0)
+    expect(bedHomedUnderPrint([print, { type: 'macro', value: 'MEIN_AUSWURF' }, g28])).toBe(0)
   })
 })

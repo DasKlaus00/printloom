@@ -5,7 +5,7 @@ Vorlage (z. B. Tür bei Geräte-Macros) darf eine laufende Anlage nicht aussperr
 Und unlesbar heißt nicht in Ordnung: Was sich nicht erzeugen oder prüfen lässt,
 ist ein Fehler.
 """
-from app.services import geometry_check, rack_logic, stress_test
+from app.services import end_height, geometry_check, rack_logic, stress_test
 from app.services import ottoeject_motion as motion
 
 # Fach-Fahrten, die Werte des Regals brauchen
@@ -190,6 +190,29 @@ def door_at_eject(seq_new: list, seq_next: list, geom: dict, printer, kind_of):
                 st.get("value") or "").strip().upper() not in ("OTTOEJECT_HOME", "PARK_OTTOEJECT"))):
             unsure = True       # könnte die Tür öffnen
     return result
+
+
+def bed_homed_under_print(cycle: list, kind_of):
+    """Der erste Schritt, der das Bett referenziert, solange der fertige Druck darauf steht,
+    als (Nummer im Editor, Schritt), sonst None. `cycle` mit abgeschalteten Schritten, damit
+    die Nummer stimmt.
+
+    G28 hebt das Bett bis zur Düse, der Druck führe dagegen. Hinter einem unbekannten Macro
+    oder eigenem Arm-G-code endet die Suche: Es könnte ausgeworfen haben, und auf Verdacht
+    darf eine laufende Anlage nicht ausgesperrt werden (dafür bleibt die Warnung im Log)."""
+    printed = False
+    for nr, st in enumerate(cycle or [], 1):
+        if st.get("disabled"):
+            continue
+        t, op = st.get("type"), step_op(st, kind_of)
+        if t == "wait_print":
+            printed = True
+        elif printed and end_height.homes_bed(st):
+            return nr, st
+        elif printed and (op == "eject" or t == "klipper_gcode" or (t == "macro" and not op and str(
+                st.get("value") or "").strip().upper() not in ("OTTOEJECT_HOME", "PARK_OTTOEJECT"))):
+            return None
+    return None
 
 
 def stress_calls(geom: dict, printer, moves: list, include_printer: bool) -> list:

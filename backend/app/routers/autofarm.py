@@ -5091,6 +5091,15 @@ def _read_sequences() -> Optional[dict]:
     if not seq_next:
         return None
     seq_new = d.get("seq_new") or []
+    homed = start_checks.bed_homed_under_print(seq_next, _macro_kind)
+    if homed:
+        if not _farm.get("_seq_homing_logged"):
+            _farm["_seq_homing_logged"] = True
+            _log(f"⚠ Geänderte Sequenz nicht übernommen: Schritt {homed[0]} referenziert das Druckbett (G28), "
+                 "während der Druck noch darauf steht — der Lauf fährt die bisherige Fassung weiter",
+                 en=f"⚠ Changed sequence not applied: step {homed[0]} homes the bed (G28) while the print is "
+                    "still on it — this run keeps the previous version")
+        return None
     # Dieselbe Tür-Prüfung wie beim Start: Eine im Lauf geänderte Sequenz darf den Arm
     # nicht gegen die geschlossene Tür schicken.
     door = None
@@ -6132,6 +6141,12 @@ def _validate_sequences(seq_data: dict) -> list:
     if not any(s.get("type") == "send_file" for s in cycle):
         problems.append(_geometry_check.problem("seq_no_send", "error",
                           "Der Zyklus sendet keine Druckdatei (Schritt „Druckdatei senden“ fehlt)"))
+    homed = start_checks.bed_homed_under_print(seq_data.get("seq_next"), _macro_kind)
+    if homed:
+        problems.append(_geometry_check.problem("seq_bed_homed_under_print", "error",
+                          "Zyklus, Schritt {0} („{1}“) referenziert das Druckbett (G28), während der fertige Druck "
+                          "noch darauf steht. Der Druck würde gegen die Düse fahren. Im Sequenz-Editor hinter "
+                          "„Auswerfen“ schieben oder löschen", [homed[0], homed[1].get("label") or "G28"]))
     # Eigener G-code: dieselbe Achsprüfung wie zur Laufzeit, aber VOR dem Lauf. Bis
     # v1.1.64 fiel ein Schritt mit G91 erst nach dem Einlagern auf, mitten im Zyklus.
     scripts = [st for name in ("seq_new", "seq_next")
@@ -6334,6 +6349,7 @@ async def _start_farm(req: StartRequest, adopt=None):
     _farm.pop("_prep_warned", None)
     _farm.pop("_seq_broken_logged", None)
     _farm.pop("_seq_door_logged", None)
+    _farm.pop("_seq_homing_logged", None)
     if door_warning:
         _log("⚠ Die Sequenz schließt die Tür und wirft aus, ohne „Tür öffnen“ dazwischen — prüfen, "
              "ob das Auswurf-Macro bzw. der eigene G-code die Tür selbst öffnet",
