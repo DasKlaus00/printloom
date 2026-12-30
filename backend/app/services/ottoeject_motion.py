@@ -985,6 +985,7 @@ def _approach(g: dict, x: float, z: float, arm=None) -> list[tuple[dict, int, bo
     Ohne sie, mit Schalter „fetch“ aus oder bei einem Drucker ohne Gehäuse: erst auf die
     Reise-Y, dann in die Höhe, wie immer. Mit „fetch“:
       1. steht der Arm weiter vorn als frei, gerade zurück (nur Y),
+         (an einem Gehäuse, auch ohne eingemessene Tür, immer bis vor die Druckerfront),
       2. steht er neben einer Druckertür, nur X weg von ihr (_door_clear),
       3. X, Y und Z in EINEM Zug. Die ganze Linie liegt bei Y ≤ 280, dort ist der leere
          Arm vor Regal und Drucker frei."""
@@ -996,16 +997,23 @@ def _approach(g: dict, x: float, z: float, arm=None) -> list[tuple[dict, int, bo
     free = max(0.0, min([y_travel, EMPTY_TRAVEL_Y_MM]
                         + [slot_position(g, r, 1)[1] - y_clear for r in real_racks(g)]))
     at_door = beside_door(g, arm["x"])
+    at_printer = beside_door(g, arm["x"], with_doorless=True)
     if not clean_fast(g.get("fast"))["fetch"]:
         # Gemessener Weg. Frei ist er nur, wenn er vor Regal und Drucker beginnt und endet.
-        old[0] = (old[0][0], 4000, not at_door and arm["y"] <= free and y_travel <= free)
+        old[0] = (old[0][0], 4000, not at_printer and arm["y"] <= free and y_travel <= free)
         return old
     back, clear_x = free, None
+    if at_printer:
+        front = min(float(p["eject"]["y"]) - MAGNET_EJECT_APPROACH_Y_MM
+                    for p in printer_list(g) if p.get("enclosed"))
+        if front < 0:
+            return old
+        back = min(free, front)
     if at_door:
         door = _door_clear(g)
         if door is None:
             return old
-        back = min(free, door[0])
+        back = min(back, door[0])
         clear_x = door[1] if arm["x"] > door[1] else None
     steps = []
     if arm["y"] > back:
@@ -1605,10 +1613,11 @@ def approach_slot(g: dict, rack: int, slot: int, empty_y=None) -> list[str]:
     return ["G90", *safe_travel(g, x_unclamp, z_flat, empty_y), "G1 Y280 F3000"]
 
 
-def beside_door(g: dict, x: float) -> bool:
+def beside_door(g: dict, x: float, with_doorless: bool = False) -> bool:
     """Steht der Arm bei diesem X an einem Drucker mit Tür? Von Hand kann sie halb offen stehen und
-    ragt dann in den Weg. Wie weit, weiß Printloom nicht."""
-    doors = [p for p in printer_list(g) if p.get("enclosed") and p.get("door")]
+    ragt dann in den Weg. Wie weit, weiß Printloom nicht. `with_doorless`: jedes Gehäuse zählt,
+    auch eines ohne eingemessene Tür."""
+    doors = [p for p in printer_list(g) if p.get("enclosed") and (with_doorless or p.get("door"))]
     if not doors:
         return False
     away = min(abs(float(p["eject"]["x"]) - x) for p in doors)

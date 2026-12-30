@@ -128,6 +128,25 @@ def _weg(change):
 ALT = ["G1 X543 Y280 F4000", "G1 Z70 F1000"]
 
 
+def test_gehaeuse_ohne_tuer_block_erst_vor_die_front():
+    g = m.merge_defaults(magnet(**ALL_ON))
+    g["printers"][0].pop("door")
+    at = {"x": 1067.0, "y": 300.0, "accel": 100.0}
+    assert approach(g, at)[0] == "G1 Y250 F4000"
+    assert approach(g, {**at, "x": 293.0, "y": 100.0})[0].startswith("G1 X543 Y280 Z")   # am Regal wie gehabt
+    off = m.merge_defaults(magnet(accel=True, accel_value=400))
+    off["printers"][0].pop("door")
+    assert not any("SET_VELOCITY" in ln for ln in grab(off, {**at, "y": 100.0}))
+
+
+def test_handfahrt_nimmt_fast_aus_dem_gespeicherten_stand(monkeypatch):
+    monkeypatch.setattr(control, "_rack_config", lambda: None)
+    for stored in ({"fetch": True}, {}):
+        monkeypatch.setattr(control, "_load_geometry", lambda: m.merge_defaults({"fast": stored}))
+        geom = control._geometry_from_request({"geometry": magnet(**(ALL_ON if not stored else {}))})
+        assert m.clean_fast(geom["fast"]) == m.clean_fast(stored)
+
+
 def test_klemm_greifer_faehrt_den_alten_weg():
     out = moves(grab({**cases.GEOMETRIES["clamp"], "fast": ALL_ON}, rack=1, slot=2))
     assert out[:2] == moves(m.build_op(cases.GEOMETRIES["clamp"], "grab", rack=1, slot=2,
@@ -256,7 +275,7 @@ RESET = "SET_VELOCITY_LIMIT ACCEL=100"
 @pytest.fixture
 def geraet(monkeypatch):
     """Nachgestelltes Moonraker: `antworten` je Aufruf (Status oder Ausnahme), sonst 200."""
-    d = SimpleNamespace(scripts=[], antworten=[], notaus=False, merker=[])
+    d = SimpleNamespace(scripts=[], antworten=[], notaus=False, merker=[], accel=[])
 
     class Client:
         def __init__(self, **kw):
@@ -267,6 +286,14 @@ def geraet(monkeypatch):
 
         async def __aexit__(self, *a):
             return False
+
+        async def get(self, url):
+            # Moonrakers Antwortform; ohne Eintrag nicht lesbar
+            if not d.accel:
+                return SimpleNamespace(status_code=503, json=lambda: {})
+            v = d.accel.pop(0)
+            body = {"result": {"status": {"toolhead": {"max_accel": v}}}}
+            return SimpleNamespace(status_code=200, json=lambda: body)
 
         async def post(self, url, json=None):
             d.scripts.append(json["script"])
@@ -636,3 +663,98 @@ def test_bei_tempo_wird_genau_einmal_nachgelesen(lage, monkeypatch, tempi, erwar
     monkeypatch.setattr(control, "_arm_objects", objects)
     assert (_arm() is not None) is erwartet
     assert len(tempi) - len(rest) == 2
+
+
+# ── Merker: unlesbar, fremder Wert, laufende Fahrt ──────────────────────────
+
+URL = "http://127.0.0.1:1/printer/gcode/script"
+
+
+@pytest.mark.parametrize("inhalt", ["{kaputt", "{}", '{"old": 0}', '{"old": "x"}', "[1]"])
+def test_unlesbarer_merker_meldet_den_ausweg_und_bleibt(geraet, inhalt):
+    Path(arm_accel.PATH).write_text(inhalt, "utf-8")
+    with pytest.raises(arm_accel.BrokenNote, match="Fortsetzen"):
+        asyncio.run(arm_accel.restore(URL))
+    assert arm_accel.pending() and not geraet.scripts
+
+
+@pytest.mark.parametrize("gemeldet,gesendet", [
+    ([400.0], [RESET]),                    # unsere Erhöhung
+    ([100.0, 100.0], ["M400"]),            # schon zurück
+    ([50.0, 50.0], ["M400"]),              # kleiner: bleibt
+    ([900.0, 900.0], ["M400"]),            # anderer Wert von Hand: nie überschreiben
+    ([100.0, 400.0], ["M400", RESET]),     # Fahrt lief noch, danach erhöht
+])
+def test_fremden_wert_nicht_ueberschreiben(geraet, gemeldet, gesendet):
+    arm_accel.prepare(SCRIPT)
+    geraet.accel = list(gemeldet)
+    asyncio.run(arm_accel.restore(URL))
+    assert geraet.scripts == gesendet and not arm_accel.pending()
+
+
+@pytest.mark.parametrize("gemeldet,gesendet", [([400.0, 400.0], ["M400", RESET]), ([80.0, 80.0], ["M400"])])
+def test_alter_merker_ohne_neuen_wert(geraet, gemeldet, gesendet):
+    Path(arm_accel.PATH).write_text('{"old": 100, "nr": "a"}', "utf-8")
+    geraet.accel = list(gemeldet)
+    asyncio.run(arm_accel.restore(URL))
+    assert geraet.scripts == gesendet and not arm_accel.pending()
+
+
+def test_laufende_fahrt_bucht_nichts(geraet, monkeypatch):
+    arm_accel.prepare(SCRIPT)
+    geraet.antworten = [httpx.ReadTimeout("läuft")]
+    gebucht = []
+    monkeypatch.setattr(af, "motion_owner", lambda **kw: None)
+    monkeypatch.setattr(control, "_klipper",
+                        lambda *a, **k: SimpleNamespace(ip_address="127.0.0.1", port=1))
+    for name in ("hand_plate", "hand_store", "set_hand_plate"):
+        monkeypatch.setattr(af, name, lambda *a, _n=name, **k: gebucht.append(_n))
+    with pytest.raises(control.HTTPException) as e:
+        asyncio.run(control._send_script(None, "G1 X5 F600", "store", "1-1", True, True))
+    assert e.value.status_code == 409 and e.value.detail == arm_accel.STILL_MOVING
+    assert not gebucht and geraet.scripts == [RESET] and arm_accel.pending()
+
+
+@pytest.mark.parametrize("zustand,wert,geloescht", [
+    ("ready", 100.0, True), ("ready", 400.0, False), ("startup", 100.0, False)])
+def test_fortsetzen_loescht_den_merker_nur_nach_bestaetigtem_neustart(monkeypatch, zustand, wert, geloescht):
+    from app.services.moonraker import MoonrakerAPI
+    Path(arm_accel.PATH).write_text("{kaputt", "utf-8")
+    arm = SimpleNamespace(name="arm", is_active=False)
+
+    class DB:
+        def query(self, *a):
+            return self
+
+        def filter(self, *a):
+            return self
+
+        def all(self):
+            return [arm]
+
+        def add(self, d):
+            pass
+
+        def commit(self):
+            pass
+
+    async def restart(self):
+        return True
+
+    async def get(klipper, path):
+        return SimpleNamespace(json=lambda: {"result": {"state": zustand}})
+
+    async def objects(klipper, query):
+        return {"toolhead": {"max_accel": wert}, "configfile": {"settings": {"printer": {"max_accel": 100.0}}}}
+
+    monkeypatch.setattr(MoonrakerAPI, "__init__", lambda self, d: None)
+    monkeypatch.setattr(MoonrakerAPI, "firmware_restart", restart)
+    monkeypatch.setattr(control, "_moonraker_get", get)
+    monkeypatch.setattr(control, "_arm_objects", objects)
+    monkeypatch.setattr(control, "_RESTART_WAIT_S", 0.03)
+    monkeypatch.setattr(control, "_RESTART_POLL_S", 0.01)
+    try:
+        assert asyncio.run(control.resume_operations(db=DB()))["success"]
+        assert arm_accel.pending() is not geloescht and arm.is_active
+    finally:
+        Path(arm_accel.PATH).unlink(missing_ok=True)

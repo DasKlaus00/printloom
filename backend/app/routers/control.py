@@ -278,6 +278,27 @@ def _recheck_before_send(before: Optional[tuple]) -> None:
         raise HTTPException(409, ARM_MOVED)
 
 
+async def _reset_accel_first(db: Session) -> None:
+    """Eine liegengebliebene Beschleunigung zurücksetzen, BEVOR eine Handfahrt prüft und bucht:
+    Scheitert es, ist nichts vermerkt. Danach prüft der Aufrufer wie immer, unmittelbar vor
+    dem Senden."""
+    if not arm_accel.pending():
+        return
+    from app.routers import autofarm
+    if autofarm._notaus_silent() or autofarm.motion_owner():
+        return                              # die Prüfungen danach lehnen ab
+    try:
+        klipper = _klipper(db)
+    except HTTPException:
+        return
+    before = _before_restore()
+    try:
+        await arm_accel.restore(f"{_base(klipper)}/printer/gcode/script")
+    except arm_accel.NotRestored as e:
+        raise HTTPException(409 if isinstance(e, arm_accel.StillMoving) else 502, str(e))
+    _recheck_before_send(before)
+
+
 async def _fire_moonraker_script(url: str, script: str) -> bool:
     """POST a G-code script to Moonraker and wait briefly. Returns True if the move is
     still running when the wait window elapsed, False if it already finished. Raises
@@ -286,8 +307,8 @@ async def _fire_moonraker_script(url: str, script: str) -> bool:
     before = _before_restore()
     try:
         await arm_accel.restore(url)           # liegengebliebene Beschleunigung zuerst zurück
-    except arm_accel.NotRestored:
-        raise HTTPException(502, arm_accel.NOT_RESTORED)
+    except arm_accel.NotRestored as e:
+        raise HTTPException(409 if isinstance(e, arm_accel.StillMoving) else 502, str(e))
     try:
         async with httpx.AsyncClient(timeout=_MOONRAKER_TRIGGER_TIMEOUT) as client:
             _recheck_before_send(before)
@@ -418,6 +439,7 @@ async def _send_script(db: Session, script: str, kind: Optional[str] = None,
     `touches`: Der Magnet kann am Ende eine Platte berühren. Vermerkt wird das vor dem Senden:
     Bricht die Verbindung ab, fährt der Arm trotzdem."""
     from app.routers import autofarm
+    await _reset_accel_first(db)
     klipper = _klipper(db, bewegt=True, greift=not _only_xz(script), faehrt=_moves(script))
     kinds = [kind, *(autofarm._macro_kind(name) for name in _command_names(script))]
     autofarm.hand_plate(kinds)
@@ -451,6 +473,7 @@ async def execute_macro(request: MacroExecutionRequest, db: Session = Depends(ge
     if request.macro_name in BAMBU_PRINTER_MACROS:
         await _assert_printer_free(db, types=(PrinterType.BAMBU_LAB,))
     from app.routers import autofarm
+    await _reset_accel_first(db)
     kinds = [autofarm._macro_kind(request.macro_name)]
     _assert_free_way(kinds, request.macro_name)
     klipper = _klipper(db, bewegt=True)
@@ -647,6 +670,26 @@ async def emergency_stop(db: Session = Depends(get_db)):
     }
 
 
+_RESTART_WAIT_S = 30.0
+_RESTART_POLL_S = 1.0
+
+
+async def _restarted_with_config(klipper: Device) -> bool:
+    """Ist Klipper wieder „ready“ und steht max_accel auf dem Wert seiner Konfiguration?"""
+    for _ in range(int(_RESTART_WAIT_S / _RESTART_POLL_S)):
+        try:
+            info = (await _moonraker_get(klipper, "/printer/info")).json()["result"]
+            if info["state"] == "ready":
+                objects = await _arm_objects(klipper, "toolhead&configfile")
+                configured = float(objects["configfile"]["settings"]["printer"]["max_accel"])
+                if float(objects["toolhead"]["max_accel"]) == configured:
+                    return True
+        except (HTTPException, AttributeError, KeyError, TypeError, ValueError) as e:
+            logger.info(f"Klipper not ready after restart yet: {e}")
+        await asyncio.sleep(_RESTART_POLL_S)
+    return False
+
+
 @router.post("/resume")
 async def resume_operations(db: Session = Depends(get_db)):
     """Nach dem Notaus wieder freigeben.
@@ -680,6 +723,13 @@ async def resume_operations(db: Session = Depends(get_db)):
         device.is_active = True
         db.add(device)
     db.commit()
+    # Erst nach der Freigabe: Das Warten darf einen neuen Notaus nicht überschreiben.
+    note = arm_accel.note_snapshot()
+    if note is not None and arme:
+        if all(await asyncio.gather(*(_restarted_with_config(d) for d in arme))):
+            arm_accel.drop_after_restart(note)
+        else:
+            logger.warning("Restart not confirmed, acceleration note stays")
     return {
         "success": True,
         "restarted": [d.name for d in arme],
@@ -877,6 +927,9 @@ def _geometry_from_request(request: dict) -> dict:
         return _load_geometry()
     if not isinstance(geom, dict):
         raise HTTPException(422, "geometry: falsche Form")
+    # Die schnelleren Armfahrten nie aus der Anfrage: Eine offene Seite mit altem oder noch
+    # nicht gespeichertem Stand schaltet sie nicht ein.
+    geom = {**geom, "fast": _load_geometry().get("fast")}
     return _motion.apply_layout(_motion.apply_rack_config(geom, _rack_config()), None)
 
 
@@ -987,6 +1040,7 @@ async def jog_ottoeject(request: dict, db: Session = Depends(get_db)):
         raise HTTPException(400, "Einzelschritt beim Einmessen ist auf 100 mm begrenzt")
 
     from app.routers import autofarm
+    await _reset_accel_first(db)
     magnet = _is_magnet()
     loaded = bool(request.get("loaded")) or (magnet and not autofarm.gripper_empty_known())
     klipper = _klipper(db, bewegt=True, greift=axis == "y")
