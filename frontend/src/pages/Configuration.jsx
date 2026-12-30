@@ -241,11 +241,13 @@ function RegalKonfiguration() {
   const [rackLoaded,     setRackLoaded]     = useState(false)
   const [rackLimits,     setRackLimits]     = useState({})
   const [status,         setStatus]         = useState(null)
+  const [mixed,          setMixed]          = useState(false)
 
   const load = async () => {
     try {
       const r = await rackManagerService.getAll()
       const d = r.data
+      setMixed(!!d.mixed)
       setNr(d.num_racks ?? 3)
       setSpr(d.slots_per_rack ?? 6)
       setH(d.slot_height_mm ?? 50)
@@ -297,6 +299,13 @@ function RegalKonfiguration() {
     } finally { setSaving(false) }
   }
 
+  // Ein Formular für alle Regale passt nicht mehr: Es schriebe die gemeinsamen Werte.
+  if (mixed) return (
+    <div className="card space-y-2">
+      <p className="section-label">{tr('Regal-Konfiguration')}</p>
+      <p className="text-sm text-surface-400">{tr('Die Regale sind verschieden gebaut. Bauart, Fächer und Inhalt änderst du im Setup-Assistenten, Schritt „Regal“.')}</p>
+    </div>
+  )
   return (
     <div className="card space-y-3">
       <div>

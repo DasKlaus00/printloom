@@ -586,6 +586,7 @@ def overview(g: dict, rack: int = 1, slot: int = 1) -> dict:
                       "estimated": _needs_teach(g, r, ref),
                       "pos": target(g, "rack", r, ref), "first": target(g, "rack", r, 1),
                       **({"compact": _compact(g, r), "slots": _slots(g, r), "content": motion.content_of(g, r),
+                          "pitch": _r(pitch_of(g, r)), "pitch_calibrated": done.get(mark(g, "pitch", r)),
                           "magazine_slot": motion.magazine_slot(motion.for_rack(g, r))} if mixed else {})})
     printers = []
     for pb in motion.printer_list(g):
@@ -604,7 +605,11 @@ def overview(g: dict, rack: int = 1, slot: int = 1) -> dict:
         "use": {o: motion.op_uses_gcode(g, o) for o in ("grab", "grab_magazine", "store")},
         "warnings": warnings(g), "check": geometry_check.check_geometry(g),
     }
-    if compact:
+    with_path = [r["nr"] for r in racks if r.get("compact", compact) and r.get("content") != "none"]
+    if with_path:
+        # Der Ablauf gilt für alle Kompakt-Regale: Ist gerade ein Original-Regal gewählt,
+        # steht er am ersten Kompakt-Regal gerechnet.
+        rack = rack if rack in with_path else with_path[0]
         slot = min(max(1, slot), _slots(g, rack))
         path = motion._clean_compact_path(g.get("compact_path") or {})
         data["path"] = {

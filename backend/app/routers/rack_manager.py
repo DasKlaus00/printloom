@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.db.database import get_db
 from app.models.models import UploadedFile
-from app.services import print_file, rack_logic, rack_setup, rack_store, storage
+from app.services import forecast, print_file, rack_logic, rack_setup, rack_store, storage
 from app.services.rack_logic import DEFAULT_SLOT_TOLERANCE_MM, DEFAULT_STACKED_PCT
 
 
@@ -88,9 +88,10 @@ def get_all():
         "limits":             rack_store.LIMITS,
         "num_racks":          nr,
         "slots_per_rack":     spr,
-        "num_slots":          sum(r["slots"] for r in racks),
+        "num_slots":          sum(r["slots"] for r in racks if r["content"] != rack_logic.CONTENT_NONE),
         "mixed":              mixed,
         "racks":              racks,
+        "covered":            forecast.covered(data),
         "slot_height_mm":     data["slot_height_mm"],
         "slot_tolerance_mm":  data.get("slot_tolerance_mm", DEFAULT_SLOT_TOLERANCE_MM),
         "slot_stacked_pct":   data.get("slot_stacked_pct", DEFAULT_STACKED_PCT),
@@ -140,16 +141,24 @@ def compact_empty_plates(body: Optional[dict] = None):
 def update_racks(body: dict):
     """Bauart und Inhalt je Regal. Body: {"racks": {"3": {"rack_type": "compact", …,
     "content": "empty"}}} — der ganze Stand; ein Regal, das fehlt, ist wie die gemeinsamen
-    Werte. Eine neue Bauart verlangt ein leeres Regal und danach neues Einmessen."""
+    Werte. Dazu auf Wunsch `num_racks`. Eine neue Bauart verlangt ein leeres Regal und danach neues Einmessen."""
     racks = (body or {}).get("racks")
     if not isinstance(racks, dict):
         raise HTTPException(400, "racks fehlt")
     from app.routers import autofarm, control
-    grund = autofarm.motion_owner()
+    # Auch bei pausierter Farm nicht: Der Zyklus hat Fach und Weg schon festgelegt.
+    grund = autofarm.motion_owner(include_paused=True)
     if grund:
         raise HTTPException(409, grund)
+    nr = body.get("num_racks")
+    if nr is not None and (isinstance(nr, bool) or not isinstance(nr, int)
+                           or not rack_store.LIMITS["num_racks"][0] <= nr <= rack_store.LIMITS["num_racks"][1]):
+        raise HTTPException(400, f"num_racks: keine gültige Zahl ({nr!r})")
+    fremd = set(racks) - {str(r) for r in range(1, (nr or rack_store.load()["num_racks"]) + 1)}
+    if fremd:
+        raise HTTPException(400, f"Diese Regale gibt es nicht: {', '.join(sorted(map(str, fremd)))}")
     try:
-        rack_setup.rebuild(racks, control.GEOMETRY_PATH)
+        rack_setup.rebuild(racks, control.GEOMETRY_PATH, nr)
     except rack_store.RackShrinkConflict as e:
         raise HTTPException(409, detail={"detail": str(e), "slots": e.slots})
     except storage.Conflict:

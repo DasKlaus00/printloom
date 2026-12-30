@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react'
 import { deviceService, rackManagerService, autofarmService, healthService,
          controlService } from '../services/api'
 import { useLanguage } from '../services/i18n'
+import { racksOf } from '../services/rackUtils'
 import { isFarmPrinter } from '../services/farmPrinter'
 
 /* 2.9 — Health-Check / Einrichtungs-Checkliste: zeigt auf einen Blick, was
@@ -44,7 +45,8 @@ export default function SetupHealth({ compact = false }) {
         detail: klipper ? `${klipper.name} · ${tr(targets.klipper?.status || 'offline')}` : tr('kein OTTOeject angelegt') },
       { key: 'rack', label: tr('Regal konfiguriert'),
         state: (rack.num_racks > 0 && rack.slot_height_mm > 0) ? 'ok' : 'warn',
-        detail: rack.num_racks ? tr('{0} Regal(e) · {1} Fächer · {2} mm', rack.num_racks, rack.slots_per_rack, rack.slot_height_mm) : tr('Standard') },
+        detail: rack.mixed ? tr('{0} Regale, verschieden gebaut · {1} Fächer', racksOf(rack).length, rack.num_slots)
+          : rack.num_racks ? tr('{0} Regal(e) · {1} Fächer · {2} mm', rack.num_racks, rack.slots_per_rack, rack.slot_height_mm) : tr('Standard') },
       { key: 'homing', label: tr('Homing-Datei erstellt'),
         state: homing.configured ? 'ok' : 'warn',
         detail: homing.configured ? (homing.filename || '✓') : tr('nicht erstellt — für den Auswurf nötig') },
@@ -66,7 +68,8 @@ export default function SetupHealth({ compact = false }) {
       { key: 'plates', label: tr('Leere Platten bereit'),
         state: plates > 0 ? 'ok' : 'warn',
         detail: plates > 0
-          ? (noMag ? tr('{0} Fächer als bestückt markiert', plates) : tr('{0} Platten im Magazin', plates))
+          ? rack.mixed ? tr('{0} leere Platten', plates)
+          : (noMag ? tr('{0} Fächer als bestückt markiert', plates) : tr('{0} Platten im Magazin', plates))
           : (noMag ? tr('keine markiert — in der Farm-Ansicht mit ▭ setzen') : tr('Magazin leer')) },
     ])
     setBusy(false)

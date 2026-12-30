@@ -6,7 +6,7 @@ import { printerService, rackManagerService, autofarmService,
          systemService } from '../services/api'
 import { loadFarmPrinter } from '../services/farmPrinter'
 import { useQueueEta, fmtDur } from '../services/useQueueEta'
-import { slotForRow } from '../services/rackUtils'
+import RackBoard from '../components/RackBoard'
 import { useFarmStatusStream } from '../services/useFarmStatusStream'
 import { useAutoRefresh } from '../services/useAutoRefresh'
 import { useLanguage, locale } from '../services/i18n'
@@ -275,14 +275,14 @@ export default function Dashboard({ setCurrentPage } = {}) {
   /* ── Rack ─────────────────────────────────────────────── */
   const nr  = rackData?.num_racks      ?? 1
   const spr = rackData?.slots_per_rack ?? 6
-  const slotH    = rackData?.slot_height_mm ?? 50
+  const numSlots = rackData?.num_slots ?? nr * spr      // bei verschieden gebauten Regalen kein Produkt
   const magCount = rackData?.magazine_count ?? 0
   // Nenner der Magazin-Anzeige: die konfigurierte SOLL-Zahl an leeren Platten
   // (magazine_total), nicht die Zahl der Lagerfächer. Bis v1.1.18 stand hier
   // Regale × Fächer — bei 3 Regalen mit je 4 Platten und 6 Lagerfächern also
   // „12 von 18", obwohl 12 die volle Bestückung ist. Ohne Magazin sind beide
   // Werte gleich, deshalb fiel es nur im Magazin-Aufbau auf.
-  const magTotal = rackData?.magazine_total ?? (nr * spr)
+  const magTotal = rackData?.magazine_total ?? numSlots
   const allSlots = rackData?.slots ?? {}
   const doneSlots    = Object.values(allSlots).filter(s => s.status === 'done').length
   const printingSlots = Object.values(allSlots).filter(s => s.status === 'printing').length
@@ -480,7 +480,7 @@ export default function Dashboard({ setCurrentPage } = {}) {
                 <p className={`text-2xl font-mono font-bold leading-none ${doneSlots > 0 ? 'text-amber-400' : 'text-surface-600'}`}>
                   <Odometer value={doneSlots} />
                 </p>
-                <p className="text-[10px] text-surface-600 mt-1">{tr('fertig / {0} Fächer', nr * spr)}</p>
+                <p className="text-[10px] text-surface-600 mt-1">{tr('fertig / {0} Fächer', numSlots)}</p>
               </div>
             </div>
             {printingSlots > 0 && (
@@ -545,64 +545,8 @@ export default function Dashboard({ setCurrentPage } = {}) {
           <div className="card h-full">
             <div className="flex items-center justify-between mb-3">
               <p className="section-label">{tr('Regal')}</p>
-              <span className="text-[10px] font-mono text-surface-700">{tr('{0} mm/Fach', slotH)}</span>
             </div>
-            <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${nr}, minmax(0, 1fr))` }}>
-              {Array.from({ length: nr }, (_, ri) => (
-                <div key={ri} className="space-y-1">
-                  {nr > 1 && (
-                    <p className="text-[10px] text-center font-mono text-surface-700 mb-0.5">R{ri+1}</p>
-                  )}
-                  {Array.from({ length: spr }, (_, si) => {
-                    const si2  = slotForRow(rackData, si, spr) - 1   // Kompakt: Fach 1 oben
-                    const key  = `${ri+1}-${si2+1}`
-                    const slot = allSlots[key] ?? { status: 'free' }
-                    const done    = slot.status === 'done'
-                    const print   = slot.status === 'printing'
-                    const locked  = slot.status === 'locked'
-                    const objH    = slot.object_height_mm
-                    return (
-                      <div key={key} className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg border text-xs transition-colors ${
-                        done   ? 'border-amber-800/40 bg-amber-950/10' :
-                        print  ? 'border-blue-800/40  bg-blue-950/10' :
-                        locked ? 'border-red-900/40   bg-red-950/10' :
-                        'border-surface-700 bg-transparent'
-                      }`}>
-                        <span className="font-mono text-surface-700 text-[10px] w-3 text-right shrink-0">{si2+1}</span>
-                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                          done   ? 'bg-amber-400' :
-                          print  ? 'bg-blue-400 animate-pulse' :
-                          locked ? 'bg-red-400' :
-                          'bg-surface-800'
-                        }`} />
-                        <p className={`text-[10px] flex-1 truncate leading-tight ${
-                          done ? 'text-amber-400' : print ? 'text-blue-400' : 'text-surface-700'
-                        }`}>
-                          {slot.file_name
-                            ? slot.file_name.replace(/\.[^.]+$/, '').slice(0, 14)
-                            : done ? tr('Fertig') : print ? tr('Druckt') : ''}
-                        </p>
-                        {objH > 0 && (
-                          <span className="text-[10px] font-mono text-surface-700 shrink-0">{Math.round(objH)}mm</span>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-3 mt-3 pt-2.5 border-t border-surface-700 flex-wrap">
-              <span className="text-[10px] text-surface-700 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 inline-block" /> {tr('Fertig')}
-              </span>
-              <span className="text-[10px] text-surface-700 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-blue-400 inline-block" /> {tr('Druckt')}
-              </span>
-              <span className="text-[10px] text-surface-700 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-surface-800 inline-block" /> {tr('Leer')}
-              </span>
-            </div>
+            <RackBoard rackData={rackData} jobs={allJobs} running={farmRunning} />
           </div>
           )}
         </div>

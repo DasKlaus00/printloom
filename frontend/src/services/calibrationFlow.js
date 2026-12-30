@@ -45,6 +45,35 @@ export const DOOR_POINTS = [
 
 const printerOf = (data, id) => data?.printers?.find(p => p.id === id) || data?.printers?.[0]
 
+/** Regale, die wirklich dastehen. `content` nennt das Backend nur bei verschieden gebauten. */
+export const realRacks = (data) => (data?.racks ?? []).filter(r => r.content !== 'none')
+
+/** Regale mit dem Kompakt-Ablauf. Sind alle gleich gebaut, sagt es das gemeinsame Feld. */
+export const compactRacks = (data) => realRacks(data).filter(r => (data.mixed ? r.compact : data.compact))
+
+/** Wo der Fachabstand gemessen wird: einmal je Bauart, an einem schon eingemessenen Regal.
+ *  → [{racks: [Nummern], nr (null = erst ein Regal einmessen), pitch, done}] */
+export function pitchGroups(data) {
+  if (!data?.mixed) {
+    return [{ racks: null, nr: data?.racks?.find(r => r.calibrated)?.nr ?? null,
+              pitch: data?.pitch, done: !!data?.pitch_calibrated }]
+  }
+  const groups = new Map()
+  for (const r of realRacks(data)) {
+    const key = `${r.compact}:${r.pitch}`
+    groups.set(key, [...(groups.get(key) ?? []), r])
+  }
+  return [...groups.values()].map(list => ({
+    racks: list.map(r => r.nr), nr: list.find(r => r.calibrated)?.nr ?? null,
+    pitch: list[0].pitch, done: list.some(r => !!r.pitch_calibrated) }))
+}
+
+/** Fächer eines Regals zum Anfahren, Magazin eingeschlossen. */
+export function rackSlots(data, nr) {
+  const own = (data?.mixed && data.racks.find(r => r.nr === nr)) || data
+  return { slots: own.slots, magazine: own.magazine_slot || 0, compact: !!own.compact }
+}
+
 /** Die Stufen mit Fortschritt. Nur was zu dieser Anlage gehört. */
 export function stagesOf(data, printerId) {
   if (!data) return []
@@ -54,9 +83,9 @@ export function stagesOf(data, printerId) {
   const pts = (list) => list.filter(x => !x.optional).map(x => !!p?.points?.[x.key]?.calibrated)
   const stage = (id, title, parts) => ({ id, title, done: parts.filter(Boolean).length, total: parts.length })
   return [
-    stage('racks', 'Regale', [...data.racks.map(r => !!r.calibrated), !!data.pitch_calibrated]),
-    data.compact && stage('grab', 'Nehmen', pathDone('grab')),
-    data.compact && stage('store', 'Ablegen', pathDone('store')),
+    stage('racks', 'Regale', [...realRacks(data).map(r => !!r.calibrated), ...pitchGroups(data).map(g => g.done)]),
+    compactRacks(data).length > 0 && stage('grab', 'Nehmen', pathDone('grab')),
+    compactRacks(data).length > 0 && stage('store', 'Ablegen', pathDone('store')),
     stage('printer', 'Drucker', pts(PRINTER_POINTS)),
     p?.enclosed && p?.door && stage('door', 'Tür', pts(DOOR_POINTS)),
     stage('test', 'Testen', []),
@@ -73,7 +102,8 @@ export const nextStep = (op, index) => Math.min(index + 1, FLOW[op].length - 1)
 /** Das Fach, das am weitesten vom Messfach entfernt liegt — dort wird der Abstand am genauesten. */
 export function farSlot(data, rack) {
   const ref = data?.racks?.find(r => r.nr === rack)?.slot || 1
-  return ref > data.slots / 2 ? 1 : data.slots
+  const { slots } = rackSlots(data, rack)
+  return ref > slots / 2 ? 1 : slots
 }
 
 /** „+0,4“ — Zahl mit Vorzeichen für die Feinjustierung. */
@@ -83,9 +113,10 @@ export const signed = (v) => (v > 0 ? `+${v}` : `${v}`).replace('-', '−')
 export function farmOps(data, printerId) {
   const p = printerOf(data, printerId)
   const out = []
-  if (!data?.compact) {
+  const classic = data?.mixed ? realRacks(data).filter(r => !r.compact) : data?.compact ? [] : [data]
+  if (classic.length) {
     out.push({ op: 'grab', on: !!data?.use?.grab, title: 'Platte aus dem Regal holen' })
-    if (data?.magazine_slot > 0) out.push({ op: 'grab_magazine', on: !!data?.use?.grab_magazine, title: 'Platte aus dem Magazin holen' })
+    if (classic.some(r => r?.magazine_slot > 0)) out.push({ op: 'grab_magazine', on: !!data?.use?.grab_magazine, title: 'Platte aus dem Magazin holen' })
     out.push({ op: 'store', on: !!data?.use?.store, title: 'Platte ins Regal legen' })
   }
   const titles = { open_door: 'Tür öffnen', close_door: 'Tür schließen', move_to_printer: 'Vor Drucker fahren',

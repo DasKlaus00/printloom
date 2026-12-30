@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { FLOW, farSlot, farmOps, nextStep, signed, stagesOf, stepPoint } from './calibrationFlow'
+import { compactRacks, FLOW, farSlot, farmOps, nextStep, pitchGroups, rackSlots, realRacks,
+         signed, stagesOf, stepPoint } from './calibrationFlow'
 
 // Antwortform von GET /control/ottoeject/calibration
 const point = (at) => ({ pos: { x: 1, y: 2, z: 3 }, calibrated: at ? { at } : null })
@@ -45,4 +46,34 @@ describe('Kalibrierung: Reihenfolge und Stand', () => {
     expect(farmOps(data()).find(o => o.op === 'eject').on).toBe(true)
   })
   it('Vorzeichen', () => { expect([signed(0.4), signed(-0.4), signed(0)]).toEqual(['+0.4', '−0.4', '0']) })
+})
+
+describe('Kalibrierung: verschieden gebaute Regale', () => {
+  const mixed = (over = {}) => data({
+    mixed: true, compact: false, slots: 6, magazine_slot: 7, use: { grab: false, grab_magazine: true, store: true },
+    racks: [
+      { nr: 1, slot: 1, content: 'both', compact: false, slots: 6, magazine_slot: 7, pitch: 55, calibrated: { at: 'x' }, pitch_calibrated: null },
+      { nr: 2, slot: 1, content: 'none', compact: false, slots: 6, magazine_slot: 7, pitch: 55, calibrated: null, pitch_calibrated: null },
+      { nr: 3, slot: 1, content: 'empty', compact: true, slots: 23, magazine_slot: 0, pitch: 16, calibrated: null, pitch_calibrated: null },
+    ], ...over })
+  it('ein Platz ohne Regal zählt nirgends mit', () => {
+    expect(realRacks(mixed()).map(r => r.nr)).toEqual([1, 3])
+    expect(stagesOf(mixed())[0]).toMatchObject({ id: 'racks', done: 1, total: 4 })
+  })
+  it('Nehmen und Ablegen gehören zum Kompakt-Regal, auch wenn Regal 1 ein Original ist', () => {
+    expect(compactRacks(mixed()).map(r => r.nr)).toEqual([3])
+    expect(stagesOf(mixed()).map(s => s.id).slice(0, 4)).toEqual(['racks', 'grab', 'store', 'printer'])
+  })
+  it('der Fachabstand wird je Bauart gemessen', () => {
+    expect(pitchGroups(mixed())).toEqual([
+      { racks: [1], nr: 1, pitch: 55, done: false }, { racks: [3], nr: null, pitch: 16, done: false }])
+    expect(pitchGroups(data())).toEqual([{ racks: null, nr: 1, pitch: 16, done: false }])
+  })
+  it('Fächer und weitestes Fach gelten je Regal', () => {
+    expect(rackSlots(mixed(), 3)).toEqual({ slots: 23, magazine: 0, compact: true })
+    expect([farSlot(mixed(), 1), farSlot(mixed(), 3)]).toEqual([6, 23])
+  })
+  it('die Farm-Schalter für Original-Regale bleiben erreichbar', () => {
+    expect(farmOps(mixed()).map(o => o.op).slice(0, 3)).toEqual(['grab', 'grab_magazine', 'store'])
+  })
 })

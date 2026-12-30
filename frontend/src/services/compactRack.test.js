@@ -1,9 +1,7 @@
-/* Kompakt-Regal im Frontend (seit v1.1.80). Dieselben Fälle wie
-   backend/tests/test_compact_rack.py — die Vorschau MUSS dasselbe Fach wählen wie
-   die Farm (rack_logic „Kompakt-Regal"). */
+/* Kompakt-Regal im Frontend (seit v1.1.80). Die Fachwahl rechnet nur das Backend
+   (test_compact_rack.py, test_forecast.py). */
 import { describe, it, expect } from 'vitest'
-import { compactSpan, compactStoreSlot, compactPlateSource, compactCoveredSlots, autoSlot, isCompact, slotForRow,
-         compactBottomZ, compactReach } from './rackUtils'
+import { compactPlateSource, isCompact, slotForRow, compactBottomZ, compactReach } from './rackUtils'
 import { COMPACT_DEFAULT_SLOTS, HOLDERS, derivedConfig, lockedBy, selectComponent, isCompactSelection } from './hardware'
 import { lookup } from './i18n'
 import zhCn from './lang/zh-cn'
@@ -23,45 +21,10 @@ function kompakt({ nr = 3, spr = 24, topOpen = true, platten = 0 } = {}) {
   return { rack_type: 'compact', num_racks: nr, slots_per_rack: spr, slot_height_mm: 16,
            compact_clearance_mm: 8, compact_top_open: topOpen, magazine_slot: 0, slots, empty_plates }
 }
-const ablegen = (d, k, h) => { d.slots[k].status = 'done'; d.slots[k].object_height_mm = h }
 
-describe('Kompakt-Regal: Fachwahl wie im Backend (Fach 1 = oben)', () => {
-  it('belegt Fächer nach Höhe plus Zugabe', () => {
-    const d = kompakt()
-    expect([8, 24, 30, 0].map(h => compactSpan(h, d))).toEqual([1, 2, 3, 1])
-  })
-  it('erster Druck in Fach 1 von Regal 1, dann darunter angehängt', () => {
-    const d = kompakt({ platten: 18 })
-    expect(compactStoreSlot(d, 30)).toBe('1-1')
-    ablegen(d, '1-1', 30)
-    expect(compactStoreSlot(d, 30)).toBe('1-4')
-    expect(compactStoreSlot(d, 8)).toBe('1-2')
-  })
-  it('keine Lücke wird nachgefüllt, Regal 1 voll → Regal 2', () => {
-    const d = kompakt()
-    ablegen(d, '1-1', 30); ablegen(d, '1-4', 60)
-    expect(compactStoreSlot(d, 8)).toBe('1-5')
-    const e = kompakt(); ablegen(e, '1-23', 8)
-    expect(compactStoreSlot(e, 30)).toBe('2-1')
-    expect(compactStoreSlot(e, 8)).toBe('1-24')
-  })
-  it('oben zu: der erste Druck muss in die Fächer passen', () => {
-    expect(compactStoreSlot(kompakt({ topOpen: false }), 30)).toBe('1-3')
-  })
-  it('solange oben leere Platten liegen, kommt kein Druck darunter', () => {
-    expect(compactStoreSlot(kompakt({ nr: 1, platten: 20 }), 8)).toBeNull()
-  })
-  it('zwischen Druck und leerer Platte bleibt ein Fach frei', () => {
-    const d = kompakt({ nr: 1, platten: 20 })
-    for (let f = 1; f <= 18; f++) d.slots[`1-${f}`].empty_plate = false   // oben 18 geholt
-    for (let f = 1; f <= 17; f++) { expect(compactStoreSlot(d, 8)).toBe(`1-${f}`); ablegen(d, `1-${f}`, 8) }
-    expect(compactStoreSlot(d, 8)).toBeNull()   // Fach 18 läge direkt über der Platte in 19
-  })
-  it('die Warteschlangen-Vorschau nutzt dieselben Regeln', () => {
-    const d = kompakt()
-    expect(isCompact(d)).toBe(true)
-    expect(autoSlot([{ status: 'pending', slot: '1-1' }], d, 8)).toBe('1-2')
-    expect(autoSlot([], kompakt({ nr: 1, platten: 24 }), 8)).toBe('1-0')
+describe('Kompakt-Regal: Anzeige (Fach 1 = oben)', () => {
+  it('wird an der Bauart erkannt', () => {
+    expect([isCompact(kompakt()), isCompact({ rack_type: 'standard' }), isCompact(null)]).toEqual([true, false, false])
   })
   it('gegriffen wird die oberste leere Platte (Fach 1) des höchsten Regals', () => {
     const d = kompakt({ platten: 30 })
@@ -69,12 +32,6 @@ describe('Kompakt-Regal: Fachwahl wie im Backend (Fach 1 = oben)', () => {
     d.empty_plates = d.empty_plates.filter(k => k !== '3-1')
     expect(compactPlateSource(d)).toEqual([3, 2])
     expect(compactPlateSource(kompakt())).toBeNull()
-  })
-  it('ein hoher Druck verdeckt die Fächer über sich (kleinere Nummern, Anzeige)', () => {
-    const d = kompakt(); ablegen(d, '1-5', 30)
-    expect([...compactCoveredSlots(d)].sort()).toEqual(['1-3', '1-4'])
-    const e = kompakt(); ablegen(e, '1-1', 30)
-    expect([...compactCoveredSlots(e)]).toEqual([])   // ragt oben hinaus
   })
   it('Regal-Ansicht: Kompakt Fach 1 oben, Original das höchste Fach oben', () => {
     expect([0, 1, 23].map(row => slotForRow(kompakt(), row, 24))).toEqual([1, 2, 24])
@@ -138,28 +95,6 @@ describe('Kompakt-Regal: Höhen beim Einmessen', () => {
 
 // Gleiche Fälle wie backend/tests/test_compact_rack.py, je Fachzahl.
 describe.each([20, 23, 24, 40])('Kompakt-Regal mit %i Fächern', (spr) => {
-  it('Fachwahl am letzten Fach und bei vollem Regal', () => {
-    const d = kompakt({ spr })
-    expect(compactStoreSlot(d, 8)).toBe('1-1')
-    ablegen(d, `1-${spr - 1}`, 8)
-    expect(compactStoreSlot(d, 8)).toBe(`1-${spr}`)
-    expect(compactStoreSlot(d, 30)).toBe('2-1')
-    ablegen(d, `1-${spr}`, 8)
-    expect(compactStoreSlot(d, 8)).toBe('2-1')
-    const eins = kompakt({ nr: 1, spr })
-    ablegen(eins, `1-${spr}`, 8)
-    expect(compactStoreSlot(eins, 8)).toBeNull()
-  })
-  it('auffüllen, bis das Regal voll ist', () => {
-    const d = kompakt({ nr: 1, spr })
-    for (let f = 1; f <= spr; f++) { expect(compactStoreSlot(d, 8)).toBe(`1-${f}`); ablegen(d, `1-${f}`, 8) }
-    expect(compactStoreSlot(d, 8)).toBeNull()
-  })
-  it('oben zu: höchster Druck', () => {
-    const d = kompakt({ spr, topOpen: false })
-    expect(compactStoreSlot(d, spr * 16 - 8)).toBe(`1-${spr}`)
-    expect(compactStoreSlot(d, spr * 16 - 7)).toBeNull()
-  })
   it('Plattenquelle', () => {
     const d = kompakt({ spr, platten: spr + 1 })   // Regal 3 voll, eine in Regal 2
     expect(compactPlateSource(d)).toEqual([3, 1])
@@ -169,14 +104,6 @@ describe.each([20, 23, 24, 40])('Kompakt-Regal mit %i Fächern', (spr) => {
 })
 
 describe('Kompakt-Regal: Vorgabe 23', () => {
-  it('ohne gespeicherte Fachzahl rechnet die Vorschau mit 23', () => {
-    const d = kompakt({ nr: 1, spr: 23 })
-    delete d.slots_per_rack
-    ablegen(d, '1-22', 8)
-    expect(compactStoreSlot(d, 8)).toBe('1-23')
-    ablegen(d, '1-23', 8)
-    expect(compactStoreSlot(d, 8)).toBeNull()
-  })
   it('die Halterung belegt 23 Positionen vor', () => {
     expect(COMPACT_DEFAULT_SLOTS).toBe(23)
     expect(HOLDERS.find(h => h.id === 'compact').positions).toBe(23)

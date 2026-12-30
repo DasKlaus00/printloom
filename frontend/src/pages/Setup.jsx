@@ -14,6 +14,7 @@ import { COMPONENT_GROUPS, derivedConfig, savedSlotGap, loadComponents, saveComp
          pitchToGap, gapToPitch, VENDOR_LABEL,
          isCompactSelection, lockedBy, selectComponent } from '../services/hardware'
 import { CompactRackPlan } from '../components/CompactRack'
+import RackMix from '../components/RackMix'
 import { driverOf, canSave, devicePayload, nameForModel, setupPrinter,
          moonrakerPrinters, armCandidates, MOONRAKER_PORT } from '../services/setupPrinter'
 import Icon from '../components/Icon'
@@ -80,6 +81,7 @@ export default function Setup({ setCurrentPage }) {
   const [spr, setSpr] = useState(6)
   // Gespeicherter Stand für die Komponenten-Vorschau (Schritt 1)
   const [savedRack, setSavedRack] = useState(null)
+  const [mix, setMix] = useState(false)           // Schritt „Regal“: je Regal einzeln einstellen
   const [savedGeo, setSavedGeo]   = useState(null)
   const nrEdited = useRef(false)              // Regalzahl in Schritt 1 selbst eingetragen?
   const [h, setH]     = useState(50)
@@ -193,6 +195,7 @@ export default function Setup({ setCurrentPage }) {
       setLoadedPitch(null); setRErr(null)
       Promise.all([rackManagerService.getAll(), controlService.getGeometry()]).then(([r, gr]) => {
         const d = r.data ?? {}
+        setSavedRack(d); setMix(!!d.mixed)
         const gap = savedSlotGap(gr?.data?.geometry)
         if (gap == null) throw new Error(tr('Geometrie nicht lesbar'))
         if (d.num_racks) setNr(d.num_racks)
@@ -249,6 +252,15 @@ export default function Setup({ setCurrentPage }) {
       if (!rack) { setCErr(tr('Regal nicht lesbar')); return }
       if (!geo) { setCErr(tr('Geometrie nicht lesbar')); return }
       const existing = !devs || isExistingInstall(devs, rack)
+      if (rack.mixed) {
+        // Bauart, Fächer und Abstand hat hier jedes Regal für sich (Schritt „Regal“):
+        // Nur der Greifer gilt für alle.
+        if (components.gripper !== 'magnet') { setCErr(tr('Verschieden gebaute Regale gehen nur mit dem Magnet-Greifer.')); return }
+        await writeSlotGap(null, { gripper: 'magnet', gripper_motion: 'magnet' })
+        saveComponents(components); setSavedRack(rack)
+        next()
+        return
+      }
       const racks = (nrEdited.current ? +nr : +rack.num_racks) || 3
       const compact = isCompactSelection(components)
       const cfg = derivedConfig(components, rack, geo)
@@ -532,14 +544,20 @@ export default function Setup({ setCurrentPage }) {
               {tr('Was hast du gebaut? Daraus setzt Printloom die Grundkonfiguration (Fächer je Regal, Magazin, Fach-Abstand). Alles bleibt danach änderbar.')}
             </p>
 
-            <label className="block border border-surface-700 rounded-lg p-3 bg-surface-900/50">
+            {savedRack?.mixed && (
+              <p className="text-sm text-surface-300 rounded border border-surface-700 bg-surface-900 px-3 py-2">
+                {tr('Deine Regale sind verschieden gebaut. Zahl, Bauart und Inhalt stellst du im Schritt „Regal“ ein.')}
+              </p>
+            )}
+
+            {!savedRack?.mixed && <label className="block border border-surface-700 rounded-lg p-3 bg-surface-900/50">
               <span className="text-xs font-medium text-surface-300">{tr('Anzahl Regale')}</span>
               <p className="text-[10px] text-surface-600 mb-1.5">{tr('Wie viele Regal-Türme stehen neben dem Drucker? (Regal 1 = direkt am Drucker)')}</p>
               <input type="number" min="1" max="10" value={nr} onChange={e => { nrEdited.current = true; setNr(e.target.value) }}
                 className="w-24 text-sm" />
-            </label>
+            </label>}
 
-            {COMPONENT_GROUPS.map(group => (
+            {COMPONENT_GROUPS.filter(g => !savedRack?.mixed || g.id === 'gripper').map(group => (
               <div key={group.id} className="space-y-2">
                 <div>
                   <p className="text-xs font-medium text-surface-300">{tr(group.title)}</p>
@@ -593,7 +611,7 @@ export default function Setup({ setCurrentPage }) {
             ))}
 
             {/* Ergebnis-Vorschau: genau die Werte, die gespeichert werden */}
-            {(() => {
+            {!savedRack?.mixed && (() => {
               const cfg = derivedConfig(components, savedRack, savedGeo)
               return (
                 <div className="rounded-lg border border-surface-700 bg-surface-950/60 px-3 py-2 space-y-1">
@@ -810,10 +828,26 @@ export default function Setup({ setCurrentPage }) {
         )}
 
         {/* ── Step 4: Rack ── (Kompakt-Regal: eigene, neue Einrichtung) */}
-        {step === 4 && isCompactSelection(components) && (
+        {step === 4 && mix && savedRack && (
+          <RackMix key={`${savedRack.mixed}`} rackData={savedRack} onSaved={next} onBack={prev}
+            onSame={() => {
+              setMix(false)
+              if (savedRack.mixed) rackManagerService.getAll().then(r => {
+                const d = r.data ?? {}
+                setSavedRack(d); setNr(d.num_racks); setSpr(d.slots_per_rack); setH(d.slot_height_mm); setMagSlot(d.magazine_slot)
+              }).catch(e => setRErr(apiError(e, tr('Regal nicht lesbar'))))
+            }} />
+        )}
+        {step === 4 && !mix && savedRack?.num_racks > 1 && derivedConfig(components).gripper_motion === 'magnet' && (
+          <div className="mb-4 flex items-center gap-3 rounded border border-surface-700 px-3 py-2">
+            <p className="flex-1 text-sm text-surface-300">{tr('Original- und Kompakt-Regale nebeneinander?')}</p>
+            <button type="button" className="btn-secondary text-sm" onClick={() => setMix(true)}>{tr('Jedes Regal einzeln')}</button>
+          </div>
+        )}
+        {step === 4 && !mix && isCompactSelection(components) && (
           <CompactRackPlan onSaved={next} onBack={prev} />
         )}
-        {step === 4 && !isCompactSelection(components) && (
+        {step === 4 && !mix && !isCompactSelection(components) && (
           <div className="space-y-3">
             <p className="text-xs text-surface-500">{tr('Aus den Komponenten vorbelegt — hier fein justieren.')}</p>
             <div className="grid grid-cols-3 gap-3">

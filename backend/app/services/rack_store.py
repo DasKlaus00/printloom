@@ -284,11 +284,17 @@ def _slot_ids(data: dict) -> set:
             for s in range(1, rack_logic.slots_of(data, r) + 1)}
 
 
+def has_magazine(data: dict, rack: int) -> bool:
+    return (rack_logic.magazine_slot_of(rack_logic.rack_cfg(data, rack)) > 0
+            and rack_logic.holds_empty_plates(data, rack))
+
+
 def no_plates_without_magazine(data: dict) -> None:
-    """Verschieden gebaute Regale: Wo kein Magazin ist, liegt auch kein Stapel."""
+    """Verschieden gebaute Regale: Wo kein Magazin ist oder der Arm keine leeren Platten holen
+    soll, zählt auch kein Stapel."""
     if rack_logic.is_mixed(data):
         data["magazine_counts"] = [
-            c if rack_logic.magazine_slot_of(rack_logic.rack_cfg(data, i + 1)) else 0
+            c if has_magazine(data, i + 1) else 0
             for i, c in enumerate(data["magazine_counts"])]
 
 
@@ -364,7 +370,7 @@ def set_magazine_count(data: dict, rack: int, count) -> list:
     nr = int(data["num_racks"])
     if not 1 <= rack <= nr:
         raise ValueError(f"Ungültiges Regal {rack} (1–{nr})")
-    if rack_logic.is_mixed(data) and not rack_logic.magazine_slot_of(rack_logic.rack_cfg(data, rack)):
+    if rack_logic.is_mixed(data) and not has_magazine(data, rack):
         raise ValueError(f"Regal {rack} hat kein Magazin")
     if isinstance(count, bool):
         raise ValueError(f"count: keine Zahl ({count!r})")

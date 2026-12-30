@@ -204,6 +204,8 @@ export const deviceSettingsService = {
 export const rackManagerService = {
   getAll:        ()                    => api.get('/rack-manager/'),
   updateConfig:  (data)                => api.put('/rack-manager/config', data),
+  // Bauart und Inhalt je Regal, zusammen mit der Geometrie: {racks: {"3": {…}}, num_racks?}
+  updateRacks:   (body)                => api.put('/rack-manager/racks', body),
   refillMagazine:(value)               => api.post('/rack-manager/magazine/refill', value != null ? { value } : {}),
   takeFromMagazine:(rack)              => api.post('/rack-manager/magazine/take', { rack }),
   // Bestand EINES Regals setzen (1-basiert), ohne die anderen mitzuschreiben
@@ -305,6 +307,8 @@ export const autofarmService = {
   // Nur auf den gelesenen Stand (revision aus getSequences), sonst 409 (seit v1.1.59).
   saveSequences: (data, revision) => api.put('/autofarm/sequences', data,
     { headers: revision ? { 'If-Match': revision } : {} }),
+  // Voraussichtliches Fach und Herkunft der leeren Platte je Job der Warteschlange
+  forecast:      ()      => api.get('/autofarm/forecast'),
   // Trockenlauf: Sequenz durchspielen, ohne etwas zu senden
   dryRun:        (body)  => api.post('/autofarm/dry-run', body || {}),
   // Unterbrochener Lauf (Neustart/Update mitten im Zyklus) + Drucker-Fehler-Historie

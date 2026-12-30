@@ -10,7 +10,8 @@ import { ResponsiveDashboardGrid, PANELS, ROW_HEIGHT } from '../components/Dashb
 import {
   FARM_BREAKPOINTS, FARM_COLS, FARM_LAYOUTS, FARM_GRID_VERSION, migrateFarmLayout, mergeChange, shouldPersist,
 } from '../services/dashboardLayout'
-import { parseSlotKey, slotsNeeded, autoSlot, slotTolerance, slotForRow } from '../services/rackUtils'
+import RackBoard from '../components/RackBoard'
+import { racksOf } from '../services/rackUtils'
 import { amsMissing } from '../services/amsUtils'
 import { slotsFromStatus } from '../services/amsSlots'
 import { spaceShouldPause, DIALOG_SELECTOR } from '../services/farmPause'
@@ -34,6 +35,23 @@ import DeferredBadge from '../components/DeferredBadge'
 
 /* Snapshot eines Jobs — blendet sich aus, wenn kein Bild da ist (z. B. keine
    Webcam am Drucker → 404), statt ein kaputtes Bild-Icon zu zeigen. */
+/* Wohin der Druck voraussichtlich kommt und woher seine Platte. */
+function JobTarget({ plan, tr }) {
+  const place = (key) => tr('Regal {0}, Fach {1}', ...key.split('-'))
+  const why = {
+    rack_full: tr('Kein Fach frei: Der fertige Druck wartet im Drucker, bis Platz ist.'),
+    after_full: tr('Fach noch offen: Davor wartet ein Druck auf Platz im Regal.'),
+    too_tall: tr('Zu hoch für das Regal, wird nicht gedruckt.'),
+    height_unknown: tr('Höhe unbekannt, das Fach steht erst beim Drucken fest.'),
+  }[plan.reason]
+  return (
+    <p className={`text-xs ${['rack_full', 'too_tall'].includes(plan.reason) || !plan.plate ? 'text-amber-300' : 'text-surface-400'}`}>
+      {plan.slot ? `→ ${place(plan.slot)}` : why}
+      {!plan.plate && plan.reason !== 'after_full' ? ` · ${tr('es fehlt eine leere Platte')}` : ''}
+    </p>
+  )
+}
+
 function JobSnapshot({ name }) {
   const [err, setErr] = useState(false)
   if (!name || err) return null
@@ -392,6 +410,19 @@ function AutoFarm({ setCurrentPage } = {}) {
   }, [farmStatus?.running, farmStatus?.stop_reason]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const pageActive = usePageActive()
+
+  // Vorhersage je Job (Fach, Platte). Neu, sobald sich Warteschlange oder Regal ändern.
+  const [forecast, setForecast] = useState(null)
+  const forecastKey = JSON.stringify([jobs.map(j => [j.id, j.status, j.slot, j.computedHeight]), rackData?.slots,
+    rackData?.magazine_counts, rackData?.racks, rackData?.slot_height_mm])
+  useEffect(() => {
+    if (!pageActive) return undefined
+    let gone = false
+    const timer = setTimeout(() => autofarmService.forecast()
+      .then(r => { if (!gone) setForecast(r.data) })
+      .catch(e => { if (!gone) { setForecast(null); console.warn('Vorhersage nicht geladen:', e?.message || e) } }), 150)
+    return () => { gone = true; clearTimeout(timer) }
+  }, [forecastKey, pageActive])
 
   // Vorlagen-Menü: Lage, Schließen (erst NACH pageActive — sonst Zugriff vor der Deklaration).
   useEffect(() => {
@@ -755,18 +786,12 @@ function AutoFarm({ setCurrentPage } = {}) {
 
   // ── Magazin je Regal: Bestand direkt in der Regal-Ansicht setzen (nach dem
   //    Auffüllen einzelner Magazine, ohne den Umweg über die Konfiguration). ──
-  const [magEdit, setMagEdit] = useState({})
   const saveMagCount = async (ri, v) => {
     // Geprüft statt parseInt(v) || 0: Ein geleertes Feld hieß bis v1.1.49 „Magazin leer".
     const parsed = parseNumber(v, 'magazine_count', rackDataRef.current?.limits || {})
-    if (parsed.error) {
-      showFeedback(tr('Magazin R{0}: {1}', ri + 1, parsed.error), false)
-      setMagEdit(m => { const x = { ...m }; delete x[ri]; return x })
-      return
-    }
+    if (parsed.error) return showFeedback(tr('Magazin R{0}: {1}', ri + 1, parsed.error), false)
     const n = parsed.value
-    const cur = rackDataRef.current?.magazine_counts ?? []
-    if (n === (cur[ri] ?? 0)) { setMagEdit(m => { const x = { ...m }; delete x[ri]; return x }); return }
+    if (n === (rackDataRef.current?.magazine_counts?.[ri] ?? 0)) return
     try {
       // Nur DIESES Regal: Die Kopie hier ist bis zu 5 s alt, die Farm zählt derweil.
       const r = await rackManagerService.setMagazine(ri + 1, n)
@@ -776,7 +801,6 @@ function AutoFarm({ setCurrentPage } = {}) {
     } catch (e) {
       showFeedback(rackSaveError(e) || tr('Magazin-Zähler speichern fehlgeschlagen'), false)
     }
-    setMagEdit(m => { const x = { ...m }; delete x[ri]; return x })
   }
 
   // Nur Fehlgeschlagene: Ein fertiger Job auf „wartet" würde ein zweites Mal gedruckt.
@@ -847,7 +871,7 @@ function AutoFarm({ setCurrentPage } = {}) {
   // ihren Nachschub aus diesen Fächern (oberstes zuerst) und legt fertige Drucke
   // NIE dorthin ab — sonst käme der Druck auf eine liegende Platte.
   const toggleEmptyPlate = async (slotId) => {
-    const has = plateSlots.has(slotId)
+    const has = !!rackData?.slots?.[slotId]?.empty_plate
     try {
       await rackManagerService.updateSlot(slotId, { empty_plate: !has })
       const r = await rackManagerService.getAll()
@@ -934,24 +958,6 @@ function AutoFarm({ setCurrentPage } = {}) {
       )
     }
 
-    // Kapazitäts-Hinweis (weich): grobe Simulation des Fächer-Plans. Bei vollem
-    // Regal wird NICHT pausiert — die fertige Platte wartet im Drucker, bis Platz
-    // frei ist, und es geht automatisch weiter. Reiner Hinweis, kein Vorzeigen.
-    if (rackData) {
-      const slotH = rackData.slot_height_mm ?? 50
-      const assigned = []
-      let noSlot = 0
-      for (const j of pending) {
-        const h = j.computedHeight ?? j.objectHeight ?? 0
-        const s = autoSlot(assigned, rackData, h, slotH)
-        if (s === '1-0') noSlot++
-        else assigned.push({ slot: s, computedHeight: h, status: 'pending' })
-      }
-      if (noSlot > 0) {
-        showFeedback(tr('ℹ Regal evtl. zu klein für {0}/{1} Jobs — übrige warten dann im Drucker, bis Platz frei wird', noSlot, pending.length), false)
-      }
-    }
-
     try {
       await autofarmService.start({
         bambu_id:          bambuId,
@@ -1018,23 +1024,8 @@ function AutoFarm({ setCurrentPage } = {}) {
   }, [])
 
   /* ── Derived helpers ─────────────────────────────────────── */
-  const slotH      = rackData?.slot_height_mm  ?? 50
-  const slotTol    = slotTolerance(rackData)
-  const numRacks   = rackData?.num_racks        ?? 3
-  const slotsPerRack = rackData?.slots_per_rack ?? 6
-  // Aufbau ohne Magazin („alle Fächer = Lagerfächer"): die leeren Platten liegen
-  // einzeln in den Fächern. Dann markiert der Nutzer je Fach, ob eine drin liegt —
-  // und der Magazin-Zähler je Regal entfällt, weil es kein Magazin gibt.
-  const noMagazine = (rackData?.magazine_slot ?? 7) <= 0
-  const plateSlots = new Set(rackData?.empty_plates ?? [])
-  const slots      = rackData
-    ? Object.entries(rackData.slots ?? {}).sort(([a], [b]) => {
-        const [ar, as] = parseSlotKey(a)
-        const [br, bs] = parseSlotKey(b)
-        return ar !== br ? ar - br : as - bs
-      })
-    : []
-  const doneSlots = slots.filter(([, s]) => s.status === 'done')
+  const doneSlots = Object.entries(rackData?.slots ?? {}).filter(([, s]) => s.status === 'done')
+  const magazines = racksOf(rackData).some(r => r.magazine != null)
 
   const pendingJobs   = jobs.filter(j => j.status === 'pending')
   const errorJobs     = jobs.filter(j => j.status === 'error')
@@ -1044,39 +1035,9 @@ function AutoFarm({ setCurrentPage } = {}) {
   const visibleJobs   = showDone ? jobs : jobs.filter(j => j.status !== 'done')
   const eta = useQueueEta()   // echte Rest-Druckzeit der Warteschlange (Dashboard nutzt denselben Hook)
 
-  // Slot → Job-Map für die Regal-Anzeige. NUR aktiv laufende Jobs (Server hat ihr
-  // Fach live zugewiesen) — wartende Jobs werden bewusst NICHT im Regal vorgezeigt.
-  const slotJobMap = {}
-  jobs.forEach(j => {
-    if (['running', 'printing', 'sending'].includes(j.status) && j.slot && j.slot !== '1-0') {
-      if (!slotJobMap[j.slot]) slotJobMap[j.slot] = []
-      slotJobMap[j.slot].push(j)
-    }
-  })
-
-  // Ghost-Fächer: ein hohes Teil belegt sein Basis-Fach + die Fächer darüber.
-  // Wir markieren die ÜBERLIEGENDEN Fächer (k → Basis-Job), damit sie als
-  // reserviert (Ghost) statt leer angezeigt werden. Quelle: zugewiesene Jobs
-  // (Vorschau) UND eingelagerte Platten aus dem Regal-Status (Drucken/Fertig).
-  const ghostMap = {}   // "r-s" (überliegendes Fach) → { name, baseSlot }
-  const addGhost = (slotKey, height, name) => {
-    if (!slotKey || slotKey === '1-0' || !height || height <= 0) return
-    const [r, s] = parseSlotKey(slotKey)
-    const used = slotsNeeded(height, slotH, slotTol)   // einheitliche Fächer-Logik inkl. Toleranz
-    for (let i = 1; i < used; i++) {
-      const k = `${r}-${s + i}`
-      if (!ghostMap[k]) ghostMap[k] = { name: name || '', baseSlot: s }
-    }
-  }
-  // Ghosts NUR aus tatsächlich belegten Regal-Fächern (Drucken/Fertig) — wartende
-  // Jobs erzeugen keine Vorschau. Der startende Job ist im Regal bereits als
-  // „printing" mit Höhe hinterlegt, ragt also korrekt in die Fächer darüber.
-  Object.entries(rackData?.slots ?? {}).forEach(([k, sd]) => {
-    // Ein entnommenes (Status „free") Fach darf keinen Ghost mehr erzeugen, auch
-    // wenn die alte Höhe noch im Datensatz steht.
-    if (sd?.object_height_mm > 0 && ['printing', 'done'].includes(sd.status))
-      addGhost(k, sd.object_height_mm, sd.file_name)
-  })
+  // Nummern wie in der Liste, damit Regal und Warteschlange dasselbe „#3" meinen.
+  const numbers = Object.fromEntries(visibleJobs.map((j, i) => [j.id, i + 1]))
+  const forecastOf = Object.fromEntries((forecast?.jobs ?? []).map(f => [f.id, f]))
 
   /* ─────────────────────────────────────────────────────────── */
   return (
@@ -1410,7 +1371,8 @@ function AutoFarm({ setCurrentPage } = {}) {
                 const byHand = needsHand(job, endLimit)
                 const displayH = byHand ? Math.round(job.print_height_mm) : job.computedHeight ?? job.objectHeight
                 // Was der Arm nicht holt, kommt in kein Fach.
-                const slotsUsed = (displayH > 0 && !byHand) ? slotsNeeded(displayH, slotH, slotTol) : 0
+                const plan = forecastOf[job.id]
+                const slotsUsed = plan?.slot ? plan.covers.length + 1 : 0
                 const pending = job.status === 'pending'
                 // Zeit je Job: gemessene Schätzung (Laufzeit) → Slicer-Prognose DIESER
                 // Platte (plate_times) → Datei-Slicer-Zeit. Jede Platte einzeln.
@@ -1419,12 +1381,7 @@ function AutoFarm({ setCurrentPage } = {}) {
                   || (job.plate != null ? (jobMeta?.plate_times?.[job.plate] ?? jobMeta?.plate_times?.[String(job.plate)] ?? 0) : 0)
                   || (jobMeta?.time_seconds ?? 0)
 
-                // '1-0' has two meanings: a real "rack full" result from the
-                // preflight autoSlot() preview (only while NOT running), OR the
-                // "assign at execution" placeholder the backend echoes back once
-                // the farm is running. Only the former is a genuine overflow —
-                // otherwise the badge falsely cries "Regal voll" mid-run.
-                const isOverflow = !running && job.slot === '1-0'
+                const isOverflow = plan?.reason === 'rack_full'
                 return (
                   <div
                     key={job.id}
@@ -1557,6 +1514,8 @@ function AutoFarm({ setCurrentPage } = {}) {
                       </p>
                     )}
 
+                    {pending && !byHand && plan && <JobTarget plan={plan} tr={tr} />}
+
                     {/* ── Snapshot (best-effort; blendet sich aus, wenn kein Bild da ist) ── */}
                     <JobSnapshot name={job.snapshot} />
 
@@ -1598,10 +1557,8 @@ function AutoFarm({ setCurrentPage } = {}) {
                     rackData.magazine_count <= 1  ? 'border-amber-800/50 bg-amber-950/20 text-amber-400' :
                     'border-surface-700/50 bg-surface-800/30 text-surface-500'
                   }`}
-                    title={noMagazine
-                      ? tr('Leere Platten in den Fächern (mit ▭ markiert) — Nachschub der Farm')
-                      : tr('Platten im Magazin')}>
-                    <Icon name="box" size={11} /> {rackData.magazine_count}/{rackData.magazine_total ?? (numRacks * slotsPerRack)}
+                    title={tr('Leere Platten für die nächsten Drucke')}>
+                    <Icon name="box" size={11} /> {rackData.magazine_count}/{rackData.magazine_total ?? 0}
                   </span>
                 )}
               </div>
@@ -1609,209 +1566,17 @@ function AutoFarm({ setCurrentPage } = {}) {
                 <button onClick={load} aria-label={tr('Aktualisieren')} className="hit text-xs text-surface-500 hover:text-surface-400 transition-colors">↺</button>
                 {doneSlots.length > 0 && (
                   <HoldButton onConfirm={clearAllDoneSlots} targetKey={doneSlots.map(([k]) => k).join()}
-                    hint={tr('Fertige Platten entnehmen — Magazin füllt sich automatisch wieder auf')}>
+                    hint={magazines && !rackData?.mixed
+                      ? tr('Fertige Platten entnehmen — Magazin füllt sich automatisch wieder auf')
+                      : tr('Nur bestätigen, wenn die Platten wirklich heraus sind.')}>
                     {tr('Alle entnehmen')}
                   </HoldButton>
                 )}
               </div>
             </div>
 
-            {numRacks === 0 ? (
-              <p className="text-xs text-surface-700 py-3 text-center">{tr('Kein Regal konfiguriert')}</p>
-            ) : (
-              <div className={`grid gap-2`} style={{ gridTemplateColumns: `repeat(${numRacks}, 1fr)` }}>
-                {Array.from({length: numRacks}, (_, ri) => (
-                  <div key={ri+1}>
-                    <p className="text-[10px] text-center font-mono text-surface-600 mb-1 tracking-wide">
-                      R{ri+1}
-                    </p>
-                    {/* Magazin dieses Regals: Bestand anzeigen + direkt setzen (Enter/Blur).
-                        Ohne Magazin gibt es keinen Zähler — dort markiert der Nutzer die
-                        einzelnen Fächer (▭), und hier steht nur, wie viele es sind. */}
-                    {noMagazine ? (
-                      <div className="flex items-center justify-center gap-1 mb-1.5"
-                        title={tr('Leere Platten in R{0} — je Fach mit ▭ markieren', ri + 1)}>
-                        <Icon name="box" size={11} className="opacity-60" />
-                        <span className={`text-[10px] font-mono ${
-                          [...plateSlots].filter(k => k.startsWith(`${ri + 1}-`)).length === 0
-                            ? 'text-red-400' : 'text-surface-500'
-                        }`}>
-                          {[...plateSlots].filter(k => k.startsWith(`${ri + 1}-`)).length}
-                        </span>
-                      </div>
-                    ) : (
-                      <div
-                        className="flex items-center justify-center gap-1 mb-1.5"
-                        title={tr('Magazin R{0} — Bestand nach dem Auffüllen hier setzen', ri + 1)}
-                      >
-                        <Icon name="box" size={11} className={(rackData?.magazine_counts?.[ri] ?? 0) === 0 ? '' : 'opacity-60'} />
-                        <input
-                          type="number" min="0"
-                          value={magEdit[ri] ?? (rackData?.magazine_counts?.[ri] ?? 0)}
-                          onChange={e => setMagEdit(m => ({ ...m, [ri]: e.target.value }))}
-                          onBlur={e => { if (magEdit[ri] != null) saveMagCount(ri, e.target.value) }}
-                          onKeyDown={e => { if (e.key === 'Enter') e.target.blur() }}
-                          className={`w-11 h-5 text-[10px] font-mono text-center py-0 px-0.5 ${
-                            (magEdit[ri] ?? (rackData?.magazine_counts?.[ri] ?? 0)) == 0 ? 'text-red-400 border-red-900/60' : ''
-                          }`}
-                        />
-                      </div>
-                    )}
-                    <div className="space-y-1">
-                      {Array.from({length: slotsPerRack}, (_, si) => {
-                        // oben das höchste Fach (Original) bzw. Fach 1 (Kompakt-Regal)
-                        const si2          = slotForRow(rackData, si, slotsPerRack) - 1
-                        const key          = `${ri+1}-${si2+1}`
-                        const slot         = rackData?.slots?.[key] ?? { status: 'free' }
-                        const assignedJobs = slotJobMap[key] ?? []
-                        const topJob       = assignedJobs[0] ?? null
-                        const isDone       = slot.status === 'done'
-                        const isStuck      = !running && slot.status === 'printing'
-                        const isActive     = running && (slot.status === 'printing' || topJob?.id === curJobId)
-                        const isLocked     = slot.status === 'locked'
-                        const dispH        = topJob?.computedHeight ?? topJob?.objectHeight
-                        const heightPct    = dispH ? Math.min(100, (dispH / slotH) * 100) : 0
-                        const overHeight   = dispH && dispH > slotH
-                        // Ghost-Fach: in dieses leere Fach ragt ein hohes Teil aus einem
-                        // tieferen Fach hinein → als reserviert (Ghost) zeigen, nicht als leer.
-                        const occupied     = isDone || isActive || isLocked || !!topJob
-                        const ghost        = !occupied ? ghostMap[key] : null
-                        const isGhost      = !!ghost
-                        const ghostName    = ghost?.name ?? ''
-                        const ghostBase    = ghost?.baseSlot ?? ''
-                        // Fach mit untypischem Belegt-Status (z. B. "occupied"/"ready") —
-                        // rendert sonst wie leer, ist aber nicht frei und „hängt".
-                        const isOther      = !occupied && !isGhost && slot.status !== 'free'
-                        // Leeren-Knopf für JEDES belegte, nicht gerade aktiv druckende Fach,
-                        // damit sich auch hängende Fächer immer zurücksetzen lassen.
-                        // 'locked' (manuell belegt) bekommt stattdessen den 🔓-Freigabe-Knopf.
-                        const canClear     = !isActive && slot.status !== 'free' && !isLocked
-                        // 🔒 nur auf wirklich freien, nicht reservierten Fächern anbieten.
-                        const canBlock     = !occupied && !isGhost && !isOther && slot.status === 'free'
-                        // ▭ Leerplatte: nur im Aufbau OHNE Magazin. Ein markiertes Fach ist
-                        // physisch belegt (Nachschub-Platte) — die Farm greift daraus und
-                        // legt dort nie einen fertigen Druck ab.
-                        const hasPlate     = noMagazine && plateSlots.has(key)
-                        const canMarkPlate = noMagazine && !occupied && !isGhost && !isOther && slot.status === 'free'
-
-                        return (
-                          <div
-                            key={key}
-                            className={`flex items-center gap-1 px-1.5 h-8 rounded-lg border text-xs transition-colors ${
-                              isDone   ? 'border-amber-800/40 bg-amber-950/10' :
-                              isActive ? 'border-blue-800/40 bg-blue-950/10' :
-                              isLocked ? 'border-surface-600/50 bg-surface-800/50 opacity-70' :
-                              topJob   ? 'border-surface-700/50 bg-surface-900' :
-                              hasPlate ? 'border-emerald-800/40 bg-emerald-950/10' :
-                              isGhost  ? 'border-dashed border-surface-700/40 bg-surface-800/15' :
-                              'border-surface-700 bg-transparent'
-                            }`}
-                          >
-                            <span className="font-mono text-surface-600 text-[10px] w-3 text-right shrink-0">{si2+1}</span>
-                            <span className={`dot shrink-0 ${
-                              isDone   ? 'dot-amber' :
-                              isActive ? 'dot-blue animate-pulse' :
-                              isLocked ? 'dot-gray opacity-60' :
-                              topJob   ? (S[topJob.status]?.dot ?? 'dot-gray') :
-                              hasPlate ? 'dot-green opacity-70' :
-                              isGhost  ? 'dot-gray opacity-50' :
-                              isOther  ? 'dot-amber opacity-70' :
-                              'dot-gray opacity-30'
-                            }`} />
-                            <div className="flex-1 min-w-0">
-                              {isDone ? (
-                                <p className="text-[10px] text-amber-400 truncate leading-tight">{slot.file_name?.replace(/\.[^.]+$/, '') || tr('Fertig')}</p>
-                              ) : topJob ? (
-                                <p className="text-[10px] text-surface-400 truncate leading-tight">{topJob.fileName.replace(/\.[^.]+$/, '')}</p>
-                              ) : isGhost ? (
-                                <p className="text-[10px] text-surface-600 italic truncate leading-tight" title={tr('Belegt durch „{0}" (ragt aus Fach {1})', ghostName.replace(/\.[^.]+$/, ''), ghostBase)}>↑ {ghostName.replace(/\.[^.]+$/, '')}</p>
-                              ) : isOther ? (
-                                <p className="text-[10px] text-amber-600/80 truncate leading-tight" title={tr('Hängendes Fach (Status: {0}) — ✓ zum Leeren', slot.status)}>{slot.file_name?.replace(/\.[^.]+$/, '') || tr('belegt')}</p>
-                              ) : hasPlate ? (
-                                <p className="text-[10px] text-emerald-500/90 truncate leading-tight"
-                                   title={tr('Leere Platte liegt hier — die Farm holt sich von hier Nachschub')}><Icon name="box" /> {tr('Leerplatte')}</p>
-                              ) : (
-                                <p className={`text-[10px] ${isLocked ? 'text-surface-400' : 'text-surface-500'}`}>{isLocked ? tr('Belegt') : ''}</p>
-                              )}
-                            </div>
-                            {(heightPct > 0 || isGhost) && (
-                              <div className="w-1 h-5 bg-surface-800 rounded-full overflow-hidden shrink-0">
-                                <div
-                                  className={`w-full rounded-full ${isGhost ? 'bg-surface-600/40' : overHeight ? 'bg-amber-500/70' : isActive ? 'bg-blue-400/70' : 'bg-surface-500/60'}`}
-                                  style={{ height: `${isGhost ? 100 : heightPct}%`, marginTop: `${isGhost ? 0 : 100 - heightPct}%` }}
-                                />
-                              </div>
-                            )}
-                            {canClear && (
-                              <div className="flex items-center gap-0.5 shrink-0 ml-0.5">
-                                <HoldButton compact targetKey={key} onConfirm={() => clearRackSlot(key)} aria-label={`${tr('Fach leeren')} ${key}`} hint={tr('Nur bestätigen, wenn die Platte wirklich heraus ist. Das Fach gilt danach als frei.')} className={`hit text-xs hover:text-amber-300 ${isStuck || isOther ? 'text-red-500' : 'text-amber-500'}`}>✓</HoldButton>
-                              </div>
-                            )}
-                            {/* ▭ Leerplatte — nur ohne Magazin (mit Magazin kommt der
-                                Nachschub aus dem obersten Fach, nicht aus den Lagerfächern) */}
-                            {canMarkPlate && (
-                              <button onClick={() => toggleEmptyPlate(key)}
-                                title={hasPlate
-                                  ? tr('Hier liegt KEINE leere Platte mehr')
-                                  : tr('Hier liegt eine leere Platte — die Farm holt sie von hier und legt nichts darauf ab')}
-                                className={`hit text-xs shrink-0 ml-0.5 ${hasPlate
-                                  ? 'text-emerald-500 hover:text-emerald-300'
-                                  : 'text-surface-700 hover:text-emerald-400'}`}>▭</button>
-                            )}
-                            {canBlock && !hasPlate && (
-                              <button onClick={() => toggleSlotBlocked(key)} title={tr('Fach als belegt markieren — der Roboter legt hier nichts ab')}
-                                aria-label={tr('Fach als belegt markieren — der Roboter legt hier nichts ab')}
-                                className="hit text-surface-500 hover:text-surface-300 shrink-0 ml-0.5"><Icon name="lock" /></button>
-                            )}
-                            {isLocked && (
-                              <HoldButton compact targetKey={key} onConfirm={() => toggleSlotBlocked(key)}
-                                aria-label={`${tr('Fach wieder freigeben')} ${key}`}
-                                hint={tr('Nur bestätigen, wenn die Platte wirklich heraus ist. Das Fach gilt danach als frei.')}
-                                className="hit text-surface-500 hover:text-emerald-300 shrink-0 ml-0.5"><Icon name="unlock" /></HoldButton>
-                            )}
-                          </div>
-                        )
-                      })}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Ohne Magazin kann man sich zubauen: liegt in JEDEM freien Fach eine
-                leere Platte, bleibt kein Ziel für den fertigen Druck übrig. */}
-            {noMagazine && slots.length > 0 &&
-              !slots.some(([k, s]) => s.status === 'free' && !plateSlots.has(k)) && (
-              <p className="mt-2 px-2 py-1.5 rounded-lg bg-amber-950/30 border border-amber-800/60 text-[10px] text-amber-300">
-                {tr('⚠ In jedem freien Fach liegt eine leere Platte — es bleibt kein Fach für den fertigen Druck. Mindestens ein Fach freilassen (▭ abwählen).')}
-              </p>
-            )}
-
-            {/* Rack legend */}
-            {slots.length > 0 && (
-              <div className="flex items-center gap-3 mt-3 pt-2.5 border-t border-surface-700">
-                <span className="text-[10px] text-surface-700 flex items-center gap-1">
-                  <span className="dot dot-amber w-1.5 h-1.5" /> {tr('Fertig')}
-                </span>
-                <span className="text-[10px] text-surface-700 flex items-center gap-1">
-                  <span className="dot dot-blue w-1.5 h-1.5" /> {tr('Druckt')}
-                </span>
-                <span className="text-[10px] text-surface-700 flex items-center gap-1">
-                  <span className="dot dot-gray w-1.5 h-1.5 opacity-30" /> {tr('Leer')}
-                </span>
-                <span className="text-[10px] text-surface-700 flex items-center gap-1">
-                  <Icon name="lock" size={11} /> {tr('Belegt')}
-                </span>
-                {noMagazine && (
-                  <span className="text-[10px] text-surface-700 flex items-center gap-1">
-                    <span className="dot dot-green w-1.5 h-1.5 opacity-70" /> <Icon name="box" /> {tr('Leerplatte')}
-                  </span>
-                )}
-                <span className="flex-1 text-right text-[10px] text-surface-700 font-mono">
-                  {tr('{0} mm/Fach', slotH)}
-                </span>
-              </div>
-            )}
+            <RackBoard rackData={rackData} jobs={jobs} forecast={forecast} running={running} numbers={numbers}
+              onClear={clearRackSlot} onLock={toggleSlotBlocked} onPlate={toggleEmptyPlate} onMagazine={saveMagCount} />
           </div>
             </div>
           ),

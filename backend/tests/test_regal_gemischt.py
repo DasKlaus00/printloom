@@ -220,10 +220,10 @@ def test_magazin_ueber_den_faechern_gilt_je_regal(anlage):
 
 def test_bestand_nur_wo_ein_magazin_ist(anlage):
     rs.apply_config(anlage, {"magazine_counts": [3, 3, 3]})
-    assert anlage["magazine_counts"] == [3, 3, 0]
+    assert anlage["magazine_counts"] == [3, 0, 0]        # an Platz 2 steht kein Regal
     with pytest.raises(ValueError, match="kein Magazin"):
         rs.set_magazine_count(anlage, 3, 2)
-    assert rs.set_magazine_count(anlage, 1, 2) == [2, 3, 0]
+    assert rs.set_magazine_count(anlage, 1, 2) == [2, 0, 0]
 
 
 def test_einlegen_nach_reihenfolge_nur_im_kompakt_regal(anlage):
@@ -388,9 +388,12 @@ def test_fachabstand_gehoert_dem_regal(anlage):
 def test_uebersicht_zeigt_das_gewaehlte_regal(anlage):
     g = geo(anlage)
     eins, drei = cal.overview(g, 1), cal.overview(g, 3)
-    assert (eins["compact"], eins["slots"], eins["magazine_slot"]) == (False, 6, 7) and "path" not in eins
+    assert (eins["compact"], eins["slots"], eins["magazine_slot"]) == (False, 6, 7)
     assert (drei["compact"], drei["slots"], drei["magazine_slot"]) == (True, 23, 0) and drei["path"]
     assert [r["content"] for r in drei["racks"]] == ["both", "none", "empty"]
+    # Der Ablauf gilt am Kompakt-Regal, auch wenn gerade das Original-Regal gewählt ist.
+    assert eins["path"]["steps"] == drei["path"]["steps"] and eins["path"]["rest"] == drei["path"]["rest"]
+    assert [r["pitch"] for r in drei["racks"]][0] != drei["pitch"] == drei["racks"][2]["pitch"]
 
 
 def test_an_den_leeren_platz_faehrt_die_kalibrierung_nicht(anlage):

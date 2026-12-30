@@ -50,6 +50,7 @@ class Welt:
         self.push = []
         self.status_hook = None
         self.stoerung, self.verbunden = None, True
+        self.kompakt = set()                 # Regale ohne Magazin: Fach 7 ist dort ein gewöhnliches Fach
 
     def nein(self, text):
         self.verstoesse.append(f"{text} (nach {self.fahrten[-3:]})")
@@ -58,12 +59,12 @@ class Welt:
         self.fahrten.append(name)
         if name == "OTTOEJECT_HOME" and self.arm:
             self.nein(f"Referenzfahrt mit {self.arm} am Greifer")
-        m = re.match(r"Grab rack (\d+) slot (\d+)", name)
+        m = re.match(r"Grab (?:magazine )?rack (\d+) slot (\d+)", name)
         if m:
             r, f = m.groups()
             if self.arm:
                 self.nein(f"Griff mit {self.arm} am Greifer")
-            if int(f) == 7:
+            if int(f) == 7 and int(r) not in self.kompakt:
                 if self.magazin.get(int(r), 0) <= 0:
                     return self.nein(f"Griff ins leere Magazin R{r}")
                 self.magazin[int(r)] -= 1

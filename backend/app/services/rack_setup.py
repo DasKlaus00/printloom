@@ -22,28 +22,35 @@ def rebuilt_geometry(raw: dict | None, before: dict, after: dict) -> dict:
     g = motion.expand(motion.apply_rack_config(motion.merge_defaults(old), after))
     for r in motion.real_racks(g):
         height = rack_logic.slot_height_of(after, r)
-        new_kind = r not in known or kind[r] != rack_logic.is_compact(rack_logic.rack_cfg(after, r))
-        if not new_kind and height == rack_logic.slot_height_of(before, r):
-            continue
-        block = {**g["rack_geo"][str(r)], "slot_gap": round(height - motion.SLOT_Z_EXTRA, 2)}
+        compact = rack_logic.is_compact(rack_logic.rack_cfg(after, r))
+        new_kind = r not in known or kind[r] != compact
+        if not new_kind and (not compact or height == rack_logic.slot_height_of(before, r)):
+            continue        # Original: Fachhöhe (Platz) und Fahrweg sind zwei Werte
+        default = motion.DEFAULT_GEOMETRY["storage"]
+        # Kompakt: Die Fachhöhe IST der Fahrweg. Original: Vorgabe der Halterung bis zur Messung.
+        gap = round(height - motion.SLOT_Z_EXTRA, 2) if compact else float(default["slot_gap"])
+        block = {**g["rack_geo"][str(r)], "slot_gap": gap}
         if new_kind:
             # Fach 1 wechselt die Seite: Die alte Höhe wäre für ein Original-Regal die Decke.
-            block["first_z"] = float(motion.DEFAULT_GEOMETRY["storage"]["first_z_flat"])
+            block["first_z"] = float(default["first_z_flat"])
         g["rack_geo"][str(r)] = block
         g["calibrated"].pop(f"pitch:{r}", None)
     return g
 
 
-def rebuild(overrides: dict, geometry_path: str) -> dict:
+def rebuild(overrides: dict, geometry_path: str, num_racks=None) -> dict:
     """`overrides` ist der ganze neue Stand (leer = wieder alle gleich). → Regal-Daten.
     Beide Dateien oder keine. RackShrinkConflict bei belegten Fächern, ValueError bei Unsinn."""
     saved = None
     try:
         with rack_store.edit() as data:
             before = copy.deepcopy(data)
-            rack_store.apply_config(data, {"rack_overrides": overrides})
+            size = {} if num_racks is None else {"num_racks": num_racks}
+            rack_store.apply_config(data, {"rack_overrides": overrides, **size})
             raw = geometry_store.load_raw(geometry_path)
             g = rebuilt_geometry(raw, before, data)
+            if rack_logic.is_mixed(data) and rack_logic.any_compact(data) and motion.gripper_motion(g) != "magnet":
+                raise ValueError("Verschieden gebaute Regale gehen nur mit dem Magnet-Greifer")
             saved = raw, geometry_store.save(g, geometry_store.revision(raw), geometry_path)
     except Exception:
         # Hat inzwischen jemand anderes die Geometrie gespeichert, bleibt dessen Stand (Conflict).

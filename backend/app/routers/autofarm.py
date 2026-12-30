@@ -31,7 +31,7 @@ from app.services.timestamps import aware_iso, as_aware, as_aware_iso, now_iso
 from app.services.farm_history import read as _read_history, record as _record_duration
 from app.services.homing_3mf import build_homing_3mf as _build_homing_3mf
 from app.services.homing_3mf import homing_gcode_klipper as _homing_gcode_klipper
-from app.services import bed_check, crash_check, end_height, farm_help, print_file, printer_guard, rack_store, storage
+from app.services import bed_check, crash_check, end_height, farm_help, forecast, print_file, printer_guard, rack_store, storage
 from app.services import geometry_check as _geometry_check
 from app.services import ottoeject_motion as _motion
 from app.services import rack_logic as _rack_logic
@@ -6670,6 +6670,22 @@ async def get_status(light: bool = False):
         data.pop("log", None)
         data.pop("log_en", None)
     return data
+
+
+@router.get("/forecast")
+def get_forecast():
+    """Voraussichtliches Fach je Job der Warteschlange (services/forecast.py). Liest nur."""
+    data = storage.read_json_checked(rack_store.SLOTS_PATH, None, expect=dict)
+    if not isinstance(data, dict):
+        return {"jobs": [], "missing_plates": 0, "no_slot": 0}
+    rack_store._normalize(data)
+    # Steht die Farm, gilt beim nächsten Start die gespeicherte Strategie, nicht die des letzten Laufs.
+    saved = _dict_setting({**_DEFAULT_SETTINGS, **farm_settings.read()}, "error_strategy")
+    full = _estrat("no_slot") if _farm.get("running") else saved.get("no_slot") or _ERROR_DEFAULTS["no_slot"]
+    ready = bool(_farm.get("_plate_ready") or (_farm.get("arm") or {}).get("holding") == "empty"
+                 or _farm.get("bed") in ("plate", "printing") and _farm.get("running"))
+    return forecast.plan(data, _farm["jobs"], plate_ready=ready, limit_mm=end_limit_mm(_farm.get("_cycle")),
+                         full=full, height_of=_print_height)
 
 
 # ── P6: WebSocket-Live-Kanal ─────────────────────────────────

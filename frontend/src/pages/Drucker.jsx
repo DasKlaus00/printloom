@@ -22,6 +22,7 @@ import MoonrakerPrinterPanel from '../components/MoonrakerPrinterPanel'
 import FarmRail from '../components/FarmRail'
 import { isFarmPrinter } from '../services/farmPrinter'
 import Icon from '../components/Icon'
+import { rackOf as rackOwn, racksOf } from '../services/rackUtils'
 import DryRun from '../components/DryRun'
 import BusyButton from '../components/BusyButton'
 
@@ -975,6 +976,7 @@ function Drucker({ setCurrentPage, onReload } = {}) {
 
   const numRacks = +rackCfg.num_racks || 1
   const magazineSlot = +rackCfg.magazine_slot || 0
+  const own = (nr) => rackOwn(rackCfg, nr)      // verschieden gebaute Regale: Fächer und Magazin je Regal
   const yPullback = plate === '220' ? 30 : 5
   const rackList = useMemo(() => Array.from({ length: numRacks }, (_, i) => i + 1), [numRacks])
 
@@ -1564,15 +1566,15 @@ function Drucker({ setCurrentPage, onReload } = {}) {
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 pt-1">
         <p className="section-label">{tr('Regale')}</p>
         <span className="text-[10px] text-surface-600">
-          {tr('{0} Regale · {1} Fächer · Magazin-Fach {2} — Anzahl in Konfiguration → Allgemein → Regal-Konfiguration',
-              numRacks, rackCfg.slots_per_rack, magazineSlot || tr('keins'))}
+          {rackCfg.mixed ? tr('Verschieden gebaut, Aufbau im Setup-Assistenten, Schritt „Regal“') : <>{tr('{0} Regale · {1} Fächer · Magazin-Fach {2} — Anzahl in Konfiguration → Allgemein → Regal-Konfiguration',
+              numRacks, rackCfg.slots_per_rack, magazineSlot || tr('keins'))}</>}
         </span>
       </div>
       {rackList.map(nr => (
         <RackSection key={nr} nr={nr} geo={rackOf(nr)}
           open={openSec === `rack-${nr}`} onToggle={() => toggleSec(`rack-${nr}`)}
           onPatch={patch => patchRack(nr, patch)} printers={shownPrinters}
-          slots={rackCfg.slots_per_rack} magazineSlot={magazineSlot}
+          slots={own(nr).slots_per_rack} magazineSlot={+own(nr).magazine_slot || 0}
           magazineCount={Math.max(0, +(rackCfg.magazine_counts?.[nr - 1] ?? 0))}
           busy={armBusy} onTest={sendOp} onMagazine={() => grabFromMagazine(nr)}
           teachOn={teachOp === `rack-${nr}`}
@@ -1739,7 +1741,7 @@ function Drucker({ setCurrentPage, onReload } = {}) {
       </Section>
 
       {/* ── Dauerlauf: die eingestellte Geometrie unter Last ── */}
-      {rackCfg.rack_type === 'compact' ? (
+      {racksOf(rackCfg).some(r => r.compact) ? (
         <Section id="sec-stress" title={tr('Trockenlauf')} open={openSec === 'stress'} onToggle={() => toggleSec('stress')}>
           <DryRun setCurrentPage={setCurrentPage} />
         </Section>

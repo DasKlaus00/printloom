@@ -8,7 +8,7 @@ import { apiError } from '../services/apiError'
 import { printerState, finishStep } from '../services/printerState'
 import { amsClimate } from '../services/amsUtils'
 import { controlService, printerService, deviceSettingsService, klipperConfigService, rackManagerService } from '../services/api'
-import { isCompact } from '../services/rackUtils'
+import { racksOf } from '../services/rackUtils'
 import { grabFromMagazine } from '../services/magazineGrab'
 import { useLanguage, locale } from '../services/i18n'
 import HoldButton from '../components/HoldButton'
@@ -377,7 +377,8 @@ export default function Steuerung() {
     window.addEventListener('printloom:rackConfigSaved', loadRack)
     return () => window.removeEventListener('printloom:rackConfigSaved', loadRack)
   }, [loadRack])
-  const compact = isCompact(rack)
+  // Die Makros kennen nur Original-Regale: Steht irgendwo ein Kompakt-Regal, sperrt sie das Backend.
+  const compact = racksOf(rack).some(r => r.compact)
   const slotBlocked = busy || !rack
   const hasMagazine = (rack?.magazine_slot || 0) > 0
   const magazineEmpty = hasMagazine && !((rack?.magazine_counts?.[0] ?? 0) > 0)

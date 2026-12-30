@@ -12,7 +12,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { apiError } from '../services/apiError'
 import { calibrationService, controlService } from '../services/api'
 import { untilStill } from '../services/armStill'
-import { DOOR_POINTS, FLOW, PRINTER_POINTS, farSlot, farmOps, nextStep, signed, stagesOf, stepPoint } from '../services/calibrationFlow'
+import { compactRacks, DOOR_POINTS, FLOW, PRINTER_POINTS, farSlot, farmOps, nextStep, pitchGroups, rackSlots, realRacks,
+         signed, stagesOf, stepPoint } from '../services/calibrationFlow'
 import { useLanguage, trProblem } from '../services/i18n'
 import { usePageActive } from '../services/useAutoRefresh'
 import { CompactRackMeasure } from './CompactRack'
@@ -104,18 +105,25 @@ function Point({ title, text, value, done, estimated, active, onOpen, children }
   )
 }
 
-function SlotPicker({ data, rack, slot, onRack, onSlot, busy, tr }) {
+function SlotPicker({ data, rack, slot, onRack, onSlot, busy, tr, racks = realRacks(data) }) {
+  const own = rackSlots(data, rack)
+  const count = Math.max(own.slots, own.magazine)
+  const pickRack = (nr) => {
+    const next = rackSlots(data, nr)
+    onSlot(Math.min(slot, Math.max(next.slots, next.magazine)))   // ein Original-Regal hat weniger Fächer
+    onRack(nr)
+  }
   return (
     <div className="flex flex-wrap items-end gap-3">
-      {data.racks.length > 1 && (
+      {racks.length > 1 && (
         <GlideTabs label={tr('Regal')} value={rack} className={busy ? 'opacity-50 pointer-events-none' : ''}
-          options={data.racks.map(r => ({ id: r.nr, label: tr('Regal {0}', r.nr) }))} onChange={onRack} />
+          options={racks.map(r => ({ id: r.nr, label: tr('Regal {0}', r.nr) }))} onChange={pickRack} />
       )}
       <label className="block">
-        <span className="block text-[11px] text-surface-500">{data.compact ? tr('Fach (1 ist oben)') : tr('Fach (1 ist unten)')}</span>
+        <span className="block text-[11px] text-surface-500">{own.compact ? tr('Fach (1 ist oben)') : tr('Fach (1 ist unten)')}</span>
         <select value={slot} disabled={busy} onChange={e => onSlot(+e.target.value)} className="text-sm min-h-[44px]">
-          {Array.from({ length: Math.max(data.slots, data.magazine_slot || 0) }, (_, i) => i + 1).map(s => (
-            <option key={s} value={s}>{s === data.magazine_slot ? tr('{0} (Magazin)', s) : s}</option>
+          {Array.from({ length: count }, (_, i) => i + 1).map(s => (
+            <option key={s} value={s}>{s === own.magazine ? tr('{0} (Magazin)', s) : s}</option>
           ))}
         </select>
       </label>
@@ -188,6 +196,11 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
   }, [rack, slot, tr])
   useEffect(() => { if (active) load() }, [active, load])
   useEffect(() => { if (active) readPos() }, [active, readPos])
+  // Regal 1 kann „Kein Regal“ sein: dann das erste nehmen, das wirklich dasteht.
+  useEffect(() => {
+    const real = realRacks(data)
+    if (real.length && !real.some(r => r.nr === rack)) setRack(real[0].nr)
+  }, [data, rack])
 
   /* Alles, was den Arm bewegt oder speichert, läuft hier durch: eins nach dem anderen,
      erst fertig, wenn der Arm wirklich steht. */
@@ -247,9 +260,13 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
   const p = data.printers.find(x => x.id === pid)
   const stages = stagesOf(data, pid)
   const cur = stages.find(s => s.id === stage) || stages[0]
+  const real = realRacks(data)
   const goStage = (id) => {
     setStage(id); setMsg(null); setAt({ grab: -1, store: -1 })
-    setOpen(id === 'racks' ? `rack:${data.racks.find(r => !r.calibrated)?.nr ?? 1}`
+    // Diese Stufen fahren den Ablauf am Kompakt-Regal; ein gewähltes Original-Regal passt nicht.
+    const own = compactRacks(data)
+    if (FLOW[id] && !own.some(r => r.nr === rack)) { setRack(own[0].nr); setSlot(1) }
+    setOpen(id === 'racks' ? `rack:${real.find(r => !r.calibrated)?.nr ?? real[0]?.nr ?? 1}`
       : id === 'printer' ? 'eject' : id === 'door' ? 'door_open' : '')
   }
   const after = stages[stages.indexOf(cur) + 1]
@@ -320,7 +337,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
             ? tr('Lege eine leere Platte in das gewählte Fach. Dann Schritt für Schritt fahren; was du übernimmst, gilt für alle Regale und Fächer.')
             : tr('Am Greifer muss eine leere Platte hängen (am einfachsten direkt nach „Nehmen“), das gewählte Fach und das darunter sind leer. Was du übernimmst, gilt für alle Regale und Fächer.')}
         </p>
-        <SlotPicker data={data} rack={rack} slot={slot} busy={busy} tr={tr}
+        <SlotPicker data={data} rack={rack} slot={slot} busy={busy} tr={tr} racks={compactRacks(data)}
           onRack={r => { setRack(r); setAt(a => ({ ...a, [op]: -1 })) }} onSlot={s => { setSlot(s); setAt(a => ({ ...a, [op]: -1 })) }} />
         <p className="text-[12px] font-mono text-surface-500">{tr('Platte liegt in diesem Fach auf {0}', fmt(data.path.rest, ['z', 'y']))}</p>
         <ol className="space-y-1">
@@ -379,38 +396,44 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
     if (r) { saved(r); load() }
   }
 
+  const goal = (compact) => (compact
+    ? tr('Lege in jedes Regal eine leere Platte in Fach 1 (oben). Ziel: Der Greifer steckt ganz unter der Platte und berührt sie gerade eben von unten.')
+    : tr('Ziel: Der Greifer steckt in Fach 1 (unten) so tief und so hoch, wie er die Platte greift.'))
   const body = {
     racks: () => (
       <div className="space-y-3">
         <p className="text-[13px] text-surface-400">
-          {data.compact
-            ? tr('Lege in jedes Regal eine leere Platte in Fach 1 (oben). Ziel: Der Greifer steckt ganz unter der Platte und berührt sie gerade eben von unten.')
-            : tr('Ziel: Der Greifer steckt in Fach 1 (unten) so tief und so hoch, wie er die Platte greift.')}
+          {data.mixed
+            ? tr('Die Regale sind verschieden gebaut. Bei jedem steht dabei, wie der Greifer stehen soll.')
+            : goal(data.compact)}
         </p>
         <ol className="space-y-2">
-          {data.racks.map(r => (
+          {real.map(r => (
             <Point key={r.nr} title={tr('Regal {0}, Fach {1}', r.nr, r.slot)} done={!!r.calibrated} estimated={r.estimated}
               value={fmt(r.pos)} active={open === `rack:${r.nr}`} onOpen={() => setOpen(o => (o === `rack:${r.nr}` ? '' : `rack:${r.nr}`))}
-              text={tr('Davor fahren, seitlich ausrichten, dann mit kleinen Schritten hinein und die Höhe einstellen.')}>
+              text={`${data.mixed ? `${goal(r.compact)} ` : ''}${tr('Davor fahren, seitlich ausrichten, dann mit kleinen Schritten hinein und die Höhe einstellen.')}`}>
               {pointButtons({ key: 'rack', rack: r.nr, slot: r.slot }, {
                 inside: !r.estimated,
-                onDone: () => setOpen(data.racks.find(x => x.nr !== r.nr && !x.calibrated) ? `rack:${data.racks.find(x => x.nr !== r.nr && !x.calibrated).nr}` : 'pitch'),
+                onDone: () => { const more = real.find(x => x.nr !== r.nr && !x.calibrated); setOpen(more ? `rack:${more.nr}` : 'pitch:0') },
               })}
             </Point>
           ))}
-          <Point title={tr('Fachabstand')} value={tr('{0} mm von Fach zu Fach', data.pitch)} done={!!data.pitch_calibrated} active={open === 'pitch'}
-            onOpen={() => setOpen(o => (o === 'pitch' ? '' : 'pitch'))}
-            text={tr('Dasselbe an einem weit entfernten Fach, nur die Höhe zählt. Daraus rechnet Printloom den genauen Abstand für alle Regale.')}>
-            {(() => {
-              const r = data.racks.find(x => x.calibrated)
-              if (!r) return <p className="text-[13px] text-amber-300">{tr('Erst ein Regal einmessen.')}</p>
-              const s = farSlot(data, r.nr)
-              return <>
-                <p className="text-sm text-surface-200">{tr('Regal {0}, Fach {1}', r.nr, s)}</p>
-                {pointButtons({ key: 'pitch', rack: r.nr, slot: s }, { onDone: () => setOpen('') })}
-              </>
-            })()}
-          </Point>
+          {pitchGroups(data).map((g, n) => {
+            const id = `pitch:${n}`, far = g.nr && farSlot(data, g.nr)
+            return (
+              <Point key={id} title={g.racks ? tr('Fachabstand Regal {0}', g.racks.join(', ')) : tr('Fachabstand')}
+                value={tr('{0} mm von Fach zu Fach', g.pitch)} done={g.done} active={open === id}
+                onOpen={() => setOpen(o => (o === id ? '' : id))}
+                text={g.racks
+                  ? tr('Dasselbe an einem weit entfernten Fach, nur die Höhe zählt. Gilt für Regal {0}.', g.racks.join(', '))
+                  : tr('Dasselbe an einem weit entfernten Fach, nur die Höhe zählt. Daraus rechnet Printloom den genauen Abstand für alle Regale.')}>
+                {!g.nr ? <p className="text-[13px] text-amber-300">{tr('Erst ein Regal einmessen.')}</p> : <>
+                  <p className="text-sm text-surface-200">{tr('Regal {0}, Fach {1}', g.nr, far)}</p>
+                  {pointButtons({ key: 'pitch', rack: g.nr, slot: far }, { onDone: () => setOpen('') })}
+                </>}
+              </Point>
+            )
+          })}
         </ol>
       </div>
     ),
@@ -443,7 +466,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
         <div>
           <p className="section-label">{tr('Was die Farm benutzt')}</p>
           <p className="text-[13px] text-surface-400 mb-1">{tr('Eingeschaltet fährt die Farm mit deinen eingemessenen Werten, ausgeschaltet mit den Makros auf der OTTOeject. Erst einschalten, wenn der Test sauber lief.')}</p>
-          {data.compact && <p className="text-[13px] text-surface-300 py-1">✓ {tr('Kompakt-Regal: Holen und Ablegen fährt immer mit den Werten von hier.')}</p>}
+          {compactRacks(data).length > 0 && <p className="text-[13px] text-surface-300 py-1">✓ {tr('Kompakt-Regal: Holen und Ablegen fährt immer mit den Werten von hier.')}</p>}
           {farmOps(data, pid).map(o => (
             <label key={o.op} className="flex items-center justify-between gap-3 min-h-[48px] border-b border-surface-700 last:border-0 cursor-pointer">
               <span className="text-sm text-surface-200">{tr(o.title)}</span>
@@ -472,7 +495,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
               axes={[['x', 'X', r.pos.x], ['y', tr('Tiefe Y'), r.pos.y], ['z', tr('Höhe Z'), r.pos.z]]} />
             <FineRow label={tr('Nur Regal {0}, Fach {1}', rack, slot)} busy={busy} onNudge={go('slot')} note={tr('Abweichung nur für dieses eine Fach')}
               axes={[['y', tr('Tiefe Y'), signed(trim.y)], ['z', tr('Höhe Z'), signed(trim.z)]]} />
-            <FineRow label={tr('Fachabstand')} busy={busy} onNudge={go('pitch')} note={data.pitch_mixed ? tr('gilt für Regal {0} und Regale mit demselben Abstand', rack) : tr('gilt für alle Regale')} axes={[['z', 'mm', data.pitch]]} />
+            <FineRow label={tr('Fachabstand')} busy={busy} onNudge={go('pitch')} note={data.pitch_mixed || data.mixed ? tr('gilt für Regal {0} und Regale mit demselben Abstand', rack) : tr('gilt für alle Regale')} axes={[['z', 'mm', data.pitch]]} />
           </div>
           {v && (
             <div>
@@ -540,15 +563,16 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
             {classic ? '▾' : '▸'} {tr('Klassisch: das frühere Einmessen')}
           </button>
           {classic && <>
-            {data.compact && (
+            {data.path && (
               <div className="space-y-1">
                 <GlideTabs label={tr('Ablauf am Kompakt-Regal')} value={data.path.on ? 'neu' : 'alt'} onChange={v => switchPath(v === 'neu')}
                   options={[{ id: 'neu', label: tr('Eingelernter Ablauf') }, { id: 'alt', label: tr('Klassischer Ablauf') }]} />
                 <p className="text-[13px] text-surface-500">{tr('Beide bleiben gespeichert, du kannst jederzeit wechseln.')}</p>
               </div>
             )}
-            {data.compact && <CompactRackMeasure />}
-            <FirstCalibration numRacks={data.racks.length} magazineSlot={data.magazine_slot} withRacks={!data.compact} />
+            {data.compact && !data.mixed && <CompactRackMeasure />}
+            {data.mixed && <p className="text-[13px] text-surface-400">{tr('Verschieden gebaute Regale misst du oben unter „Regale“ ein. Das frühere Einmessen kennt nur gleiche Regale.')}</p>}
+            <FirstCalibration numRacks={data.racks.length} magazineSlot={data.magazine_slot} withRacks={!data.compact && !data.mixed} />
           </>}
           {setCurrentPage && (
             <button type="button" className="hit text-sm text-blue-400" onClick={() => setCurrentPage('drucker')}>{tr('Alle Werte als Zahlen: Drucker & Regale →')}</button>

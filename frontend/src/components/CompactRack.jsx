@@ -195,7 +195,7 @@ export function CompactRackPlan({ onSaved, onBack }) {
 }
 
 /* Warnung, wenn der Z-Weg des Arms nicht für alle Fächer reicht (eine Stelle für den Text). */
-function ReachText({ reach, spr, pitch, tr }) {
+export function ReachText({ reach, spr, pitch, tr }) {
   return tr('Der Arm fährt in Z nur bis {0} mm. {1} Fächer à {2} mm brauchen samt Hub und Absenken {3} mm — erreichbar sind höchstens {4} Fächer je Regal. Tiefere Fächer kann die Farm nicht anfahren.',
             reach.zmax, spr, pitch, reach.need, reach.maxSlots)
 }
