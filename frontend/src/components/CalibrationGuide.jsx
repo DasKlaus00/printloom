@@ -9,11 +9,12 @@
    Reihenfolge und Fortschritt: services/calibrationFlow.js. Das frühere Einmessen liegt
    unverändert unter „Klassisch“ am Ende der Seite. */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { apiError } from '../services/apiError'
+import { apiDetail, apiError } from '../services/apiError'
 import { calibrationService, controlService } from '../services/api'
 import { untilStill } from '../services/armStill'
 import { compactRacks, DOOR_POINTS, FLOW, PRINTER_POINTS, farSlot, farmOps, nextStep, pitchGroups, quickStops, rackSlots, realRacks,
          signed, stagesOf, stepPoint } from '../services/calibrationFlow'
+import { MAX_DELTA, addTip, draftDelta, payload, shown } from '../services/fineDraft'
 import { useLanguage, trProblem } from '../services/i18n'
 import { usePageActive } from '../services/useAutoRefresh'
 import { CompactRackMeasure } from './CompactRack'
@@ -133,9 +134,10 @@ function SlotPicker({ data, rack, slot, onRack, onSlot, busy, tr, racks = realRa
 }
 
 /* ── Feinjustieren: gespeicherte Werte in kleinen Schritten ─────
-   axes: [Achse, Name, Wert, flip]. flip = die Zahl ist ein Abstand zum Fach und wird kleiner,
-   wenn der Arm weiter vorfährt; „+“ soll trotzdem die Zahl erhöhen. */
-function FineRow({ label, value, axes, onNudge, busy, note }) {
+   axes: [Achse, Name, Wert, flip, mitVorzeichen]. flip = die Zahl ist ein Abstand zum Fach und
+   wird kleiner, wenn der Arm weiter vorfährt; „+“ soll trotzdem die Zahl erhöhen.
+   `draft(achse)` = gesammelte, noch nicht gespeicherte Tipps. */
+function FineRow({ label, value, axes, onNudge, draft, busy, note }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 border-b border-surface-700 last:border-0">
       <div className="flex-1 min-w-[11rem]">
@@ -143,17 +145,22 @@ function FineRow({ label, value, axes, onNudge, busy, note }) {
         {note && <p className="text-[11px] text-surface-500">{note}</p>}
       </div>
       <div className="flex flex-wrap gap-3">
-        {axes.map(([axis, name, val, flip]) => (
-          <div key={axis} className="flex items-center gap-1">
-            <button type="button" disabled={busy || value === null} onClick={() => onNudge(axis, flip ? 1 : -1)}
-              aria-label={`${label}, ${name} −`} className="btn btn-secondary btn-sm w-11 min-h-[44px]">−</button>
-            <span className="font-mono text-sm text-center w-20 text-surface-100">
-              <span className="block text-[11px] text-surface-500">{name}</span>{val ?? '—'}
-            </span>
-            <button type="button" disabled={busy || value === null} onClick={() => onNudge(axis, flip ? -1 : 1)}
-              aria-label={`${label}, ${name} +`} className="btn btn-secondary btn-sm w-11 min-h-[44px]">+</button>
-          </div>
-        ))}
+        {axes.map(([axis, name, val, flip, sign]) => {
+          const d = draft(axis)
+          const v = shown(val, d, flip)
+          const tip = (dir) => onNudge(axis, dir, `${label}, ${name}`)
+          return (
+            <div key={axis} className="flex items-center gap-1">
+              <button type="button" disabled={busy || value === null} onClick={() => tip(flip ? 1 : -1)}
+                aria-label={`${label}, ${name} −`} className="btn btn-secondary btn-sm w-11 min-h-[44px]">−</button>
+              <span className={`font-mono text-sm text-center w-20 ${d ? 'text-amber-300 font-semibold' : 'text-surface-100'}`}>
+                <span className="block text-[11px] font-normal text-surface-500">{name}</span>{v == null ? '—' : sign ? signed(v) : v}
+              </span>
+              <button type="button" disabled={busy || value === null} onClick={() => tip(flip ? -1 : 1)}
+                aria-label={`${label}, ${name} +`} className="btn btn-secondary btn-sm w-11 min-h-[44px]">+</button>
+            </div>
+          )
+        })}
       </div>
     </div>
   )
@@ -176,6 +183,11 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
   const [msg, setMsg] = useState(null)                      // { text, err }
   const [classic, setClassic] = useState(false)
   const [tour, setTour] = useState(null)                    // Schnelltest: { n, of, stop, moving, ended }
+  const [drafts, setDrafts] = useState([])                  // Feinjustierung, noch nicht gespeichert
+  const [loadedAt, setLoadedAt] = useState(null)
+  const [failed, setFailed] = useState(null)                // { n, text } nach einem Ladefehler
+  const loadNr = useRef(0)                                  // überholte Antworten verwerfen
+  const posNr = useRef(0)
   const halt = useRef(false)
   const alive = useRef(true)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
@@ -183,24 +195,56 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
   useEffect(() => { if (!active) halt.current = true }, [active])
 
   const say = (text, err = false) => alive.current && setMsg({ text, err })
-  const readPos = useCallback(async () => {
+  // `loud`: ausdrücklich verlangt. Sonst überschreibt ein Lesefehler keine Erfolgsmeldung.
+  const readPos = useCallback(async (loud = false) => {
+    const nr = ++posNr.current
     try {
       const r = await controlService.getKlipperPosition()
-      if (alive.current) setPos(r.data)
+      if (alive.current && nr === posNr.current) setPos(r.data)
       return r.data
     } catch (e) {
-      if (alive.current) { setPos(null); setMsg({ text: apiError(e, tr('Position nicht lesbar')), err: true }) }
+      if (alive.current && nr === posNr.current) {
+        setPos(null)
+        const err = { text: apiError(e, tr('Position nicht lesbar')), err: true }
+        setMsg(m => (!loud && m && !m.err ? m : err))
+      }
       return null
     }
   }, [tr])
   const load = useCallback(async () => {
+    const nr = ++loadNr.current
     try {
       const r = await calibrationService.get({ rack, slot })
-      if (alive.current) setData(r.data)
-    } catch (e) { if (alive.current) setMsg({ text: apiError(e, tr('Geometrie nicht lesbar')), err: true }) }
+      if (!alive.current || nr !== loadNr.current) return
+      setData(r.data); setLoadedAt(new Date()); setFailed(null)
+    } catch (e) {
+      if (alive.current && nr === loadNr.current) {
+        setFailed(f => ({ n: (f?.n || 0) + 1, text: apiError(e, tr('Geometrie nicht lesbar')) }))
+      }
+    }
   }, [rack, slot, tr])
   useEffect(() => { if (active) load() }, [active, load])
   useEffect(() => { if (active) readPos() }, [active, readPos])
+  useEffect(() => {
+    if (!active || !failed) return
+    const t = setTimeout(load, 3000)
+    return () => clearTimeout(t)
+  }, [active, failed, load])
+  // Drucker-Tab, Setup oder das klassische Einmessen haben gespeichert. Versteckt lädt die
+  // Seite ohnehin beim nächsten Hinsehen.
+  useEffect(() => {
+    if (!active) return
+    const on = (e) => { if (e.detail?.source !== 'kalibrierung') load() }
+    window.addEventListener('printloom:geometrySaved', on)
+    return () => window.removeEventListener('printloom:geometrySaved', on)
+  }, [active, load])
+  const dirty = drafts.length > 0
+  useEffect(() => {
+    if (!dirty) return
+    const on = (e) => { e.preventDefault(); e.returnValue = '' }
+    window.addEventListener('beforeunload', on)
+    return () => window.removeEventListener('beforeunload', on)
+  }, [dirty])
   // Regal 1 kann „Kein Regal“ sein: dann das erste nehmen, das wirklich dasteht.
   useEffect(() => {
     const real = realRacks(data)
@@ -219,8 +263,8 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
         await untilStill(controlService.getKlipperPosition, () => alive.current)
       }
       if (!alive.current) return false
-      await readPos()
       say(typeof okText === 'function' ? okText(r?.data) : okText)
+      readPos()                        // im Hintergrund: Die Tasten sollen nicht darauf warten
       return r?.data || true
     } catch (e) {
       say(apiError(e, tr('Bewegung abgelehnt')), true)
@@ -234,7 +278,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
     setData(d)
     load()      // die Antwort gilt für den gemessenen Punkt, die Anzeige für das gewählte Fach
     // Andere offene Seiten (Drucker-Tab) sollen den neuen Stand holen.
-    window.dispatchEvent(new CustomEvent('printloom:geometrySaved', { detail: { revision: d.revision, source: 'kalibrierung' } }))
+    window.dispatchEvent(new CustomEvent('printloom:geometrySaved', { detail: { revision: d.geometry_revision, source: 'kalibrierung' } }))
   }
 
   const jog = (axis, dir) => act(() => controlService.jog(axis, dir * step, undefined, stage === 'store' || (stage === 'grab' && at.grab >= 4)),
@@ -256,13 +300,31 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
     if (r) saved(r)
     return r
   }
-  const nudge = async (body) => {
-    const r = await act(() => calibrationService.nudge({ ...body, delta: body.delta * fine }),
-      d => tr('✓ Gespeichert: {0}', fmt(d.saved.pos)))
-    if (r) saved(r)
+  const save = async () => {
+    if (busy || !drafts.length) return
+    setBusy(true); setMsg(null)
+    try {
+      const r = await calibrationService.nudgeAll({ revision: data.revision, changes: payload(drafts) })
+      if (!alive.current) return
+      setDrafts([]); saved(r.data)
+      say(tr('✓ Änderungen gespeichert. Dorthin fährt der Arm ab jetzt.'))
+    } catch (e) {
+      const at = drafts[apiDetail(e)?.index]
+      say(at ? tr('Nichts gespeichert. {0}: {1}', at.label, apiError(e)) : apiError(e, tr('Speichern fehlgeschlagen')), true)
+      if (e?.response?.status === 409) load()      // meist ein neuer Stand: zeigen, Entwürfe bleiben
+    } finally { if (alive.current) setBusy(false) }
   }
 
-  if (!data) return <p className="text-sm text-surface-500">{msg?.text || tr('Lade…')}</p>
+  const reload = <button type="button" className="btn btn-ghost btn-sm min-h-[44px]" onClick={() => load()}>{tr('Neu laden')}</button>
+  const loadError = failed && <p className="text-red-300">{tr('Laden fehlgeschlagen, neuer Versuch folgt: {0}', failed.text)}</p>
+  if (!data) {
+    return (
+      <div role="status" className="space-y-2 text-sm text-surface-500">
+        {loadError || <p>{tr('Lade…')}</p>}
+        {reload}
+      </div>
+    )
+  }
 
   const pid = data.printers.find(p => p.id === printer)?.id || data.printers[0]?.id || ''
   const p = data.printers.find(x => x.id === pid)
@@ -281,6 +343,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
   const jogAxes = cur.id === 'grab' || cur.id === 'store'
     ? (FLOW[cur.id][Math.max(0, at[cur.id])]?.axes || ['x', 'y', 'z']) : ['x', 'y', 'z']
 
+  const teachLocked = <p className="basis-full text-[12px] text-amber-300">{tr('Erst speichern oder verwerfen, dann übernehmen.')}</p>
   const pointButtons = (body, { inside = true, onDone } = {}) => (
     <div className="flex flex-wrap gap-2">
       <HoldButton short disabled={busy} targetKey={`goto:${JSON.stringify(body)}`} onConfirm={() => goto(body)}
@@ -289,8 +352,9 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
         <HoldButton short disabled={busy} targetKey={`in:${JSON.stringify(body)}`} onConfirm={() => goto({ ...body, inside: true })}
           hint={tr('Fährt bis auf den gespeicherten Punkt. Nur, wenn er schon ungefähr stimmt.')}>{tr('Ganz hineinfahren')}</HoldButton>
       )}
-      <button type="button" disabled={busy || !pos} className="btn btn-primary btn-sm min-h-[44px]"
+      <button type="button" disabled={busy || !pos || dirty} className="btn btn-primary btn-sm min-h-[44px]"
         onClick={async () => { if (await teach(body)) onDone?.() }}>{tr('2. Position übernehmen')}</button>
+      {dirty && teachLocked}
     </div>
   )
 
@@ -372,7 +436,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
               hint={tr(FLOW[op][next].text)}>{tr('Fahren: {0}', tr(FLOW[op][next].title))}</HoldButton>
           )}
           {def?.key && (
-            <button type="button" disabled={busy || !pos} className={`btn min-h-[44px] ${mustTeach ? 'btn-primary' : 'btn-secondary'}`}
+            <button type="button" disabled={busy || !pos || dirty} className={`btn min-h-[44px] ${mustTeach ? 'btn-primary' : 'btn-secondary'}`}
               onClick={() => teach({ key: def.key, rack, slot })}>{tr('Position übernehmen')}</button>
           )}
           {i > 0 && !mustTeach && (
@@ -380,6 +444,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
               hint={tr('Fährt noch einmal auf den gespeicherten Punkt dieses Schritts.')}>{tr('Schritt wiederholen')}</HoldButton>
           )}
           {i >= 0 && <button type="button" disabled={busy} className="btn btn-ghost btn-sm min-h-[44px]" onClick={() => setAt(a => ({ ...a, [op]: -1 }))}>{tr('Von vorn')}</button>}
+          {def?.key && dirty && teachLocked}
         </div>
       </div>
     )
@@ -540,30 +605,43 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
       const r = data.racks.find(x => x.nr === rack) || data.racks[0]
       const trim = data.slot_trim[`${rack}-${slot}`] || { y: 0, z: 0 }
       const v = data.path?.values
-      const go = (key, extra = {}) => (axis, dir) => nudge({ key, axis, delta: dir, rack, slot, ...extra })
+      // Die Ablaufwerte gelten für alle Kompakt-Regale; geprüft werden sie an einem davon.
+      const own = compactRacks(data)
+      const pathRack = own.some(x => x.nr === rack) ? rack : own[0]?.nr ?? rack
+      const at = (key, extra) => ({ key, rack, slot, printer: '', ...extra })
+      const onPath = { rack: pathRack, slot: Math.min(slot, rackSlots(data, pathRack).slots) }
+      const fineProps = (key, extra) => ({
+        busy,
+        draft: (axis) => draftDelta(drafts, data, { ...at(key, extra), axis }),
+        onNudge: (axis, dir, label) => {
+          const res = addTip(drafts, data, { ...at(key, extra), axis, delta: dir * fine, label })
+          if (res.tooBig) { say(tr('Höchstens {0} mm je Wert auf einmal. Erst speichern.', MAX_DELTA), true); return }
+          setDrafts(res.drafts); setMsg(null)
+        },
+      })
       return (
         <div className="space-y-4">
-          <p className="text-[13px] text-surface-400">{tr('Jeder Tipp verschiebt den gespeicherten Wert, der Arm bewegt sich dabei nicht. Danach unter „Testen“ prüfen.')}</p>
+          <p className="text-[13px] text-surface-400">{tr('Tipps werden gesammelt und erst mit „Speichern“ übernommen, der Arm bewegt sich dabei nicht. Danach unter „Testen“ prüfen.')}</p>
           <GlideTabs label={tr('Schrittweite in mm')} value={fine} onChange={setFine} options={FINE_MM.map(s => ({ id: s, label: `${s} mm` }))} />
           <SlotPicker data={data} rack={rack} slot={slot} onRack={setRack} onSlot={setSlot} busy={busy} tr={tr} />
           <div>
-            <FineRow label={tr('Ganzes Regal {0}', rack)} busy={busy} onNudge={go('rack')}
+            <FineRow label={tr('Ganzes Regal {0}', rack)} {...fineProps('rack', { slot: 1 })}
               axes={[['x', 'X', r.pos.x], ['y', tr('Tiefe Y'), r.pos.y], ['z', tr('Höhe Z'), r.pos.z]]} />
-            <FineRow label={tr('Nur Regal {0}, Fach {1}', rack, slot)} busy={busy} onNudge={go('slot')} note={tr('Abweichung nur für dieses eine Fach')}
-              axes={[['y', tr('Tiefe Y'), signed(trim.y)], ['z', tr('Höhe Z'), signed(trim.z)]]} />
-            <FineRow label={tr('Fachabstand')} busy={busy} onNudge={go('pitch')} note={data.pitch_mixed || data.mixed ? tr('gilt für Regal {0} und Regale mit demselben Abstand', rack) : tr('gilt für alle Regale')} axes={[['z', 'mm', data.pitch]]} />
+            <FineRow label={tr('Nur Regal {0}, Fach {1}', rack, slot)} {...fineProps('slot')} note={tr('Abweichung nur für dieses eine Fach')}
+              axes={[['y', tr('Tiefe Y'), trim.y, false, true], ['z', tr('Höhe Z'), trim.z, false, true]]} />
+            <FineRow label={tr('Fachabstand')} {...fineProps('pitch', { slot: 1 })} note={data.pitch_mixed || data.mixed ? tr('gilt für Regal {0} und Regale mit demselben Abstand', rack) : tr('gilt für alle Regale')} axes={[['z', 'mm', data.pitch]]} />
           </div>
           {v && (
             <div>
               <p className="section-label">{tr('Ablauf, für alle Regale')}</p>
               <p className="text-[11px] text-surface-500">{tr('Höhen gerechnet von der aufliegenden Platte')}</p>
-              <FineRow label={tr('Nehmen: darunter hinein')} busy={busy} onNudge={go('grab_in')} axes={[['z', 'Z', signed(-v.grab_below)]]} />
-              <FineRow label={tr('Nehmen: herausziehen')} busy={busy} onNudge={go('grab_lift')} axes={[['z', 'Z', signed(v.grab_out)]]} />
-              <FineRow label={tr('Ablegen: vorfahren, bis sie aufliegt')} value={data.path.entry === null ? null : undefined} busy={busy} onNudge={go('store_entry')}
-                axes={[['y', tr('vor dem Fach'), data.path.entry, true], ['z', 'Z', signed(v.store_high)]]} />
-              <FineRow label={tr('Ablegen: hineinschieben')} value={data.path.entry === null ? null : undefined} busy={busy} onNudge={go('store_level')} axes={[['z', 'Z', signed(v.store_in)]]} />
-              <FineRow label={tr('Ablegen: wie weit hinein')} value={data.path.entry === null ? null : undefined} busy={busy} onNudge={go('store_push')} axes={[['y', tr('fehlt bis ganz drin'), v.store_back, true]]} />
-              <FineRow label={tr('Ablegen: nach unten lösen')} value={data.path.entry === null ? null : undefined} busy={busy} onNudge={go('store_release')} axes={[['z', 'Z', signed(-v.store_release)]]} />
+              <FineRow label={tr('Nehmen: darunter hinein')} {...fineProps('grab_in', onPath)} axes={[['z', 'Z', -v.grab_below, false, true]]} />
+              <FineRow label={tr('Nehmen: herausziehen')} {...fineProps('grab_lift', onPath)} axes={[['z', 'Z', v.grab_out, false, true]]} />
+              <FineRow label={tr('Ablegen: vorfahren, bis sie aufliegt')} value={data.path.entry === null ? null : undefined} {...fineProps('store_entry', onPath)}
+                axes={[['y', tr('vor dem Fach'), data.path.entry, true], ['z', 'Z', v.store_high, false, true]]} />
+              <FineRow label={tr('Ablegen: hineinschieben')} value={data.path.entry === null ? null : undefined} {...fineProps('store_level', onPath)} axes={[['z', 'Z', v.store_in, false, true]]} />
+              <FineRow label={tr('Ablegen: wie weit hinein')} value={data.path.entry === null ? null : undefined} {...fineProps('store_push', onPath)} axes={[['y', tr('fehlt bis ganz drin'), v.store_back, true]]} />
+              <FineRow label={tr('Ablegen: nach unten lösen')} value={data.path.entry === null ? null : undefined} {...fineProps('store_release', onPath)} axes={[['z', 'Z', -v.store_release, false, true]]} />
             </div>
           )}
           <div>
@@ -571,7 +649,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
             {printerPicker}
             {[...PRINTER_POINTS, ...(p?.enclosed && p?.door ? DOOR_POINTS : [])].map(pt => {
               const q = p?.points?.[pt.key]?.pos
-              return q && <FineRow key={pt.key} label={tr(pt.title)} busy={busy} onNudge={go(pt.key, { printer: pid })}
+              return q && <FineRow key={pt.key} label={tr(pt.title)} {...fineProps(pt.key, { printer: pid })}
                 axes={['x', 'y', 'z'].map(a => [a, a.toUpperCase(), q[a]])} />
             })}
           </div>
@@ -592,8 +670,31 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
         ))}
       </nav>
 
-      <div role="status" aria-live="polite" className={`sticky top-0 z-10 rounded border px-3 py-2 text-[13px] min-h-[44px] flex items-center ${msg?.err ? 'border-red-700 bg-red-950 text-red-300' : msg ? 'border-emerald-700 bg-emerald-950 text-emerald-300' : 'border-surface-700 bg-surface-950 text-surface-500'}`}>
-        {msg?.text || (busy ? tr('Arbeite …') : tr('Bereit. Beim Einmessen immer daneben stehen.'))}
+      <div className="sticky top-0 z-10 space-y-1">
+        <div role="status" aria-live="polite" className={`rounded border px-3 py-2 text-[13px] min-h-[44px] flex items-center ${msg?.err ? 'border-red-700 bg-red-950 text-red-300' : msg ? 'border-emerald-700 bg-emerald-950 text-emerald-300' : 'border-surface-700 bg-surface-950 text-surface-500'}`}>
+          {msg?.text || (busy ? tr('Arbeite …') : tr('Bereit. Beim Einmessen immer daneben stehen.'))}
+        </div>
+        <div className={`rounded border px-3 py-1 text-[13px] flex flex-wrap items-center gap-x-3 gap-y-1 ${dirty ? 'border-amber-700 bg-amber-950' : 'border-surface-700 bg-surface-950'}`}>
+          <div role="status" className="flex-1 min-w-[12rem]">
+            {dirty && (
+              <p className="text-amber-300 font-semibold">{drafts.length === 1
+                ? tr('1 Änderung nicht gespeichert – der Arm fährt noch die gespeicherten Werte')
+                : tr('{0} Änderungen nicht gespeichert – der Arm fährt noch die gespeicherten Werte', drafts.length)}</p>
+            )}
+            {loadError}
+            {/* 24-Stunden-Zeit, in jeder Sprache gleich lesbar */}
+            {loadedAt && <p className="text-surface-500">{tr('Geladen {0}', loadedAt.toLocaleTimeString('de-DE'))}</p>}
+          </div>
+          {reload}
+          {dirty && (
+            <div className="flex flex-wrap gap-2">
+              <HoldButton short disabled={busy} targetKey="speichern" onConfirm={save} className="btn btn-primary btn-sm min-h-[44px]"
+                hint={tr('Überschreibt die gespeicherten Werte. Der Arm bewegt sich dabei nicht.')}>{tr('Speichern')}</HoldButton>
+              <HoldButton short disabled={busy} targetKey="verwerfen" onConfirm={() => { setDrafts([]); setMsg(null) }}
+                hint={tr('Die nicht gespeicherten Änderungen gehen verloren.')}>{tr('Verwerfen')}</HoldButton>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Über allen Stufen: Solange eine Platte am Greifer sein kann, lehnt der Server Fahrten überall ab. */}
@@ -617,7 +718,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
         </section>
         <div className="lg:sticky lg:top-16">
           {cur.id !== 'fine' && (
-            <JogPanel pos={pos} step={step} setStep={setStep} busy={busy} onJog={jog} onHome={home} onRetract={retract} onRead={readPos} axes={jogAxes} tr={tr} />
+            <JogPanel pos={pos} step={step} setStep={setStep} busy={busy} onJog={jog} onHome={home} onRetract={retract} onRead={() => readPos(true)} axes={jogAxes} tr={tr} />
           )}
         </div>
       </div>

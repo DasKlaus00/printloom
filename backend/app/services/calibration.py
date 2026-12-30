@@ -207,19 +207,23 @@ def pitch_mixed(g: dict) -> bool:
     return len({_r(pitch_of(g, r)) for r in motion.real_racks(g)}) > 1
 
 
-def _set_pitch(g: dict, p: float, rack: int) -> None:
+def _set_pitch(g: dict, p: float, rack: int, group_of: dict | None = None) -> None:
     """Neuer Fachabstand für alle Regale mit demselben Abstand wie `rack`; ein anders
     gebautes Regal behält seinen. Das Fach, an dem ein Regal gemessen wurde,
-    behält seine Höhe — verschoben wird der Rest."""
+    behält seine Höhe — verschoben wird der Rest.
+
+    `group_of`: Stand, nach dem „derselbe Abstand“ bestimmt wird. Beim gesammelten Speichern
+    der Stand davor, sonst zöge ein gerade angeglichenes Regal bei der nächsten Änderung mit."""
+    group_of = group_of or g
     lo, hi = (8.0, 60.0) if _compact(g, rack) else (motion.SLOT_Z_EXTRA + 1.0, 200.0)
     if not lo <= p <= hi:
         raise CalibrationError(problem(
             "pitch_implausible", "error",
             "Daraus ergäbe sich ein Fachabstand von {0} mm, das kann nicht stimmen. Erst das "
             "Regal einmessen, dann ein weit entferntes Fach desselben Regals.", [f"{p:.1f}"]))
-    p, was, mixed = _r(p), _r(pitch_of(g, rack)), pitch_mixed(g)
+    p, was, mixed = _r(p), _r(pitch_of(group_of, rack)), pitch_mixed(group_of)
     for r in motion.rack_numbers(g):
-        if _r(pitch_of(g, r)) != was or _compact(g, r) != _compact(g, rack):
+        if _r(pitch_of(group_of, r)) != was or _compact(g, r) != _compact(g, rack):
             continue
         b, ref = motion.rack_block(g, r), _ref_slot(g, r)
         first = b["first_z"] + _sign(g, r) * (ref - 1) * (pitch_of(g, r) - p)
@@ -365,13 +369,13 @@ def teach(g: dict, key: str, pos: dict, rack: int = 1, slot: int = 1, printer: s
 
 
 def nudge(g: dict, key: str, axis: str, delta: float, rack: int = 1, slot: int = 1,
-          printer: str = "") -> dict:
+          printer: str = "", group_of: dict | None = None) -> dict:
     """Feinjustierung: gespeicherten Punkt um `delta` verschieben, ohne dass der Arm dort
     steht. Rechnet über denselben Weg wie `teach`."""
     if key == "pitch":
         g = deepcopy(g)
         g["calibrated"] = dict(g.get("calibrated") or {})
-        _set_pitch(g, pitch_of(g, rack) + delta, rack)
+        _set_pitch(g, pitch_of(g, rack) + delta, rack, group_of)
         return g
     check_printer(g, printer)
     if key not in PRINTER_POINTS:
@@ -608,8 +612,9 @@ def overview(g: dict, rack: int = 1, slot: int = 1) -> dict:
         racks.append({"nr": r, "slot": ref, "calibrated": done.get(f"rack:{r}"),
                       "estimated": _needs_teach(g, r, ref),
                       "pos": target(g, "rack", r, ref), "first": target(g, "rack", r, 1),
+                      "pitch": _r(pitch_of(g, r)),
                       **({"compact": _compact(g, r), "slots": _slots(g, r), "content": motion.content_of(g, r),
-                          "pitch": _r(pitch_of(g, r)), "pitch_calibrated": done.get(mark(g, "pitch", r)),
+                          "pitch_calibrated": done.get(mark(g, "pitch", r)),
                           "magazine_slot": motion.magazine_slot(motion.for_rack(g, r))} if mixed else {})})
     printers = []
     for pb in motion.printer_list(g):

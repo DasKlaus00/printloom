@@ -42,11 +42,25 @@ def _where(request: dict) -> dict:
             "printer": str(request.get("printer") or "")}
 
 
+def _file_revision() -> str:
+    return geometry_store.revision(geometry_store.load_raw(control.GEOMETRY_PATH))
+
+
+def _revision(g: dict) -> str:
+    """Stand, auf dem die Werte der Seite beruhen: Geometrie-Datei UND was die Regal-Datei
+    zum Rechnen beiträgt. Die Magazin-Zähler zählt die Farm laufend, sie verschieben
+    keinen eingemessenen Wert."""
+    return storage.etag([_file_revision(), {k: v for k, v in g.items() if k != "magazine_counts"}])
+
+
 def _overview(rack: int = 1, slot: int = 1) -> dict:
     from app.routers import autofarm
+    g = control._load_geometry()
     return {"success": True, "hand_plate": bool(autofarm._farm.get("_hand_plate")),
-            "revision": geometry_store.revision(geometry_store.load_raw(control.GEOMETRY_PATH)),
-            **cal.overview(control._load_geometry(), rack, slot)}
+            "revision": _revision(g),
+            # der Drucker-Tab vergleicht mit dem Stand der Datei
+            "geometry_revision": _file_revision(),
+            **cal.overview(g, rack, slot)}
 
 
 def _store(change, merken: dict | None = None) -> dict:
@@ -252,9 +266,11 @@ async def teach(request: dict, db: Session = Depends(get_db)):
     return _apply(lambda g: cal.teach(g, key, pos, **w), key, w, {"arm": pos})
 
 
-@router.post("/nudge")
-async def nudge(request: dict):
-    """Gespeicherten Punkt ohne Armfahrt verschieben. Body: {key, axis, delta, rack?, slot?}"""
+NUDGE_ALL_MAX = 100      # so viele verschiedene Werte verstellt niemand in einem Durchgang
+
+
+def _nudge_input(request: dict) -> tuple[str, str, float, dict]:
+    """Eine Verschiebung prüfen, einzeln wie gesammelt → (key, axis, delta, wo)."""
     key, w = str(request.get("key") or ""), _where(request)
     axis = str(request.get("axis") or "").lower()
     try:
@@ -263,8 +279,65 @@ async def nudge(request: dict):
         raise HTTPException(400, "Kein gültiger Weg (delta)")
     if axis not in ("x", "y", "z") or not math.isfinite(delta) or not 0 < abs(delta) <= 10:
         raise HTTPException(400, "Kein gültiger Weg (delta)")
+    return key, axis, delta, w
+
+
+@router.post("/nudge")
+async def nudge(request: dict):
+    """Gespeicherten Punkt ohne Armfahrt verschieben. Body: {key, axis, delta, rack?, slot?}"""
+    key, axis, delta, w = _nudge_input(request)
     _assert_idle()
     return _apply(lambda g: cal.nudge(g, key, axis, delta, **w), key, w, {})
+
+
+def _at(index: int, e: HTTPException) -> HTTPException:
+    """Dieselbe Ablehnung, mit der Nummer der Änderung (ab 0)."""
+    detail = e.detail if isinstance(e.detail, dict) else {"message": e.detail}
+    return HTTPException(e.status_code, detail={**detail, "index": index})
+
+
+@router.post("/nudge-all")
+async def nudge_all(request: dict):
+    """Gesammelte Feinjustierung: alles oder nichts.
+    Body: {revision, changes: [{key, axis, delta, rack?, slot?, printer?}]}"""
+    revision, changes = request.get("revision"), request.get("changes")
+    if not isinstance(revision, str) or not revision:
+        raise HTTPException(400, "Der Stand (revision) fehlt")
+    if not isinstance(changes, list) or not changes:
+        raise HTTPException(400, "Keine Änderungen angegeben")
+    if len(changes) > NUDGE_ALL_MAX:
+        raise HTTPException(400, "Zu viele Änderungen auf einmal")
+    parsed = []
+    for i, c in enumerate(changes):
+        try:
+            if not isinstance(c, dict):
+                raise HTTPException(400, "Eine Änderung hat die falsche Form")
+            parsed.append(_nudge_input(c))
+        except HTTPException as e:
+            raise _at(i, e)
+    _assert_idle()
+
+    def change(g: dict) -> dict:
+        # Auch beim zweiten Anlauf von _store geprüft: nie auf einen fremden Stand rechnen.
+        if _revision(g) != revision:
+            raise _refuse(problem("stale_revision", "error",
+                                  "Der gespeicherte Stand hat sich inzwischen geändert. Die neu geladenen "
+                                  "Werte prüfen und noch einmal speichern."))
+        start = g
+        for i, (key, axis, delta, w) in enumerate(parsed):
+            try:
+                g = cal.nudge(g, key, axis, delta, group_of=start, **w)
+            except cal.CalibrationError as e:
+                raise _at(i, _refuse(e.problem))
+        return g
+
+    if any(p[0] == "pitch" for p in parsed):
+        _store_pitch(change)
+    else:
+        _store(change)
+    logger.info(f"Calibration: {len(parsed)} collected changes saved")
+    w = parsed[-1][3]
+    return _overview(w["rack"], w["slot"])
 
 
 def _store_pitch(change) -> None:
