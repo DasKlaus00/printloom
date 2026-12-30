@@ -1509,8 +1509,8 @@ async def _bed_move_gate(step: dict, job: dict, device: Device, what: str) -> No
     if target is None and not end_height.homes_bed(step):
         return
     if (_farm.get("bed") or "empty") not in ("printing", "printed"):
-        if await _foreign_print(device):
-            await _printer_gate(device, what)          # bucht ihn und hält an
+        if await _foreign_print(device) is not False:
+            await _printer_gate(device, what)          # fremd: bucht und hält an, unbekannt: wartet
         return
     if (_farm.get("_bed_load") or {}).get("job") not in (None, job.get("id")):
         await _printer_gate(device, what, need_bed_empty=True)
@@ -2528,7 +2528,7 @@ async def _printer_gate(device, what: str, need_bed_empty: bool = False) -> None
             if foreign is None:
                 busy = printer_guard.UNKNOWN
             elif foreign:
-                plate_gone = bed == "plate"
+                plate_gone = plate_gone or bed == "plate"      # beim zweiten Halt ist es schon „empty“
                 _book_foreign_print()
                 bed = "printed"
                 bed_busy = need_bed_empty = True

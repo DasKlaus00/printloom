@@ -454,6 +454,46 @@ def test_ohne_ausgangskennung_wird_einmal_nachgefragt(farm):
     assert asyncio.run(af._foreign_print(geraet)) is False
 
 
+@pytest.mark.parametrize("step", [{"type": "gcode", "value": "G28"}, {"type": "bambu_move", "z": 200}])
+@pytest.mark.parametrize("antwortet", [True, False])
+def test_bettfahrt_wartet_wenn_der_drucker_nicht_antwortet(farm, monkeypatch, step, antwortet):
+    geraet = type("D", (), {"id": 1, "device_type": PrinterType.BAMBU_LAB})()
+    tore = []
+
+    async def tor(device, what, **kw):
+        tore.append(what)
+    monkeypatch.setattr(af, "_printer_gate", tor)
+    status_mit(farm)
+    af._farm.update(running=True, bed="empty", _run_device=geraet, _known_run=(None, None))
+    af._note_run()
+    farm.verbunden = antwortet
+    asyncio.run(af._bed_move_gate(step, job={"id": 1}, device=geraet, what="Bett-Fahrt"))
+    assert tore == ([] if antwortet else ["Bett-Fahrt"])
+
+
+@pytest.mark.parametrize("bett,neu", [("plate", True), ("empty", False)])
+def test_zweiter_halt_vergisst_die_entnommene_platte_nicht(farm, monkeypatch, bett, neu):
+    """In der Pause ändert sich die Kennung noch einmal. Ohne Neustart des Jobs druckte er danach
+    auf das blanke Bett."""
+    geraet = type("D", (), {"id": 1, "device_type": PrinterType.BAMBU_LAB})()
+    antworten, halte = [True, True, False], []
+
+    async def fremd(device):
+        return antworten.pop(0)
+
+    async def halt(*a, **kw):
+        halte.append(kw["cls"])
+    monkeypatch.setattr(af, "_foreign_print", fremd)
+    monkeypatch.setattr(af, "_hold_until_resumed", halt)
+    af._farm.update(running=True, stopping=False, paused=False, bed=bett)
+    if neu:
+        with pytest.raises(af._RestartJob):
+            asyncio.run(af._printer_gate(geraet, "Datei senden"))
+    else:
+        asyncio.run(af._printer_gate(geraet, "Homing senden"))
+    assert halte == ["bed_unknown"] * 2 and af._farm["bed"] == "empty"
+
+
 def test_dieselbe_datei_spaeter_am_display_ist_ein_fremder_druck(farm):
     geraet = type("D", (), {"id": 1, "device_type": PrinterType.BAMBU_LAB})()
     lage = {"start": "9"}
