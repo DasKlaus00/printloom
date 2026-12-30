@@ -381,6 +381,7 @@ function App() {
     autofarm: { setCurrentPage },
     dashboard: { setCurrentPage },
     drucker:  { setCurrentPage },
+    kalibrierung: { setCurrentPage },
     library:  { setCurrentPage },
     system:   { onUpdateAvailable: setUpdateAvailable, onUpdatePhase: setUpdateOverlay, setCurrentPage },
     setup:    { setCurrentPage },

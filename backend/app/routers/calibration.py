@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.db.database import get_db
 from app.routers import control
 from app.services import calibration as cal
-from app.services import geometry_check, geometry_store, rack_store, start_checks, storage
+from app.services import geometry_check, geometry_fix, geometry_store, rack_store, start_checks, storage
 from app.services import ottoeject_motion as motion
 from app.services.geometry_check import problem
 
@@ -89,10 +89,16 @@ def _store(change, merken: dict | None = None) -> dict:
     raise AssertionError("unreachable")
 
 
-def _check_script(g: dict, script: str, op: str, w: dict) -> None:
-    errors = [p for p in geometry_check.check_script(script, g, op, w["rack"], w["slot"], w["printer"] or None)
-              if p.get("severity") == "error"]
+def _check_script(g: dict, script: str, op: str, w: dict, rebuild=None) -> None:
+    """`rebuild(geometrie)` baut dieselbe Fahrt neu: Damit rechnet geometry_fix nach, ob ein
+    geänderter Wert die Ablehnung wirklich behebt. Ohne ihn zählt die ganze Operation."""
+    def refused(h: dict, text: str) -> list:
+        return [p for p in geometry_check.check_script(text, h, op, w["rack"], w["slot"], w["printer"] or None)
+                if p.get("severity") == "error"]
+
+    errors = refused(g, script)
     if errors:
+        geometry_fix.add_fixes(g, errors, local=(lambda h: refused(h, rebuild(h))) if rebuild else None)
         raise HTTPException(400, detail={"message": errors[0]["message"], "problems": errors})
 
 
@@ -181,7 +187,8 @@ async def goto(request: dict, db: Session = Depends(get_db)):
         script = cal.goto_script(g, key, inside=inside, empty_y=pos["y"] if frei else None, **w)
     except cal.CalibrationError as e:
         raise _refuse(e.problem)
-    _check_script(g, script, "approach" if key in cal.RACK_POINTS else "move_to_printer", w)
+    _check_script(g, script, "approach" if key in cal.RACK_POINTS else "move_to_printer", w,
+                  lambda h: cal.goto_script(h, key, inside=inside, empty_y=pos["y"] if frei else None, **w))
     if key in cal.PRINTER_POINTS and key != "move":
         block = motion.printer_block(g, w["printer"] or None)
         await control._assert_printer_free(db, block.get("device_id"), zuordnen=True)

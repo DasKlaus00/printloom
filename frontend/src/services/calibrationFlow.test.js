@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { compactRacks, FLOW, farSlot, farmOps, nextStep, pitchGroups, quickStops, rackSlots, realRacks,
+import { compactRacks, FLOW, farSlot, farmOps, fixJump, nextStep, pitchGroups, quickStops, rackSlots, realRacks,
          signed, stagesOf, stepPoint } from './calibrationFlow'
+import { askSection, takeSection } from './pageTarget'
 
 // Antwortform von GET /control/ottoeject/calibration
 const point = (at) => ({ pos: { x: 1, y: 2, z: 3 }, calibrated: at ? { at } : null })
@@ -84,5 +85,32 @@ describe('Kalibrierung: verschieden gebaute Regale', () => {
   })
   it('die Farm-Schalter für Original-Regale bleiben erreichbar', () => {
     expect(farmOps(mixed()).map(o => o.op).slice(0, 3)).toEqual(['grab', 'grab_magazine', 'store'])
+  })
+})
+
+describe('Kalibrierung: Sprung von einer roten Meldung', () => {
+  // `target` wie von geometry_fix
+  const target = (over) => ({ page: 'kalibrierung', stage: 'fine', row: 'rack', rack: 2, slot: 4, printer: null, ...over })
+
+  it('setzt Stufe, Zeile, Regal und Fach', () => {
+    expect(fixJump(data(), target())).toEqual({ page: 'kalibrierung', stage: 'fine', row: 'rack', open: '', rack: 2, slot: 4 })
+  })
+  it('Drucker-Punkt: Drucker und Zeile, die Regal-Auswahl bleibt', () => {
+    expect(fixJump(data(), target({ row: 'load', rack: null, slot: null, printer: 'printer-1' })))
+      .toEqual({ page: 'kalibrierung', stage: 'fine', row: 'load', open: '', printer: 'printer-1' })
+  })
+  it('Fachabstand neu messen: der Punkt der passenden Bauart ist offen', () => {
+    const d = data({ mixed: true, racks: [{ nr: 1, compact: false, pitch: 50 }, { nr: 2, compact: true, pitch: 16 }] })
+    expect(fixJump(d, target({ stage: 'racks', row: 'pitch', slot: null })).open).toBe('pitch:1')
+  })
+  it('eigener G-code und Greifer-Werte: Drucker-Tab mit Abschnitt', () => {
+    expect(fixJump(data(), { page: 'drucker', section: 'printer-1' })).toEqual({ page: 'drucker', section: 'printer-1' })
+    expect(fixJump(data(), { page: 'setup' })).toEqual({ page: 'setup', section: null })
+  })
+  it('ohne Ziel kein Sprung', () => { expect(fixJump(data(), null)).toBeNull() })
+  it('das Ziel im Drucker-Tab wartet, bis die Seite es abholt, genau einmal', () => {
+    askSection('common')
+    expect(takeSection()).toBe('common')
+    expect(takeSection()).toBeNull()
   })
 })

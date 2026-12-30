@@ -70,7 +70,7 @@ function backendKeys() {
   const files = ['app/services/geometry_check.py', 'app/services/farm_layout.py',
                  'app/routers/autofarm.py', 'app/routers/devices.py', 'app/routers/files.py',
                  'app/routers/filaments.py', 'app/routers/control.py',
-                 'app/services/calibration.py', 'app/routers/calibration.py']
+                 'app/services/calibration.py', 'app/routers/calibration.py', 'app/services/geometry_fix.py']
   for (const rel of files) {
     const p = path.join(BACKEND, rel)
     if (!fs.existsSync(p)) continue
@@ -80,6 +80,10 @@ function backendKeys() {
     while ((m = reProblem.exec(src))) {
       const key = pyJoin(m[1])
       if (HAS_LETTER.test(key) && !keys.has(key)) keys.set(key, rel)
+    }
+    // Namen der Einstellwerte in den Lösungsvorschlägen (geometry_fix._text)
+    for (const t of src.matchAll(/\b_text\(\s*"((?:\\.|[^"\\])*)"/g)) {
+      if (!keys.has(t[1])) keys.set(t[1], rel)
     }
     const reTpl = /\btpl\s*=\s*\(([\s\S]*?)\)\s*\n/g
     while ((m = reTpl.exec(src))) {

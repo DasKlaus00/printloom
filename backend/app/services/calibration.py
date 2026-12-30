@@ -21,7 +21,7 @@ from __future__ import annotations
 from copy import deepcopy
 from datetime import datetime, timezone
 
-from app.services import geometry_check
+from app.services import geometry_check, geometry_fix
 from app.services import ottoeject_motion as motion
 from app.services.geometry_check import problem
 
@@ -638,7 +638,7 @@ def overview(g: dict, rack: int = 1, slot: int = 1) -> dict:
         "pitch_calibrated": done.get(mark(g, "pitch", rack)), "racks": racks, "printers": printers,
         "slot_trim": g.get("slot_trim") or {},
         "use": {o: motion.op_uses_gcode(g, o) for o in ("grab", "grab_magazine", "store")},
-        "warnings": warnings(g), "check": geometry_check.check_geometry(g),
+        "warnings": warnings(g), "check": geometry_fix.with_fixes(g, geometry_check.check_geometry(g)),
     }
     with_path = [r["nr"] for r in racks if r.get("compact", compact) and r.get("content") != "none"]
     if with_path:
