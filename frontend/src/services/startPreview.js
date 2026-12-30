@@ -18,6 +18,10 @@ const REASONS = {
 }
 const NO_PLATE = 'Dafür fehlt eine leere Platte: Die Farm wartet, bis du nachlegst.'
 
+/** Dateiname ohne Endung, bei mehreren Platten mit der Platte. */
+export const jobTitle = (j) => String(j.fileName ?? '').replace(/(\.gcode)?\.[^.]+$/i, '')
+  + (j.plateTotal > 1 && j.plate != null ? ` (P${j.plate}/${j.plateTotal})` : '')
+
 export function previewRows(jobs, forecast, timeline, numbers = {}) {
   const plan = Object.fromEntries((forecast?.jobs ?? []).map(f => [f.id, f]))
   const time = Object.fromEntries((timeline?.rows ?? []).map(r => [r.id, r]))
@@ -26,7 +30,7 @@ export function previewRows(jobs, forecast, timeline, numbers = {}) {
     const f = plan[j.id], t = time[j.id] ?? {}
     const issues = [REASONS[f.reason], f.reason === 'rack_full' && whenFull(forecast), f.plate === false && f.reason !== 'after_full' && NO_PLATE].filter(Boolean)
     stuck ||= f.reason === 'after_full' || f.plate === false
-    const row = { id: j.id, no: numbers[j.id] ?? null, name: String(j.fileName ?? '').replace(/(\.gcode)?\.[^.]+$/i, ''),
+    const row = { id: j.id, no: numbers[j.id] ?? null, name: jobTitle(j),
       slot: f.slot, source: f.source, magazine: f.magazine, sec: t.sec ?? 0, endAt: stuck || t.unsure ? null : t.endAt ?? null, issues }
     stuck ||= f.reason === 'rack_full' || f.reason === 'by_hand'
     return row

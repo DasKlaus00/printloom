@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { previewRows } from './startPreview'
+import { jobTitle, previewRows } from './startPreview'
 import { CHANGEOVER_SEC, queueTimeline } from './useQueueEta'
 
 const NOW = new Date(2026, 11, 30, 10, 0).getTime()
@@ -49,4 +49,12 @@ describe('previewRows', () => {
     expect(text(undefined)).toContain('wartet im Drucker')
   })
   it('zeigt nur, was die Vorhersage kennt', () => expect(rows([job(1), job(2, { status: 'error' })], [f(1)])).toHaveLength(1))
+})
+
+describe('Titel eines Auftrags', () => {
+  it('ohne Endung, bei mehreren Platten mit der Platte', () => {
+    expect(jobTitle({ fileName: 'Dose.gcode.3mf', plate: 1, plateTotal: 1 })).toBe('Dose')
+    expect(jobTitle({ fileName: 'Teil.v2.gcode', plate: 2, plateTotal: 3 })).toBe('Teil.v2 (P2/3)')
+    expect(jobTitle({})).toBe('')
+  })
 })

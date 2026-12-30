@@ -15,10 +15,10 @@ import time as _time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, StrictBool, field_validator
 
 from app.db.database import SessionLocal
@@ -32,7 +32,7 @@ from app.services.farm_history import read as _read_history, record as _record_d
 from app.services.homing_3mf import build_homing_3mf as _build_homing_3mf
 from app.services.homing_3mf import homing_gcode_klipper as _homing_gcode_klipper
 from app.services import (bed_check, crash_check, end_height, farm_help, forecast, maintenance, print_file,
-                          printer_guard, rack_store, storage)
+                          printer_guard, rack_store, spool_check, storage)
 from app.services import geometry_check as _geometry_check
 from app.services import ottoeject_motion as _motion
 from app.services import rack_logic as _rack_logic
@@ -6782,9 +6782,46 @@ async def get_status(light: bool = False):
     return data
 
 
+def _spool_forecast(jobs: list) -> dict:
+    """{Job: Spulenlage} für diese Reihenfolge, nach dem, was der Drucker zuletzt gemeldet hat."""
+    db = SessionLocal()
+    try:
+        device = farm_device(db)
+        ams = {}
+        if device is not None and not printer_link.is_moonraker(device) and farm_settings.read().get("use_ams", True):
+            ams = ((bambu_manager.last_status(device) or {}).get("print") or {}).get("ams") or {}
+    finally:
+        db.close()
+    prints = []
+    for job in jobs:
+        path, ftype = _job_file(job)
+        running = job.get("status") in farm_queue.ACTIVE
+        done = min(100.0, max(0.0, float(job.get("progress") or 0))) if running else 0.0
+        prints.append({"usage": print_file.filament_usage(path, ftype, job.get("plate")) if path else [],
+                       "manual": ams_match.parse_manual(_job_manual_map(job)), "share": 1 - done / 100})
+    exact = bool(farm_settings.read().get("exact_color_only", False))
+    return {str(j["id"]): {"state": r["state"], "trays": [i["label"] for i in r["items"] if i["status"] == "short"]}
+            for j, r in zip(jobs, spool_check.queue(prints, ams, exact))}
+
+
 @router.get("/forecast")
-def get_forecast():
-    """Voraussichtliches Fach je Job der Warteschlange (services/forecast.py). Liest nur."""
+def get_forecast(order: Annotated[Optional[str], Query(pattern=r"^\d{1,12}(,\d{1,12})*$", max_length=20000)] = None,
+                 spools: bool = False):
+    """Voraussichtliches Fach je Job der Warteschlange (services/forecast.py). Liest nur.
+
+    `order`: Job-Nummern in einer nur gedachten Reihenfolge, die Warteschlange bleibt, wie sie
+    ist. `spools`: auch sagen, ob das Filament im AMS reicht (liest jede Datei)."""
+    jobs = list(_farm["jobs"])
+    if order:
+        jobs = farm_queue.reorder(jobs, [int(i) for i in order.split(",")])
+    out = _forecast(jobs)
+    if spools:
+        known = {r["id"] for r in out["jobs"]}
+        out["spools"] = _spool_forecast([j for j in jobs if j.get("id") in known])
+    return out
+
+
+def _forecast(jobs: list) -> dict:
     data = storage.read_json_checked(rack_store.SLOTS_PATH, None, expect=dict)
     if not isinstance(data, dict):
         return {"jobs": [], "missing_plates": 0, "no_slot": 0, "full": None}
@@ -6794,10 +6831,10 @@ def get_forecast():
     full = _estrat("no_slot") if _farm.get("running") else saved.get("no_slot") or _ERROR_DEFAULTS["no_slot"]
     held, bed = (_farm.get("arm") or {}).get("holding"), _farm.get("bed")
     # Ein fertiger Druck, der noch auf sein Fach wartet, hat seine Platte schon.
-    waits = "printed" in (held, bed) and any(j.get("status") in farm_queue.ACTIVE for j in _farm["jobs"])
+    waits = "printed" in (held, bed) and any(j.get("status") in farm_queue.ACTIVE for j in jobs)
     ready = bool(_farm.get("_plate_ready") or held == "empty"
                  or _farm.get("running") and (bed in ("plate", "printing") or waits))
-    return forecast.plan(data, _farm["jobs"], plate_ready=ready, limit_mm=end_limit_mm(_farm.get("_cycle")),
+    return forecast.plan(data, jobs, plate_ready=ready, limit_mm=end_limit_mm(_farm.get("_cycle")),
                          full=full, height_of=_print_height)
 
 

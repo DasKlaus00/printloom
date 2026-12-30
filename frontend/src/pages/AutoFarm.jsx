@@ -24,6 +24,7 @@ import PrinterOverview from '../components/PrinterOverview'
 import { AmsPreview, AmsMapper } from '../components/farm/Ams'
 import { CameraPanel } from '../components/farm/Camera'
 import QueuePlanner from '../components/farm/QueuePlanner'
+import DayNightPlan from '../components/farm/DayNightPlan'
 import { pickFarmPrinter } from '../services/farmPrinter'
 import { farmLogFor } from '../services/farmLog'
 import Icon from '../components/Icon'
@@ -204,6 +205,7 @@ function AutoFarm({ setCurrentPage } = {}) {
   const [tplPos, setTplPos] = useState(null)
   const [tplName,         setTplName]         = useState('')
   const [plannerOpen,     setPlannerOpen]     = useState(false)
+  const [dayNight,        setDayNight]        = useState(false)
   const [showDone,        setShowDone]        = useState(false)   // fertige Jobs ausgeblendet (→ Historie)
   const [filePlates,      setFilePlates]      = useState([])     // plate numbers in selected file (multi-plate .3mf) → ALL get added as jobs
   const [amsSlots,        setAmsSlots]        = useState([])
@@ -1054,6 +1056,11 @@ function AutoFarm({ setCurrentPage } = {}) {
         </div>
       )}
 
+      {dayNight && pageActive && (
+        <DayNightPlan jobs={jobs} onClose={() => setDayNight(false)}
+          onApply={ids => autofarmService.setOrder(ids).then(applyServer)} />
+      )}
+
       {preview && pageActive && (
         <StartPreview jobs={visibleJobs.filter(j => !['done', 'error'].includes(j.status))} numbers={numbers}
           onClose={() => setPreview(false)} onStart={() => { setPreview(false); startFarm() }} />
@@ -1336,7 +1343,8 @@ function AutoFarm({ setCurrentPage } = {}) {
           {/* B.3 Planer-Panel */}
           {plannerOpen && (
             <div className="mb-4 -mt-1 p-2.5 rounded-xl bg-surface-900/60 border border-surface-700/60">
-              <QueuePlanner jobs={jobs} tr={tr} />
+              <QueuePlanner jobs={jobs} tr={tr}
+                onDayNight={jobs.filter(j => j.status === 'pending').length > 1 ? () => setDayNight(true) : null} />
             </div>
           )}
 

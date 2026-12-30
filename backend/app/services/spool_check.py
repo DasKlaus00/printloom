@@ -51,12 +51,15 @@ def left_grams(tray: dict) -> Optional[float]:
     return round(weight * remain / 100.0, 1)
 
 
-def check(usage: list, ams_raw: dict, exact_only: bool = False) -> dict:
+def check(usage: list, ams_raw: dict, exact_only: bool = False, manual: Optional[list] = None,
+          taken: Optional[dict] = None) -> dict:
     """usage = print_file.filament_usage(...) → {state, items}.
 
     state: ok · unknown (Verbrauch oder Restmenge fehlt) · short (eine Spule reicht
     nicht) · no_material (kein passendes Material im AMS — die Farm würde pausieren).
-    Ein Eintrag je benutztem Fach; teilen sich zwei Filamente ein Fach, zählt die Summe."""
+    Ein Eintrag je benutztem Fach; teilen sich zwei Filamente ein Fach, zählt die Summe.
+    `manual`: von Hand zugeordnete Fächer, eines je benutztem Filament.
+    `taken`: {Fach: Gramm, die frühere Drucke noch holen, None = unbekannt viel}."""
     if not usage:
         return {"state": "unknown", "reason": "usage", "items": []}
     trays = _trays(ams_raw)
@@ -68,7 +71,12 @@ def check(usage: list, ams_raw: dict, exact_only: bool = False) -> dict:
 
     types = [u["type"] for u in usage]
     colors = [u["color"] for u in usage]
-    mapping, missing = ams_match.match_confident(types, colors, ams_raw, exact_only)
+    if manual:
+        if len(manual) != len(usage) or any(g not in trays for g in manual):
+            return {"state": "unknown", "reason": "manual", "items": []}
+        mapping, missing = manual, []
+    else:
+        mapping, missing = ams_match.match_confident(types, colors, ams_raw, exact_only)
     missing_idx = {m["index"] for m in missing}
 
     items, by_tray = [], {}
@@ -88,7 +96,9 @@ def check(usage: list, ams_raw: dict, exact_only: bool = False) -> dict:
 
     for gid, entry in by_tray.items():
         tray = trays.get(gid) or {}
-        left = left_grams(tray)
+        left, before = left_grams(tray), (taken or {}).get(gid, 0.0)
+        if left is not None:
+            left = None if before is None else round(max(0.0, left - before), 1)
         need = round(entry["need"], 1) if entry["need_known"] else None
         if need is None or left is None:
             status = "unknown"
@@ -106,3 +116,24 @@ def check(usage: list, ams_raw: dict, exact_only: bool = False) -> dict:
 
     state = max((it["status"] for it in items), key=_SEVERITY.index, default="unknown")
     return {"state": state, "items": items}
+
+
+def queue(prints: list, ams_raw: dict, exact_only: bool = False) -> list:
+    """Reichen die Spulen für die ganze Reihe? → je Druck ein Ergebnis wie `check`.
+
+    prints: [{usage, manual, share}] in Druckreihenfolge; `share` = wie viel davon noch zu
+    drucken ist (laufender Druck). Was frühere Drucke holen, fehlt den späteren."""
+    taken, out = {}, []
+    for p in prints:
+        share = p.get("share", 1.0)
+        usage = [{**u, "grams": None if u["grams"] is None else u["grams"] * share} for u in p["usage"] or []]
+        res = check(usage, ams_raw, exact_only, p.get("manual"), taken)
+        out.append(res)
+        if not usage or res.get("reason") == "manual":
+            taken = {gid: None for gid in _trays(ams_raw)}      # holt etwas, niemand weiß wo wie viel
+        for it in res["items"]:
+            gid = it["tray"]
+            if gid is not None:
+                before = taken.get(gid, 0.0)
+                taken[gid] = None if before is None or it["need_g"] is None else before + it["need_g"]
+    return out

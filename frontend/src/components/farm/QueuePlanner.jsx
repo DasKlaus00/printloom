@@ -12,7 +12,7 @@ import Icon from '../Icon'
    beste verfügbare Dauer (Live > Historie > Slicer) + Wechsel-Aufschlag, mit
    kumulierter Fertig-Uhrzeit. Reihenfolge ändern (Smart-Sort / ↑↓) → Planer
    rechnet sofort neu, ohne irgendetwas zu starten. */
-export default function QueuePlanner({ jobs, tr }) {
+export default function QueuePlanner({ jobs, tr, onDayNight }) {
   const [hist, setHist] = useState({})
   const [cost, setCost] = useState(null)   // { power_price_eur_kwh, machine_rate_eur_h, filament_price_eur_kg }
   const [tick, setTick] = useState(0)
@@ -88,7 +88,7 @@ export default function QueuePlanner({ jobs, tr }) {
                 </span>
               )}
               <span className={`shrink-0 ${m.cls}`} title={m.title}>{m.sym}</span>
-              <span className="font-mono text-surface-400 w-16 text-right shrink-0">{fmtDur(sec) ?? '—'}</span>
+              <span className="font-mono text-surface-400 min-w-16 whitespace-nowrap text-right shrink-0">{fmtDur(sec) ?? '—'}</span>
               <span className="font-mono w-24 text-right shrink-0" title={tr('voraussichtlich fertig')}>
                 <span className={dayOffset(end) > 0 ? 'text-blue-400/80' : 'text-surface-700'}>{relDay(end)}</span>
                 <span className="text-surface-500 ml-1">{clk(end)}</span>
@@ -103,6 +103,11 @@ export default function QueuePlanner({ jobs, tr }) {
           {fmtDur(totalSec) ? tr('~{0} · fertig {1} ~{2} Uhr', fmtDur(totalSec), relDay(finishAt), clk(finishAt)) : tr('Gesamtzeit unbekannt')}
         </span>
       </div>
+      {onDayNight && (
+        <div className="flex justify-end pt-1">
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onDayNight}><Icon name="clock" /> {tr('Tag- und Nachtplan')}</button>
+        </div>
+      )}
       {waiting && (
         <p className="text-[10px] text-blue-400/80 text-right"><Icon name="clock" /> {tr('inkl. Wartezeit bis zur nächsten Betriebszeit')}</p>
       )}

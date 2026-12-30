@@ -317,7 +317,8 @@ export const autofarmService = {
   saveSequences: (data, revision) => api.put('/autofarm/sequences', data,
     { headers: revision ? { 'If-Match': revision } : {} }),
   // Voraussichtliches Fach und Herkunft der leeren Platte je Job der Warteschlange
-  forecast:      ()      => api.get('/autofarm/forecast'),
+  forecast:      (order, spools) => api.get('/autofarm/forecast', { params: {
+    ...(order?.length ? { order: order.join(',') } : {}), ...(spools ? { spools: true } : {}) } }),   // liest nur
   // Trockenlauf: Sequenz durchspielen, ohne etwas zu senden
   dryRun:        (body)  => api.post('/autofarm/dry-run', body || {}),
   // Unterbrochener Lauf (Neustart/Update mitten im Zyklus) + Drucker-Fehler-Historie
