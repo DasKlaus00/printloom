@@ -765,6 +765,9 @@ function ErrorStrategy() {
             <p className="text-[11px] text-surface-400 leading-snug">
               {tr('Höhere Drucke werden gedruckt, aber nicht ausgeworfen: Nichts fährt, die Farm wartet und meldet sich, bis du den Druck herausgenommen hast. Erst nach eigenen Testdrucken höher stellen.')}
             </p>
+            <p className="text-[11px] text-surface-400 leading-snug">
+              {tr('Ab etwa 140 mm kann ein Druck oben im Drucker anstoßen, wenn der Arm die Platte anhebt. Der Wert ist für den X1C berechnet, nicht gemessen. Miss vorher den freien Platz: leere Platte vom Arm anheben lassen, an der höchsten Stelle von der Platte bis zum tiefsten Teil darüber messen, 10 mm abziehen und hier eintragen. Bleib beim ersten hohen Druck daneben.')}
+            </p>
             {endLimit != null && endLimit < endZmm && (
               <p className="text-[11px] text-amber-300 leading-snug">
                 {tr('Es gelten {0} mm: Tiefer fährt das Bett in deiner Auswurf-Sequenz nicht.', Math.round(endLimit))}

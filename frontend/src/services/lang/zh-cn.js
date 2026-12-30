@@ -2735,4 +2735,5 @@ export default {
   "Zuletzt wurde von Hand eine Platte gegriffen. Nachsehen: Ist der Greifer leer, „Greifer ist leer“ tippen, sonst erst ablegen oder abnehmen.": "上次手动抓取了一块打印板。请查看：如果夹爪为空，请点击“夹爪为空”，否则请先放回或取下打印板。",
   "Das Zielfach konnte nicht gesperrt werden (Regal nicht gespeichert) — es hat sich nichts bewegt": "无法锁定目标格位（货架未保存）— 没有任何移动",
   "Am Greifer kann ein Druck hängen, und der Befehl nennt kein Fach — bitte RACK= und SLOT= angeben, damit das Fach gesperrt werden kann": "夹爪上可能有打印件，而命令没有指定格位 — 请加上 RACK= 和 SLOT=，以便锁定该格位",
+  "Ab etwa 140 mm kann ein Druck oben im Drucker anstoßen, wenn der Arm die Platte anhebt. Der Wert ist für den X1C berechnet, nicht gemessen. Miss vorher den freien Platz: leere Platte vom Arm anheben lassen, an der höchsten Stelle von der Platte bis zum tiefsten Teil darüber messen, 10 mm abziehen und hier eintragen. Bleib beim ersten hohen Druck daneben.": "高度约 140 mm 以上的打印件，在机械臂抬起打印板时可能会碰到打印机内部顶部。该数值是针对 X1C 计算得出的，并非实测。请先测量可用空间：让机械臂抬起一块空打印板，在最高位置测量从打印板到其上方最低部件的距离，减去 10 mm 后填入此处。第一次打印较高的模型时请守在旁边。",
 }

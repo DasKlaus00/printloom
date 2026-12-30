@@ -3098,6 +3098,7 @@ const EN_STRINGS = {
   "Zuletzt wurde von Hand eine Platte gegriffen. Nachsehen: Ist der Greifer leer, „Greifer ist leer“ tippen, sonst erst ablegen oder abnehmen.": "A plate was last picked up by hand. Take a look: if the gripper is empty, tap “Gripper is empty”, otherwise store or remove the plate first.",
   "Das Zielfach konnte nicht gesperrt werden (Regal nicht gespeichert) — es hat sich nichts bewegt": "The target slot could not be locked (rack not saved) — nothing has moved",
   "Am Greifer kann ein Druck hängen, und der Befehl nennt kein Fach — bitte RACK= und SLOT= angeben, damit das Fach gesperrt werden kann": "A print may be on the gripper and the command names no slot — please add RACK= and SLOT= so the slot can be locked",
+  "Ab etwa 140 mm kann ein Druck oben im Drucker anstoßen, wenn der Arm die Platte anhebt. Der Wert ist für den X1C berechnet, nicht gemessen. Miss vorher den freien Platz: leere Platte vom Arm anheben lassen, an der höchsten Stelle von der Platte bis zum tiefsten Teil darüber messen, 10 mm abziehen und hier eintragen. Bleib beim ersten hohen Druck daneben.": "From about 140 mm, a print can hit the top inside the printer when the arm lifts the plate. This value is calculated for the X1C, not measured. Measure the free space first: let the arm lift an empty plate, measure at the highest position from the plate to the lowest part above it, subtract 10 mm and enter the result here. Stay next to it for the first tall print.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */
