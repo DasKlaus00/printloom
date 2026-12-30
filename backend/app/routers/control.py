@@ -1035,6 +1035,10 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
         text = start_checks.grab_problem(_motion.merge_defaults(geom), _rack_config(), _motion.canon_op(op), rack, slot)
         if text:
             raise HTTPException(409, text)
+    elif _motion.canon_op(op) == "store" and rack and slot:
+        text = start_checks.store_problem(_motion.merge_defaults(geom), _rack_config(), "store", rack, slot)
+        if text:
+            raise HTTPException(409, text)
     try:
         script = _motion.build_op(
             geom, op,

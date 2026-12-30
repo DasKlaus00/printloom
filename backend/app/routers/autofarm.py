@@ -1156,7 +1156,7 @@ def _levels(data: dict, slot, height_mm: float) -> int:
 def _plate_source(data: dict = None) -> tuple:
     """Woher kommt die NÄCHSTE leere Platte? → (rack, slot, from_magazine).
     Siehe rack_logic.plate_source (mit/ohne Magazin, je Bauart eigene Reihenfolge)."""
-    return _rack_logic.plate_source(_rack_data() if data is None else data)
+    return _rack_logic.plate_source(_planned(_rack_data() if data is None else data))
 
 
 def _reserved_source_slots(data: dict) -> set:
@@ -1176,7 +1176,7 @@ def _magazine_count(d: Optional[dict] = None) -> int:
         _log("⚠ Keine Regal-Daten — Magazin-Bestand gilt als 0", en="⚠ No rack data — magazine stock counts as 0")
         return 0
     if d.get("magazine_counts") or _rack_logic.uses_marks(d):
-        return max(0, _rack_logic.empty_plate_count(d))
+        return max(0, _rack_logic.empty_plate_count(_planned(d)))
     # Alt: max_plates minus belegte Fächer
     occupied = sum(1 for s in d.get("slots", {}).values()
                    if s.get("status") in ("done", "printing"))
@@ -1277,7 +1277,7 @@ def _refuse_ai(what: str, magazin: bool = True, bett_offen: bool = False) -> Non
     if magazin and cls == "magazine_empty" and _magazine_count() <= 0:
         raise HTTPException(409, f"{what} abgelehnt: " + (
             "Die übrigen leeren Platten liegen dicht über einem Druck oder belegten Fach, der Arm kommt nicht heran"
-            if _rack_logic.compact_tight(_rack_data()) else "Es sind noch keine leeren Platten eingetragen"))
+            if _rack_logic.compact_tight(_planned(_rack_data())) else "Es sind noch keine leeren Platten eingetragen"))
     if cls == "bed_unknown" and bett_offen and not _farm.get("running"):
         # Die Karte zeigt „Druckbett“ auch dann, wenn die Farm aus einem anderen Grund steht.
         cls = _farm.get("error_class")
@@ -2673,7 +2673,7 @@ async def _wait_for_plates(with_mag: bool) -> None:
     _halt("magazine_empty",
           "Die übrigen leeren Platten liegen dicht über einem Druck oder einem belegten Fach, der Greifer "
           "passt nicht darunter — das Fach räumen oder leere Platten nachlegen, dann fortsetzen"
-          if _rack_logic.compact_tight(_rack_data()) else
+          if _rack_logic.compact_tight(_planned(_rack_data())) else
           "Magazin leer — Platten auffüllen, Zähler anpassen, dann fortsetzen"
           if with_mag else
           "Keine leeren Platten in den Fächern — einlegen und im Regal-Panel "
@@ -2709,7 +2709,7 @@ async def _magazine_gate() -> tuple:
                 homed = True
                 continue
             return _stack_vars(data)
-        with_mag, tight = _plate_source(data)[2], bool(_rack_logic.compact_tight(data))
+        with_mag, tight = _plate_source(data)[2], bool(_rack_logic.compact_tight(_planned(data)))
         if was_empty:
             # Fortgesetzt, ohne etwas einzutragen: Bis v1.1.102 galt der Job dann als Fehler.
             _log("📦 Weiter kein Bestand eingetragen — die Farm wartet", en="📦 Still no stock entered — the farm keeps waiting")
@@ -2746,7 +2746,8 @@ async def _grab_source(builtin) -> tuple:
         text = builtin(geom) and start_checks.grab_problem(geom, _rack_data(), "grab", rack, slot)
         if not text:
             return rack, slot
-        await _hold_until_resumed(text, f"⏸ Printloom — OTTOeject angehalten\n{text}", cls="grab_lift")
+        await _hold_until_resumed(text, f"⏸ Printloom — OTTOeject angehalten\n{text}",
+                                  cls="grab_lift" if text == start_checks.lift_text(rack) else "grip_blocked")
         _farm["geometry"] = _load_farm_geometry()        # sie wurde in der Pause geändert
         await _gripper_gate("Platte holen")
 
@@ -2772,18 +2773,18 @@ def _take_plate(rack, slot) -> None:
     with rack_store.edit() as d:
         if _rack_logic.is_mixed(d):
             if rack in (None, "") or slot in (None, ""):
-                rack, slot, _ = _rack_logic.plate_source(d)
+                rack, slot, _ = _plate_source(d)
             stack = _rack_logic.source_is_magazine(d, int(rack), slot)
         else:
             stack = _rack_logic.magazine_slot_of(d) > 0
         if not stack:
             if rack is None or slot is None:
-                rack, slot, _ = _rack_logic.plate_source(d)
+                rack, slot, _ = _plate_source(d)
             key = f"{int(rack)}-{int(slot)}"
             s = (d.get("slots") or {}).get(key)
             if isinstance(s, dict) and s.get("empty_plate"):
                 s["empty_plate"] = False
-                left = _rack_logic.empty_plate_count(d)
+                left = _rack_logic.empty_plate_count(_planned(d))
                 meldung = f"📥 Leerplatte aus Fach {key} entnommen — {left} verbleibend"
                 meldung_en = f"📥 Empty plate taken from slot {key} — {left} left"
         else:
@@ -4657,38 +4658,10 @@ def _assert_store_slot(job: dict) -> None:
         raise RuntimeError(f"Fach {slot} ist nicht reserviert („{status}“) — Platte bleibt im Greifer")
 
 
-def _blocked_above(job: dict) -> Optional[str]:
-    """Liegt inzwischen etwas in einem Fach, in das der Druck von unten hineinragt?
-    → Fach-ID oder None. Reserviert wird bei Druckbeginn, und bis zum Einlagern kann jemand
-    dort eine Platte ablegen (bis v1.1.97 lagerte der Arm trotzdem ein)."""
-    # Die Höhe, mit der das Fach gewählt wurde: Eine spätere, gröbere Schätzung sperrte sonst
-    # ein Fach, das passt.
-    height = job.get("reserved_height_mm") or job.get("object_height_mm")
-    data = _rack_data() or {}
-    slots = data.get("slots") or {}
-    try:
-        rack, fach = (int(x) for x in str(job.get("slot")).split("-"))
-    except ValueError:
-        return None
-    if not height:
-        return None
-    data = _rack_logic.rack_cfg(_planned(data), rack)
-    if _rack_logic.is_compact(data):              # Fach 1 ist oben
-        return _rack_logic.compact_store_blocked(data, rack, fach, height)
-    slot_h, tol = float(data.get("slot_height_mm", 50)), _slot_tolerance(data)
-    mag, needed = _rack_logic.magazine_slot_of(data), _slots_needed(height, slot_h, tol)
-    for f in range(fach + 1, fach + needed):
-        if _rack_logic.slot_has_plate(rack, f, slots, mag):
-            return f"{rack}-{f}"
-    over = _rack_logic.slot_has_plate(rack, fach + needed, slots, mag)
-    if over and not _rack_logic.fits_below(height, needed, True, slot_h, tol, _stacked_pct(data)):
-        return f"{rack}-{fach + needed}"
-    return None
-
-
-def _room_problem(job: dict) -> Optional[tuple]:
-    """Kompakt-Regal mit der eingebauten Bewegung: Reicht der Platz im reservierten Fach, in
-    Millimetern? Auch ohne bekannte Höhe geprüft: Dann darf darüber nichts liegen."""
+def _store_blocker(job: dict) -> Optional[tuple]:
+    """rack_logic.store_blocker für das reservierte Fach: dieselbe Prüfung wie bei der Fachwahl,
+    mit dem, was jetzt im Regal liegt. Reserviert wird bei Druckbeginn, und bis zum Einlagern kann
+    jemand dort eine Platte ablegen (bis v1.1.97 lagerte der Arm trotzdem ein)."""
     data = _planned(_rack_data() or {})
     try:
         rack, fach = (int(x) for x in str(job.get("slot")).split("-"))
@@ -4696,22 +4669,28 @@ def _room_problem(job: dict) -> Optional[tuple]:
         return None
     if f"{rack}-{fach}" not in (data.get("slots") or {}):
         return None
-    view = _rack_logic.rack_cfg(data, rack)
-    if not _rack_logic.is_compact(view):
-        return None
+    # Die Höhe, mit der das Fach gewählt wurde: Eine spätere, gröbere Schätzung sperrte sonst
+    # ein Fach, das passt. Ohne bekannte Höhe darf im Kompakt-Regal nichts darüber liegen.
     height = job.get("reserved_height_mm") or job.get("object_height_mm")
-    return _rack_logic.compact_room_problem(view, rack, fach, height, _taken_slots(job.get("id")))
+    return _rack_logic.store_blocker(_rack_logic.rack_cfg(data, rack), rack, fach, height,
+                                     _taken_slots(job.get("id")))
+
+
+def _blocked_above(job: dict) -> Optional[str]:
+    """Das Fach, in dem etwas liegt, wo der Druck Platz braucht → Fach-ID oder None."""
+    problem = _store_blocker(job)
+    return problem[1] if problem and problem[0] == "blocked" else None
 
 
 def _store_problem(job: dict) -> Optional[tuple]:
     """Warum der Arm den Druck jetzt nicht in sein Fach legen darf → (Meldung, Push) oder None."""
-    blocked = _blocked_above(job)
-    if blocked:
-        return (f"Fach {blocked} ist belegt, der Arm braucht den Platz, um den Druck in Fach {job.get('slot')} zu legen",
-                f"⏸ Printloom — Kein Platz am Ablagefach\nFach {blocked}")
-    problem = _room_problem(job)
+    problem = _store_blocker(job)
     if not problem:
         return None
+    if problem[0] == "blocked":
+        blocked = problem[1]
+        return (f"Fach {blocked} ist belegt, der Arm braucht den Platz, um den Druck in Fach {job.get('slot')} zu legen",
+                f"⏸ Printloom — Kein Platz am Ablagefach\nFach {blocked}")
     text = store_room.room_text(problem, job.get("slot"))
     return text, f"⏸ Printloom — Kein Platz am Ablagefach\n{text}"
 
@@ -4726,15 +4705,74 @@ async def _store_gate(job: dict) -> None:
         await _hold_until_resumed(problem[0], problem[1], cls="slot_blocked")
 
 
+def _reservation_lost(job: dict) -> Optional[tuple]:
+    """Vor dem Auswerfen schon die Frage des Einlager-Tors (_assert_store_slot): Ist das Fach noch
+    für diesen Druck reserviert? Sonst stünde der Arm mit ihm da. Nur, wenn der Zyklus einlagert."""
+    cycle = _farm.get("_cycle")
+    if cycle and not any(start_checks.step_op(s, _macro_kind) == "store" for s in _filter_disabled(cycle)):
+        return None
+    try:
+        _assert_store_slot(job)
+    except RuntimeError:
+        slot = str(job.get("slot") or "")
+        text = ("Für diesen Druck ist kein Fach reserviert — nicht ausgeworfen" if slot in ("", "1-0")
+                else f"Fach {slot} ist nicht mehr für diesen Druck reserviert — nicht ausgeworfen")
+        return text, f"⏸ Printloom — Kein Platz am Ablagefach\n{text}"
+    return None
+
+
+def _move_reservation(job: dict, why: str) -> bool:
+    """Der Druck liegt noch im Drucker, sein Fach passt nicht mehr: ein neues suchen und die
+    Reservierung in EINEM Schreibvorgang umbuchen. False: keins passt oder nicht möglich."""
+    height = job.get("reserved_height_mm") or job.get("object_height_mm")
+    if not height or (_farm.get("bed") or "empty") == "empty":
+        return False
+    old, job_id = str(job.get("slot") or ""), job.get("id")
+    try:
+        _flush_rack()
+        if not rack_store.exists():
+            return False
+        with rack_store.edit() as data:
+            taken = _taken_slots(job_id)
+            slots = data.get("slots") or {}
+            entry = slots.get(old)
+            # Nur die eigene Reservierung freigeben, nie einen Eintrag, den jemand geändert hat.
+            own = bool(entry) and entry.get("status") == "printing" and old not in taken
+            freed = {"status": "free", "object_height_mm": None, "file_id": None, "file_name": None}
+            probe = {**data, "slots": {**slots, old: {**entry, **freed}}} if own else data
+            new = _rack_logic.store_slot(_planned(probe), height, taken, _upcoming_heights(job_id))
+            if not new or (new == old and own):
+                return False
+            if own:
+                entry.update(freed)
+            slots[new].update(status="printing", file_name=job.get("fileName", ""), object_height_mm=height)
+    except (storage.BrokenFile, OSError, ValueError, TypeError, KeyError, AttributeError) as e:
+        logger.warning(f"Moving the slot reservation failed: {e}")
+        return False
+    job.update(slot=new, reserved_height_mm=height)
+    _set_job(job_id, {"slot": new, "reserved_height_mm": height})
+    if _farm.get("current_job_id") == job_id:
+        _farm["_current_job_slot"] = new
+    _persist_state()
+    _log(f"↪ Fach {old} passt nicht mehr ({why}) — Druck auf Fach {new} umgebucht",
+         en=f'↪ Slot {old} no longer fits ("{why}") — the print was moved to slot {new}')
+    return True
+
+
 async def _eject_room_gate(job: dict, device) -> None:
     """Vor dem Auswerfen auch schon die Prüfungen fürs Einlagern: Solange die Platte im Drucker
-    liegt, steht der Arm nicht mit ihr da."""
+    liegt, steht der Arm nicht mit ihr da, und die Farm kann noch ein anderes Fach nehmen."""
+    moved = False
     while True:
         await _eject_gates(device)
-        problem = _store_problem(job)
+        problem = _reservation_lost(job) or _store_problem(job)
         if not problem:
             return
+        if not moved and _move_reservation(job, problem[0]):
+            moved = True            # einmal je Halt: Die neue Wahl wird gleich noch geprüft
+            continue
         await _hold_until_resumed(problem[0], problem[1], cls="slot_blocked")
+        moved = False
         if (_farm.get("bed") or "empty") == "empty":
             raise _TakenByHand("Druck von Hand entnommen — nicht eingelagert")
 
@@ -5806,9 +5844,9 @@ def _rack_after_grab(data: dict) -> dict:
     """Ohne Magazin wird das Fach der nächsten Leerplatte durch den Griff frei, bevor
     ein Ablagefach gewählt wird. Ohne diese Vorausschau wartete ein fast volles Regal
     für immer, obwohl der Ablauf selbst Platz schafft."""
-    if _farm.get("_plate_ready") or _rack_logic.empty_plate_count(data) <= 0:
+    if _farm.get("_plate_ready") or _rack_logic.empty_plate_count(_planned(data)) <= 0:
         return data
-    rack, slot, magazine = _rack_logic.plate_source(data)
+    rack, slot, magazine = _plate_source(data)
     key = f"{rack}-{slot}"
     slots = dict(data.get("slots") or {})
     if magazine or not (slots.get(key) or {}).get("empty_plate"):
@@ -6383,7 +6421,7 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
                 j["status"] = "error"
                 j["reason"] = str(e)[:200] or type(e).__name__
         if cur_slot:
-            _release_reserved(cur_slot)
+            _release_reserved(job["slot"])      # vor dem Auswerfen kann umgebucht worden sein
 
     finally:
         # Zuerst: Ein offener Neustart-Vermerk würde sonst auch das Parken verhindern.
@@ -8594,9 +8632,9 @@ async def dry_run(payload: Optional[dict] = None):
     # Wie in der Farm: Der Griff macht sein Fach frei, bevor das Ablagefach gewählt wird.
     target_slot = _find_slot_for_height(height, data=_rack_after_grab(rack_data) if rack_data else None) or ""
     rack_num, slot_num = _slot_vars(target_slot or "1-1")
-    src_rack, src_slot, from_mag = _rack_logic.plate_source(rack_data)
+    src_rack, src_slot, from_mag = _plate_source(rack_data)
     stack_rack, stack_slot = str(src_rack), str(src_slot)
-    plates = _rack_logic.empty_plate_count(rack_data)
+    plates = _rack_logic.empty_plate_count(_planned(rack_data))
 
     def _walk(steps: list, name: str) -> list:
         out = []

@@ -7,7 +7,7 @@ gespeichert. Ohne FastAPI, liest und schreibt nichts.
 """
 import logging
 
-from app.services import forecast, geometry_check, rack_logic
+from app.services import forecast, geometry_check, geometry_store, rack_logic, storage
 from app.services import ottoeject_motion as motion
 
 logger = logging.getLogger(__name__)
@@ -32,6 +32,27 @@ def planning(data: dict, geom: dict) -> dict:
     except (KeyError, TypeError, ValueError, AttributeError) as e:
         logger.warning(f"Compact rack heights not readable from the geometry: {e}")
         return data
+
+
+def planned(data: dict) -> dict:
+    """`planning` mit der gespeicherten Geometrie, für Stellen ohne eigene (leere Platten im
+    Regal). Nur lesen. Ist sie unlesbar, bleibt es bei den Regeln in ganzen Fächern."""
+    if not data or "_room" in data or not rack_logic.any_compact(data):
+        return data
+    try:
+        geom = motion.merge_defaults(geometry_store.load_raw())
+    except (storage.BrokenFile, OSError, ValueError, TypeError, KeyError, AttributeError) as e:
+        logger.warning(f"Compact rack heights not readable, geometry unreadable: {e}")
+        return data
+    return planning(data, geom)
+
+
+def grip_text(slot: str, other: str) -> str:
+    """Meldung zu rack_logic.compact_grip_problem (Regal, Handfahrt, Farm)."""
+    if other == "top":
+        return f"Über Fach 1 ist nicht genug frei, um die Platte aus Fach {slot} anzuheben"
+    return (f"Fach {slot}: Was in Fach {other} liegt, reicht zu weit herauf, der Greifer passt nicht "
+            "unter die leere Platte")
 
 
 def room_text(problem: tuple, slot: str) -> str:
