@@ -18,6 +18,7 @@ from pydantic import BaseModel, StrictInt
 
 from app.models.models import Device, PrinterType
 from app.routers import autofarm, control
+from app.services import arm_owner
 from app.services import (compact_dry_run as dry, geometry_check, printer_guard, printer_link,
                           rack_logic, rack_store, start_checks, storage)
 from app.services import ottoeject_motion as motion
@@ -179,11 +180,22 @@ async def _check(run: Optional[dry.Run], device_id: Optional[int]) -> tuple:
         loop = asyncio.get_running_loop()
         zustand = await loop.run_in_executor(printer_link.executor, printer_guard.live_state, asked)
 
+    foreign = None
+    if url:
+        try:
+            await arm_owner.require(url)
+        except arm_owner.ArmUnreachable:
+            pass                          # „antwortet nicht“ nennt schon der Klipper-Zustand
+        except arm_owner.ArmRefused as e:
+            foreign = str(e)
+
     # 2. Ab hier kein await mehr bis zur Fahrt.
     if not rack_logic.any_compact(rack_store.load()):
         return [reason("not_compact", "Den Trockenlauf gibt es nur für das Kompakt-Regal")], ctx
     if autofarm._notaus_aktiv():
         reasons.append(reason("emergency_stop", control.NOTAUS_AKTIV))
+    if foreign:
+        reasons.append(reason("arm_foreign", foreign))
     wartung = autofarm.maintenance_reason()
     if wartung:
         reasons.append(reason("maintenance", "{0} — bitte warten", [wartung]))
@@ -415,6 +427,12 @@ async def _drive(run: dry.Run, ctx: dict) -> None:
     except HTTPException:
         raise
     except Exception as e:
+        if isinstance(e, arm_owner.ArmRefused):
+            # Vor dem Senden abgelehnt: Nichts hat sich bewegt.
+            undo()
+            why = reason("arm_foreign", str(e))
+            dry.end(run, "aborted", why)
+            raise _refused("Trockenlauf abgebrochen", [why])
         if isinstance(e, RuntimeError) and str(e) == "Gestoppt":
             # Notaus-Sperre vor dem Senden: Nichts hat sich bewegt.
             undo()

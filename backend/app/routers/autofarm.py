@@ -26,7 +26,7 @@ from app.db.database import SessionLocal
 from app.models.models import Device, PrinterType, UploadedFile
 from app.paths import db_path
 from app.routers.printer import capture_snapshot, publish_live_status
-from app.services import ams_match, bambu_manager, device_settings, farm_queue, farm_settings, hms
+from app.services import ams_match, arm_owner, bambu_manager, device_settings, farm_queue, farm_settings, hms
 from app.services import mcp_access, moonraker_printer, printer_link, printer_models
 from app.services.timestamps import aware_iso, as_aware, as_aware_iso, now_iso
 from app.services.farm_history import read as _read_history, record as _record_duration
@@ -1920,6 +1920,70 @@ def _carries_plate() -> bool:
             or bool(_farm.get("_moving_plate")))
 
 
+def arm_taken_over(stale: bool) -> None:
+    """Der Arm wurde hierher geholt. `stale`: Zwischendurch ist eine andere Installation
+    gefahren, Greifer und Position sind dann unbekannt."""
+    _log("✓ Dieses Printloom steuert jetzt den Arm", en="✓ This Printloom now controls the arm")
+    if not stale:
+        return
+    mark_position_unknown("Arm übernommen")
+    if _farm.get("running"):
+        # Der laufende Ablauf klärt das vor seiner nächsten Fahrt (_arm_gate).
+        _farm["_arm_moved_by_other"] = True
+        return
+    gripper_uncertain()
+    _farm["recovery"] = _load_recovery() or _farm.get("recovery")
+
+
+def _arm_base() -> Optional[str]:
+    db = SessionLocal()
+    try:
+        klipper = db.query(Device).filter(Device.device_type == PrinterType.KLIPPER).first()
+        # Ohne Port gibt es keine Adresse, an der etwas stehen könnte.
+        port = getattr(klipper, "port", None)
+        return f"http://{klipper.ip_address}:{port}" if port else None
+    finally:
+        db.close()
+
+
+ARM_MOVED = "Ein anderes Printloom hat den Arm bewegt — Greifer prüfen und Platte abnehmen"
+
+
+async def _arm_gate(moves: bool = False) -> None:
+    """Steuert ein anderes Printloom den Arm, hält die Farm hier an: nichts senden, Stand
+    behalten, nach „Fortsetzen“ neu prüfen. Außerhalb der Farm: ArmRefused.
+    `moves`: Es folgt unmittelbar eine Fahrt, ohne Antwort fährt dann nichts. Sonst hält
+    nur ein fremder Eintrag an (auch der Drucker soll dann nichts bewegen)."""
+    base = _arm_base()
+    if not base:
+        return
+    farm = lambda: bool(_farm.get("running")) and not _farm.get("_returning")
+    while True:
+        try:
+            await arm_owner.require(base, claim=moves, moves=moves, farm_running=farm())
+            break
+        except arm_owner.ArmUnreachable:
+            if moves:
+                raise
+            return
+        except arm_owner.ArmRefused as e:
+            if not farm():
+                raise
+            if not _farm["stopping"]:
+                try:
+                    await _hold_until_resumed(str(e), "⏸ Printloom — ein anderes Printloom steuert den Arm",
+                                              cls="arm_foreign")
+                    continue
+                except RuntimeError:
+                    pass                             # gestoppt
+            raise arm_owner.ArmRefused("Gestoppt") from e
+    if moves and farm() and _farm.pop("_arm_moved_by_other", False):
+        if _farm.get("_moving_plate"):
+            raise _NotHomed(ARM_MOVED)              # _drive_step lässt die Platte abnehmen
+        await _hold_until_resumed(ARM_MOVED, f"⏸ Printloom — {ARM_MOVED}", cls="gripper_unknown")
+        _set_arm("none")
+
+
 class _NotHomed(RuntimeError):
     """Vor der Fahrt wäre eine Referenzfahrt nötig, die hier nicht sein darf.
     Gesendet wurde nichts."""
@@ -1952,6 +2016,12 @@ async def _do_macro(name: str, _recover: bool = True, _home: bool = True,
         _stop_on_emergency(name, db)
     finally:
         db.close()
+
+    # Vor allem anderen: Ein fremdes Printloom am Arm, dann wird auch nichts gebucht.
+    try:
+        await _arm_gate(moves=True)
+    except arm_owner.ArmUnreachable as e:
+        raise RuntimeError(f"{_move_name(name)}: OTTOeject nicht erreichbar ({e})") from e
 
     # Auch eine ausdrückliche Referenzfahrt (Sequenz, nach dem Leerlauf) nie mit Platte.
     if "OTTOEJECT_HOME" in name.upper() and _carries_plate():
@@ -2018,6 +2088,9 @@ async def _do_macro(name: str, _recover: bool = True, _home: bool = True,
         # Der Arm ist eine geteilte Ressource: nur EINE Bewegung zur Zeit, egal
         # wie viele Drucker laufen (Phase 4.6).
         async with arm_access(_farm.get("printer_module") or "farm", name[:40]):
+            # Noch einmal: Während des Wartens auf den Arm kann er gewechselt haben.
+            await arm_owner.require(url.rsplit("/printer/gcode/script", 1)[0], claim=True, moves=True,
+                                    farm_running=bool(_farm.get("running")))
             async with httpx.AsyncClient(timeout=limit) as client:
                 r = await client.post(url, json={"script": send})
     except httpx.ReadTimeout:
@@ -4897,6 +4970,14 @@ async def _drive_step(op: Optional[str], script: str, job: dict) -> None:
         if not before:
             raise
         await _plate_off_by_hand(op, before, str(e))
+    except arm_owner.ArmRefused:
+        _farm.pop("_storing", None)      # nichts gesendet: Fach frei lassen, Buchung wie vorher
+        before = _farm.get("_moving_plate")
+        if before:
+            arm = before["arm"]
+            _set_arm(arm["holding"], arm.get("from", ""), arm.get("job_id"))
+            _set_bed(before["bed"])
+        raise
     except (Exception, asyncio.CancelledError) as e:
         if op != "store":
             raise
@@ -4980,6 +5061,10 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
     # nicht an.
     if step.get("type") in sequence_steps.ARM_STEP_TYPES:
         await _sleep_while_paused()
+    # Auch Befehle an den Drucker bewegen Bett und Kopf, in denen der fremde Arm stecken kann.
+    if _farm.get("running") and step.get("type") not in ("delay", "wait_print", "wait_cool",
+                                                         "wait_bambu_idle", "wait_homing"):
+        await _arm_gate()
     if _farm["stopping"]:
         raise RuntimeError("Gestoppt")
 
@@ -5928,7 +6013,7 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
         _old_task.cancel()
     _farm.pop("_moon_homing", None)   # Homing-Antwort eines früheren Laufs (U1)
     for key in ("_deferred_waiting", "_skip_job", "_restart_job", "_storing", "_resume_due",
-                "_moving_plate", "_known_run", "_printer_held", "_z_homed_on"):
+                "_moving_plate", "_known_run", "_printer_held", "_z_homed_on", "_arm_moved_by_other"):
         _farm.pop(key, None)
     for job in _farm["jobs"]:
         job.pop("deferred", None)     # dieser Lauf prüft neu
@@ -5969,6 +6054,7 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
             # etwas daran (oder ist es unbekannt), erst klären, bevor überhaupt etwas fährt:
             # Als Nächstes käme Parken oder die Referenzfahrt.
             try:
+                await _arm_gate()
                 await _gripper_gate("Nächster Job")
             except RuntimeError:
                 break
@@ -6352,6 +6438,10 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
         # Bis v1.1.57 fiel ein laufender Job beim Stopp ganz aus der Liste.
         _farm["jobs"] = farm_queue.finalize_after_stop(_farm["jobs"])
         _jobs_changed()
+
+        base = _arm_base()
+        if base:
+            await arm_owner.farm_ended(base)
 
         _farm["running"] = False
         _farm["stopping"] = False
@@ -6754,6 +6844,16 @@ async def _start_farm(req: StartRequest, adopt=None):
     elif not await _adoptable(fresh=True):       # der Druck kann inzwischen beendet oder ersetzt sein
         raise HTTPException(409, NOT_ADOPTABLE)
     _assert_queue_ok()
+    # Eintragen schon beim Start: Sonst nähme ein zweites Printloom den Arm, während diese
+    # Farm noch auf den ersten Job wartet. Ohne Antwort meldet sich die erste Fahrt selbst.
+    base = _arm_base()
+    if base:
+        try:
+            await arm_owner.require(base, claim=True, farm_running=True)
+        except arm_owner.ArmUnreachable as e:
+            logger.info(f"Arm owner before start not readable: {type(e).__name__}")
+        except arm_owner.ArmRefused as e:
+            raise HTTPException(e.status, str(e))
     mcp_access.check_acting()        # die Geräte zu fragen dauert Sekunden; ab hier kein await mehr
     if adopt is None and _plate_left():
         raise HTTPException(409, "Inzwischen läuft ein Direktdruck, oder im Greifer oder Drucker liegt "
@@ -7386,6 +7486,18 @@ def _after_handgriff() -> list:
     return freed
 
 
+async def _refuse_foreign_arm() -> None:
+    """Vor Abläufen von Hand, bevor etwas gebucht wird. Nicht erreichbar: Die Fahrt meldet es."""
+    base = _arm_base()
+    if base:
+        try:
+            await arm_owner.require(base)
+        except arm_owner.ArmUnreachable as e:
+            logger.info(f"Arm owner not readable: {type(e).__name__}")
+        except arm_owner.ArmRefused as e:
+            raise HTTPException(e.status, str(e))
+
+
 async def _return_plate() -> list:
     """Die leere Platte aus dem Greifer in ihr Herkunftsfach legen. Gebucht wird erst
     nach gelungener Fahrt."""
@@ -7395,6 +7507,7 @@ async def _return_plate() -> list:
             raise HTTPException(409, note)
         # Eine laufende Handfahrt geht an motion_owner vorbei; danach die Lage neu prüfen.
         await _assert_arm_idle_for_start()
+        await _refuse_foreign_arm()
         slot, note = _return_target()
         if slot is None:
             raise HTTPException(409, note)
@@ -7416,6 +7529,10 @@ async def _return_plate() -> list:
             try:
                 # Nie mit Platte im Greifer referenzieren: Ablehnung statt Selbstheilung.
                 await _do_macro(script, _recover=False)
+            except arm_owner.ArmRefused as e:      # nichts gesendet
+                moved = False
+                _set_arm("empty", slot, job_id)
+                raise HTTPException(e.status, str(e))
             except RuntimeError as e:
                 if "must home axis first" in str(e).lower():
                     moved = False
@@ -8046,6 +8163,7 @@ async def _start_stress_test(body: Optional[StressStartBody]):
         raise HTTPException(409, f"{maintenance_reason()} — bitte warten")
     # Nicht während einer Handfahrt (der erste Griff begänne an deren Endposition).
     await _assert_arm_idle_for_start()
+    await _refuse_foreign_arm()
     if _plate_left():
         _farm["recovery"] = _load_recovery() or _farm.get("recovery")
         raise HTTPException(409, "Laut letztem Stand liegt noch eine Platte im Greifer oder "

@@ -139,6 +139,10 @@ CLASSES = {
         "Bestätigt",
         "Der Stand ist eingetragen. Jetzt fortsetzen.",
         _RESUME_STOP),
+    "arm_foreign": (
+        "Ein anderes Printloom steuert den Arm",
+        "Dort die Farm stoppen oder den Arm hier übernehmen, dann fortsetzen. Bis dahin fährt von hier nichts.",
+        _RESUME_STOP),
     "internal_error": (
         "Unerwarteter Fehler in der Farm",
         "Arm, Drucker und Regal prüfen, dann die Farm neu starten.",

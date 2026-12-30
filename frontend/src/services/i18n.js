@@ -3161,6 +3161,19 @@ const EN_STRINGS = {
   "Danach gelten als leer: {0}. Nimm dort liegende Platten vorher heraus und leg alle genau in die angezeigten Fächer.": "After this, these count as empty: {0}. First remove any plates lying there and put all plates exactly in the slots shown.",
   "Die Fächer haben sich seit deiner Bestätigung geändert. Bitte neu entscheiden.": "The slots have changed since you confirmed. Please decide again.",
   "Nicht umgelegt, Platten bleiben eingetragen": "Not moved, keep the plates as entered",
+  "Ein anderes Printloom ({0}) steuert den Arm. Hier ist nur Zusehen möglich.": "Another Printloom ({0}) controls the arm. Here you can only watch.",
+  "Wer den Arm steuert, ist nicht lesbar. Es fährt nichts — erst den Arm übernehmen.": "It cannot be read who controls the arm. Nothing moves — take over the arm first.",
+  "Seit {0}.": "Since {0}.",
+  "Dort läuft die Farm. Nach dem Übernehmen hält sie an.": "The farm is running there. It pauses after you take over.",
+  "Danach darf nur dieses Printloom den Arm bewegen. Vorher nachsehen: Der Arm steht still.": "Afterwards only this Printloom may move the arm. Check first: the arm is standing still.",
+  "Arm hier übernehmen": "Take over the arm here",
+  "Arm übernommen.": "Arm taken over.",
+  "Arm übernommen. Greifer und Drucker prüfen und im Hinweis bestätigen.": "Arm taken over. Check the gripper and the printer and confirm in the notice.",
+  "Ein anderes Printloom steuert den Arm. Hier ist nur Zusehen möglich — erst den Arm übernehmen.": "Another Printloom controls the arm. Here you can only watch — take over the arm first.",
+  "Dieser Moonraker hat keine Datenbank — wer den Arm steuert, lässt sich dort nicht hinterlegen.": "This Moonraker has no database — it cannot record who controls the arm.",
+  "Ein anderes Printloom hat den Arm bewegt — Greifer prüfen und Platte abnehmen": "Another Printloom has moved the arm — check the gripper and remove the plate",
+  "Ein anderes Printloom steuert den Arm": "Another Printloom controls the arm",
+  "Dort die Farm stoppen oder den Arm hier übernehmen, dann fortsetzen. Bis dahin fährt von hier nichts.": "Stop the farm there or take over the arm here, then resume. Until then nothing moves from here.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */
