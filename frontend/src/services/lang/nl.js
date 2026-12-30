@@ -2567,7 +2567,6 @@ export default {
   "Dasselbe an einem weit entfernten Fach, nur die Höhe zählt. Gilt für Regal {0}.": "Hetzelfde bij een vak ver weg, alleen de hoogte telt. Geldt voor rek {0}.",
   "Verschieden gebaute Regale misst du oben unter „Regale“ ein. Das frühere Einmessen kennt nur gleiche Regale.": "Verschillend gebouwde rekken meet je boven in onder ‘Rekken’. De vroegere methode kent alleen gelijke rekken.",
   "{0} leere Platten": "{0} lege platen",
-  "Fach wählen": "Vak kiezen",
   "Keine leere Platte mehr": "Geen lege plaat meer",
   "Leere Platte liegt hier": "Hier ligt een lege plaat",
   "Fach sperren": "Vak blokkeren",

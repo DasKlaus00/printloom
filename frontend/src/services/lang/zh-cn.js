@@ -2567,7 +2567,6 @@ export default {
   "Dasselbe an einem weit entfernten Fach, nur die Höhe zählt. Gilt für Regal {0}.": "在较远的槽位重复一次，只看高度。适用于货架 {0}。",
   "Verschieden gebaute Regale misst du oben unter „Regale“ ein. Das frühere Einmessen kennt nur gleiche Regale.": "结构不同的货架请在上方“货架”中标定。旧的标定方式只支持相同的货架。",
   "{0} leere Platten": "{0} 块空板",
-  "Fach wählen": "选择槽位",
   "Keine leere Platte mehr": "这里不再有空板",
   "Leere Platte liegt hier": "这里有空板",
   "Fach sperren": "锁定槽位",

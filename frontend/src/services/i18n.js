@@ -2930,7 +2930,6 @@ const EN_STRINGS = {
   "Dasselbe an einem weit entfernten Fach, nur die Höhe zählt. Gilt für Regal {0}.": "The same at a slot far away; only the height counts. Applies to rack {0}.",
   "Verschieden gebaute Regale misst du oben unter „Regale“ ein. Das frühere Einmessen kennt nur gleiche Regale.": "Racks of different types are taught above under “Racks”. The earlier method only knows identical racks.",
   "{0} leere Platten": "{0} empty plates",
-  "Fach wählen": "Choose a slot",
   "Keine leere Platte mehr": "No empty plate here any more",
   "Leere Platte liegt hier": "An empty plate is here",
   "Fach sperren": "Lock slot",

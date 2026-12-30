@@ -1,7 +1,8 @@
-/* Regal, wie es dasteht: ein Block je Druck, leere Platten und freie Fächer zusammengefasst.
-   Gestrichelt = kommt laut Vorhersage hierhin (Nummer aus der Warteschlange). Ein Tipp auf
-   einen Block öffnet darunter, was man mit seinen Fächern tun kann. Ohne `onClear` (Dashboard)
-   ist das Regal nur Anzeige. */
+/* Regal, wie es dasteht: ein Block je Druck, gleiche Nachbarn als eine Gruppe. Beim
+   Kompakt-Regal hat jedes Fach darin seine eigene Zeile, damit man es direkt antippt.
+   Gestrichelt = kommt laut Vorhersage hierhin (Nummer aus der Warteschlange). Ein Tipp
+   öffnet darunter, was man mit dem Fach tun kann. Ohne `onClear` (Dashboard) ist das
+   Regal nur Anzeige. */
 import React, { useState } from 'react'
 import HoldButton from './HoldButton'
 import Icon from './Icon'
@@ -65,37 +66,51 @@ function Magazine({ rack, onSave, tr }) {
   )
 }
 
-/* Was man mit dem gewählten Block tun kann. Mehrere Fächer: erst das Fach wählen. */
-function Details({ block, rack, slots, onClose, onClear, onLock, onPlate, tr }) {
-  const [picked, setPicked] = useState(null)
-  const single = block.base || (block.slots.length === 1 ? block.slots[0] : null)
-  const key = single ?? (block.slots.includes(picked) ? picked : null)
+/* Ein Kompakt-Regal Fach für Fach. Der Rahmen umfasst die ganze Gruppe: Ein hoher Druck bleibt
+   als ein Block erkennbar, sein Name steht in dem Fach, in dem die Platte liegt. */
+function Rows({ block, rack, slots, sel, onPick, tr }) {
+  return block.slots.map(k => {
+    const nr = k.split('-')[1]
+    const on = k === sel
+    const off = block.kind === 'off' || block.offs.includes(k)
+    const plate = block.plateSlots.includes(k) || (block.kind === 'ghost' && !!slots?.[k]?.empty_plate)
+    const text = block.kind === 'plate' ? tr('Leerplatte')
+      : block.kind === 'free' || (block.base && k !== block.base) ? '' : kindText(block, tr)
+    const label = [`${tr('Regal {0}, Fach {1}', rack.nr, nr)}: ${tr(STATE[block.kind])}${block.name ? ` · ${block.name}` : ''}`,
+      off && block.kind !== 'off' ? tr('Gesperrt') : null,
+      plate ? tr('Leerplatte') : null].filter(Boolean).join(', ')
+    return (
+      <button key={k} type="button" aria-label={label} aria-pressed={on} title={text || undefined}
+        onClick={() => onPick(on ? null : k)}
+        className={`rack-row flex flex-1 items-center gap-2 px-2 text-left text-xs border-t border-surface-700/40 first:border-t-0 ${on ? 'ring-2 ring-inset ring-blue-500' : ''}`}>
+        <span className="font-mono text-[11px] shrink-0 w-5">{nr}</span>
+        <span className="flex-1 min-w-0 truncate">{text}</span>
+        {block.kind === 'locked' && k === block.base && <Icon name="ban" size={12} />}
+        {off && <Icon name="lock" size={12} />}
+        {plate && <Icon name="box" size={12} />}
+      </button>
+    )
+  })
+}
+
+/* Was man mit dem gewählten Fach tun kann. Gehört es zu einem Druck, gilt die Aktion dem Fach,
+   in dem dessen Platte liegt. */
+function Details({ block, rack, slots, picked, onClose, onClear, onLock, onPlate, tr }) {
+  const key = block.base || picked
   const hasPlate = !!slots?.[key]?.empty_plate
   const can = slotActions(block.kind, rack, hasPlate)
-  const [, nr] = (key ?? '').split('-')
+  const [, nr] = key.split('-')
   const heraus = tr('Nur bestätigen, wenn die Platte wirklich heraus ist. Das Fach gilt danach als frei.')
   return (
     <div className="mt-3 rounded border border-edge bg-surface-900 p-3 space-y-2" role="group"
-      aria-label={tr('Regal {0}, Fach {1}', rack.nr, rangeText(block))}>
+      aria-label={tr('Regal {0}, Fach {1}', rack.nr, block.base ? rangeText(block) : nr)}>
       <div className="flex items-start gap-2">
         <div className="flex-1 min-w-0">
-          <p className="text-sm font-semibold text-surface-100">{tr('Regal {0}, Fach {1}', rack.nr, key && !block.base ? nr : rangeText(block))}</p>
+          <p className="text-sm font-semibold text-surface-100">{tr('Regal {0}, Fach {1}', rack.nr, block.base ? rangeText(block) : nr)}</p>
           <p className="text-xs text-surface-400 break-words">{tr(STATE[block.kind])}{block.name ? ` · ${block.no ? `#${block.no} ` : ''}${block.name}` : ''}{block.mm > 0 ? ` · ${block.mm} mm` : ''}</p>
         </div>
         <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>{tr('Schließen')}</button>
       </div>
-      {!single && (
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label={tr('Fach wählen')}>
-          {block.slots.map(k => (
-            <button key={k} type="button" aria-pressed={k === key} onClick={() => setPicked(k)}
-              className={`hit rounded border font-mono text-sm px-2 ${k === key ? 'border-blue-700 bg-blue-950 text-blue-300' : 'border-surface-700 text-surface-300'}`}>
-              {k.split('-')[1]}
-            </button>
-          ))}
-        </div>
-      )}
-      {!key && <p className="text-xs text-surface-400">{tr('Fach wählen')}</p>}
-      {key && (
         <div className="flex flex-wrap gap-2">
           {can.clear && <HoldButton className={HOLD} targetKey={key} onConfirm={() => onClear(key)} hint={heraus}>{tr('Fach leeren')}</HoldButton>}
           {can.unlock && (
@@ -129,8 +144,7 @@ function Details({ block, rack, slots, onClose, onClear, onLock, onPlate, tr }) 
           ))}
           {block.kind === 'active' && <p className="text-xs text-surface-400">{tr('Hierhin kommt der laufende Druck.')}</p>}
         </div>
-      )}
-      {key && (can.lock || can.occupy) && (
+      {(can.lock || can.occupy) && (
         <div className="space-y-1 text-xs text-surface-400">
           {can.lock && (can.lockBlocked
             ? <p>{tr('Sperren geht erst, wenn die leere Platte herausgenommen ist.')}</p>
@@ -149,16 +163,18 @@ export default function RackBoard({ rackData, jobs, forecast, running, numbers, 
   const rack = racks.find(r => r.blocks.some(b => b.slots.includes(sel)))
   const block = rack?.blocks.find(b => b.slots.includes(sel))
   const readOnly = !onClear
+  // Zeilen je Fach nur dort, wo man sie antippt; die Anzeige fasst zusammen.
+  const perSlot = (r) => r.compact && !readOnly
   if (!racks.length) return <p className="text-xs text-surface-500 py-3 text-center">{tr('Kein Regal konfiguriert')}</p>
 
   return (
     <>
       {/* Schmal: Regale nebeneinander wischen statt Namen auf drei Zeichen kürzen */}
-      <div className="overflow-x-auto -mx-1 px-1">
+      <div className={`overflow-x-auto -mx-1 px-1 ${racks.some(perSlot) ? 'rack-scroll' : ''}`}>
         <div className="grid gap-3 items-stretch" style={{ gridTemplateColumns: `repeat(${racks.length}, minmax(7.5rem, 1fr))` }}>
           {racks.map(r => (
             <section key={r.nr} className="flex flex-col gap-1 min-w-0" aria-label={tr('Regal {0}', r.nr)}>
-              <header className="min-h-[2.5rem]">
+              <header className="min-h-[2.5rem] sticky top-0 z-10 bg-surface-800">
                 <h3 className="text-sm font-semibold text-surface-200">{tr('Regal {0}', r.nr)}</h3>
                 <p className="text-[11px] text-surface-400 truncate">
                   {[r.compact ? tr('Kompakt') : null, CONTENT[r.content] ? tr(CONTENT[r.content]) : null].filter(Boolean).join(' · ')}
@@ -169,6 +185,12 @@ export default function RackBoard({ rackData, jobs, forecast, running, numbers, 
                 const text = kindText(b, tr), on = b.slots.includes(sel)
                 const Tag = readOnly ? 'div' : 'button'
                 const label = `${tr('Regal {0}, Fach {1}', r.nr, rangeText(b))}: ${tr(STATE[b.kind])}${b.name ? ` · ${text}` : ''}`
+                if (perSlot(r)) return (
+                  <div key={b.id} role="group" aria-label={label} style={{ flexGrow: b.slots.length * r.slotMm }}
+                    className={`flex flex-col rounded border ${LOOK[b.kind]}`}>
+                    <Rows block={b} rack={r} slots={rackData.slots} sel={sel} onPick={setSel} tr={tr} />
+                  </div>
+                )
                 return (
                   <Tag key={b.id} title={text} aria-label={label} style={{ flexGrow: b.slots.length * r.slotMm }}
                     {...(readOnly ? { role: 'group' }
@@ -187,7 +209,7 @@ export default function RackBoard({ rackData, jobs, forecast, running, numbers, 
           ))}
         </div>
       </div>
-      {block && <Details key={sel} block={block} rack={rack} slots={rackData.slots} onClose={() => setSel(null)}
+      {block && <Details key={sel} block={block} rack={rack} slots={rackData.slots} picked={sel} onClose={() => setSel(null)}
         onClear={onClear} onLock={onLock} onPlate={onPlate} tr={tr} />}
       {forecast?.no_slot > 0 && (
         <p className="mt-2 px-2 py-1.5 rounded bg-amber-950 border border-amber-800 text-xs text-amber-300">

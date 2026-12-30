@@ -327,6 +327,14 @@
   .rack-slot-occupied { @apply bg-amber-950   border-amber-800   text-amber-300; }
   .rack-slot-printing { @apply bg-blue-950    border-blue-700    text-blue-300; }
   .rack-slot-empty    { @apply bg-surface-900 border-surface-700 text-surface-500; }
+  /* Kompakt-Regal Fach für Fach (RackBoard): 23 Zeilen. Mit Finger 44 px, dafür scrollt das
+     Regal in seinem Kasten; nur mit Maus in breiten Fenstern niedriger. */
+  .rack-row { min-height: var(--hit); }
+  @media (pointer: fine) and (min-width: 1024px) { .rack-row { min-height: 26px; } }
+  @media (any-pointer: coarse) {
+    .rack-row { min-height: var(--hit); }
+    .rack-scroll { max-height: 70vh; overflow-y: auto; }
+  }
 
   /* ── Trennlinie ───────────────────────────── */
   .divider { @apply border-t border-line my-4; }
