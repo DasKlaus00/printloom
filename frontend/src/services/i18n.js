@@ -3342,6 +3342,7 @@ const EN_STRINGS = {
   "Zur Wartung": "Go to maintenance",
   "Dieses Feld ist ausgeblendet. Unter „Layout“ wieder einblenden.": "This panel is hidden. Show it again under “Layout”.",
   "Regal-Übersicht": "Rack overview",
+  "Unbekannt, ob die Fahrt richtig zu Ende ging. Bitte nachsehen, wo die Platte ist. Ist der Greifer leer, hier bestätigen.": "Unknown whether the move finished properly. Please check where the plate is. If the gripper is empty, confirm here.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

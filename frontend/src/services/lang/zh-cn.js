@@ -2980,4 +2980,5 @@ export default {
   "Zur Wartung": "前往维护",
   "Dieses Feld ist ausgeblendet. Unter „Layout“ wieder einblenden.": "该面板已隐藏。请在“布局”中重新显示。",
   "Regal-Übersicht": "货架概览",
+  "Unbekannt, ob die Fahrt richtig zu Ende ging. Bitte nachsehen, wo die Platte ist. Ist der Greifer leer, hier bestätigen.": "无法确定移动是否正常完成。请查看板子在哪里。如果夹爪是空的，请在此确认。",
 }
