@@ -59,7 +59,7 @@ describe('rackMix', () => {
   it('zählt keine Platten aus Original-Regalen mit und verlangt für ein neues Kompakt-Regal die Zahl', () => {
     const data = { ...SAME, magazine_slot: 0, empty_plates: ['1-1', '1-2', '1-3'] }
     const rows = mixRows(data).map(r => (r.nr === 3 ? withKind(r, 'compact') : r))
-    expect(platePlan(rows, data)).toEqual({ ask: true, known: 0, fresh: true })
+    expect(platePlan(rows, data)).toEqual({ ask: true, known: 0, fresh: true, marks: [] })
   })
 
   it('ein bestehendes Kompakt-Regal behält seine eingetragene Zahl', () => {
@@ -68,8 +68,8 @@ describe('rackMix', () => {
       { nr: 2, rack_type: 'compact', content: 'prints', slots: 23, slot_height_mm: 16, magazine_slot: 0 },
       { nr: 3, rack_type: 'compact', content: 'empty', slots: 23, slot_height_mm: 16, magazine_slot: 0 }] }
     const rows = mixRows(data)
-    expect(platePlan(rows, data)).toEqual({ ask: true, known: 2, fresh: false })
-    expect(platePlan(rows.map(r => (r.nr === 2 ? { ...r, content: 'both' } : r)), data)).toEqual({ ask: true, known: 2, fresh: true })
+    expect(platePlan(rows, data)).toEqual({ ask: true, known: 2, fresh: false, marks: ['3-4', '3-5'] })
+    expect(platePlan(rows.map(r => (r.nr === 2 ? { ...r, content: 'both' } : r)), data)).toEqual({ ask: true, known: 2, fresh: true, marks: ['3-4', '3-5'] })
   })
 
   it('mehr und weniger Regale lassen die vorhandenen stehen', () => {

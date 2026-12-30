@@ -101,6 +101,11 @@ describe('Schritt „Regal" beim Kompakt-Regal', () => {
     expect(plateChange({ old: f(1, 5), next, counted: false, movedFor: next.join() })).toMatchObject({ remark: true, blocked: false })
     expect(plateChange({ old: f(19, 23), next, counted: false })).toMatchObject({ ask: false, remark: false, blocked: false })
   })
+  it('Bestätigung passt nicht mehr: gesperrt, bis neu entschieden ist', () => {
+    const war = f(23, 19).join()
+    expect(plateChange({ old: f(1, 5), next: f(22, 18), counted: false, movedFor: war })).toMatchObject({ stale: true, moved: false, remark: false, blocked: true })
+    expect(plateChange({ old: f(1, 5), next: f(22, 18), counted: false, movedFor: '' })).toMatchObject({ stale: false, blocked: false })
+  })
   it('keine Platten mehr: 0 ist eindeutig', () => {
     expect(plateChange({ old: f(1, 5), next: [], counted: true })).toMatchObject({ ask: false, remark: true, blocked: false })
   })

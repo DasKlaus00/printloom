@@ -2796,4 +2796,6 @@ export default {
   "Die eingetragenen Platten bleiben, wo sie sind. Die neue Reihenfolge gilt, sobald du neu einlegst.": "已登记的打印板保持原位。新的顺序从下次放入打印板时开始生效。",
   "Ich habe die Platten umgelegt, neu eintragen": "我已移动打印板，重新登记",
   "Danach gelten als leer: {0}. Nimm dort liegende Platten vorher heraus und leg alle genau in die angezeigten Fächer.": "之后以下位置视为空：{0}。请先取出那里的打印板，并将所有打印板准确放入所示的槽位。",
+  "Die Fächer haben sich seit deiner Bestätigung geändert. Bitte neu entscheiden.": "自您确认后槽位已变更。请重新决定。",
+  "Nicht umgelegt, Platten bleiben eingetragen": "未移动，保留已登记的打印板",
 }

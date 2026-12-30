@@ -2796,4 +2796,6 @@ export default {
   "Die eingetragenen Platten bleiben, wo sie sind. Die neue Reihenfolge gilt, sobald du neu einlegst.": "De ingevoerde platen blijven waar ze zijn. De nieuwe volgorde geldt zodra je opnieuw platen inlegt.",
   "Ich habe die Platten umgelegt, neu eintragen": "Ik heb de platen verplaatst, opnieuw invoeren",
   "Danach gelten als leer: {0}. Nimm dort liegende Platten vorher heraus und leg alle genau in die angezeigten Fächer.": "Daarna gelden als leeg: {0}. Haal platen die daar liggen eerst weg en leg alle platen precies in de getoonde vakken.",
+  "Die Fächer haben sich seit deiner Bestätigung geändert. Bitte neu entscheiden.": "De vakken zijn veranderd sinds je bevestiging. Beslis opnieuw.",
+  "Nicht umgelegt, Platten bleiben eingetragen": "Niet verplaatst, platen blijven ingevoerd",
 }

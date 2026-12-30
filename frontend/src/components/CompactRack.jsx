@@ -95,10 +95,12 @@ export function CompactRackPlan({ onSaved, onBack }) {
   // eingelegt. Dieselbe Entscheidung trifft save(). Die Vorschau braucht alles, wovon abhängt,
   // welche Fächer ein Druck verdeckt.
   const counted = !!rack && compactNeedsRemark(rack, num(nr, 3), num(plates, 0), baseNr)
+  // Ein geleertes Feld ist keine 0: Die löschte alle Marken.
+  const badPlates = !/^\d+$/.test(String(plates).trim())
   const plan = usePlatePlan({
     old: rack?.empty_plates ?? [], counted, turned: !!rack && start !== rack.compact_plates_start,
-    body: rack && {
-      count: Math.max(0, num(plates, 0)), num_racks: num(nr, 3),
+    body: rack && !badPlates && {
+      count: +plates, num_racks: num(nr, 3),
       slots_per_rack: num(spr, COMPACT_DEFAULT_SLOTS), slot_height_mm: num(pitch, 16),
       compact_clearance_mm: num(clearance, 8), compact_top_open: !!topOpen, compact_plates_start: start,
     },
@@ -181,7 +183,7 @@ export function CompactRackPlan({ onSaved, onBack }) {
           <label className="col-span-2 space-y-1">
             <span className="text-[11px] text-surface-500">{tr('Wie viele leere Platten hast du eingelegt?')}</span>
             <input type="number" min="0" className={field} value={plates} onChange={e => setPlates(e.target.value)} />
-            <PlateWhere plan={plan} error={tooMany ? tr('Mehr Platten als Fächer') : ''} />
+            <PlateWhere plan={plan} error={badPlates ? tr('Bitte die Zahl eintragen, auch wenn es 0 ist.') : tooMany ? tr('Mehr Platten als Fächer') : ''} />
           </label>
           <div className="col-span-2">
             <PlateStart value={start} onChange={setStart} hint={plan.hint} />
@@ -192,7 +194,7 @@ export function CompactRackPlan({ onSaved, onBack }) {
       {err && <p className="text-xs text-red-400">{err}</p>}
       <div className="flex justify-between pt-2">
         <button onClick={onBack} className="btn-secondary text-sm">{tr('← Zurück')}</button>
-        <BusyButton busy={saving} busyLabel={tr('Speichere…')} onClick={save} disabled={saving || tooMany || !rack || plan.blocked} className="btn-primary text-sm disabled:opacity-50">{tr('Regal speichern →')}</BusyButton>
+        <BusyButton busy={saving} busyLabel={tr('Speichere…')} onClick={save} disabled={saving || tooMany || !rack || badPlates || plan.blocked} className="btn-primary text-sm disabled:opacity-50">{tr('Regal speichern →')}</BusyButton>
       </div>
     </div>
   )

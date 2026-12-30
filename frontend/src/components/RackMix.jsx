@@ -89,14 +89,14 @@ export default function RackMix({ rackData, onSaved, onBack, onSame }) {
   const { body, errors } = mixBody(rows, rackData.limits)
   const problems = mixProblems(rows)
   const magnet = geo && (geo.gripper === 'magnet' || geo.gripper_motion === 'magnet')
-  const { ask: needsPlates, known, fresh } = platePlan(rows, rackData)
+  const { ask: needsPlates, known, fresh, marks } = platePlan(rows, rackData)
   const plates = typed ?? (fresh ? '' : known)
   const badPlates = needsPlates && !/^\d+$/.test(String(plates).trim())
   const saved = rackData.compact_plates_start ?? 'top'
   const [start, setStart] = useState(saved)
   const counted = needsPlates && !badPlates && (fresh || +plates !== known)
   const plan = usePlatePlan({
-    old: rackData.empty_plates ?? [], counted, turned: start !== saved,
+    old: marks, counted, turned: start !== saved,
     body: needsPlates && !badPlates && !Object.keys(errors).length
       ? { ...body, count: +plates, compact_plates_start: start } : null,
   })

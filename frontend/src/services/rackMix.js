@@ -80,5 +80,8 @@ export function platePlan(rows, rackData) {
     ask: now.length > 0,
     known: (rackData?.empty_plates ?? []).filter(k => now.includes(parseInt(k)) && before.has(parseInt(k))).length,
     fresh: now.some(nr => !before.has(nr)),
+    // Nur diese Marken setzt das Eintragen neu (rack_store.place_empty_plates); Platten in einem
+    // Original-Regal ohne Magazin bleiben, wo sie sind.
+    marks: (rackData?.empty_plates ?? []).filter(k => now.includes(parseInt(k))),
   }
 }

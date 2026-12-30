@@ -98,12 +98,14 @@ export function compactNeedsRemark(rack, nr, plates, baseNr = rack?.num_racks) {
  *  Platten dort liegen. Würde ein eingetragenes Fach leer, geht das nur mit dieser Bestätigung: Liegt dort
  *  noch eine Platte, legte der Arm einen Druck darauf ab. Verglichen werden Fächer, nie die gespeicherte
  *  Reihenfolge, denn die steht nach einem halben Speichern schon im Regal.
- *  → { gone, ask, moved, remark, blocked } */
+ *  Passt eine Bestätigung nicht mehr (`stale`), geht es erst nach einer neuen Entscheidung weiter.
+ *  → { gone, ask, moved, stale, remark, blocked } */
 export function plateChange({ old = [], next = [], counted, movedFor = '' }) {
   const gone = old.filter(k => !next.includes(k))
   const ask = next.length > 0 && gone.length > 0
   const moved = ask && movedFor === next.join()
-  return { gone, ask, moved, remark: counted ? !ask || moved : moved, blocked: !!counted && ask && !moved }
+  const stale = ask && !!movedFor && !moved
+  return { gone, ask, moved, stale, remark: counted ? !ask || moved : moved, blocked: stale || (!!counted && ask && !moved) }
 }
 
 /** Fährt der Arm in jedem Regal schon mit diesem Fachabstand? Verglichen wird mit der

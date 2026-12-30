@@ -36,11 +36,12 @@ export function usePlatePlan({ old, body, counted, turned }) {
   const preview = usePlatePreview(body && (counted || old.length) ? body : null)
   const change = plateChange({ old, next: preview.marks, counted, movedFor })
   const wanted = counted || !!movedFor
+  const shown = wanted || turned          // nur umgestellt: Fehler zeigen, aber nicht sperren
   return {
     remark: change.remark,
     marks: counted || change.remark ? preview.marks : old,
-    busy: wanted && preview.busy,
-    error: wanted ? preview.error : '',
+    busy: shown && preview.busy,
+    error: shown ? preview.error : '',
     retry: preview.retry,
     blocked: preview.busy || change.blocked || (wanted && !!preview.error),
     hint: { ...change, counted, turned, onMoved: on => setMovedFor(on ? preview.marks.join() : '') },
@@ -72,8 +73,8 @@ export function PlateWhere({ plan, error }) {
 export default function PlateStart({ value, onChange, hint }) {
   const { tr } = useLanguage()
   const text = usePlateText()
-  const { ask, counted, turned, gone, moved, onMoved } = hint
-  const warn = counted || turned
+  const { ask, counted, turned, gone, moved, stale, onMoved } = hint
+  const warn = counted || turned || stale
   return (
     <div className="space-y-2">
       <p className="text-sm text-surface-300">{tr('Wo beginnst du mit den leeren Platten?')}</p>
@@ -95,6 +96,10 @@ export default function PlateStart({ value, onChange, hint }) {
             <input type="checkbox" checked={moved} onChange={e => onMoved(e.target.checked)} />
             <span className="text-sm text-surface-200">{tr('Ich habe die Platten umgelegt, neu eintragen')}</span>
           </label>
+          {stale && <p className="text-xs text-amber-300" role="alert">{tr('Die Fächer haben sich seit deiner Bestätigung geändert. Bitte neu entscheiden.')}</p>}
+          {stale && !counted && (
+            <button type="button" className="btn-secondary text-xs" onClick={() => onMoved(false)}>{tr('Nicht umgelegt, Platten bleiben eingetragen')}</button>
+          )}
         </div>
       )}
     </div>

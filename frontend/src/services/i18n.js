@@ -3159,6 +3159,8 @@ const EN_STRINGS = {
   "Die eingetragenen Platten bleiben, wo sie sind. Die neue Reihenfolge gilt, sobald du neu einlegst.": "The plates already entered stay where they are. The new order applies the next time you load plates.",
   "Ich habe die Platten umgelegt, neu eintragen": "I have moved the plates, enter them again",
   "Danach gelten als leer: {0}. Nimm dort liegende Platten vorher heraus und leg alle genau in die angezeigten Fächer.": "After this, these count as empty: {0}. First remove any plates lying there and put all plates exactly in the slots shown.",
+  "Die Fächer haben sich seit deiner Bestätigung geändert. Bitte neu entscheiden.": "The slots have changed since you confirmed. Please decide again.",
+  "Nicht umgelegt, Platten bleiben eingetragen": "Not moved, keep the plates as entered",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */
