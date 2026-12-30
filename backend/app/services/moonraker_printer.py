@@ -228,6 +228,7 @@ def normalize(st: dict) -> dict:
         "progress": None if progress is None else round(progress * 100, 1),
         "remaining_min": remaining,
         "subtask_name": ps.get("filename") or "",
+        "total_seconds": _num(ps.get("total_duration")),
         "layer": info.get("current_layer"),
         "total_layers": info.get("total_layer"),
         "nozzle_temp": cur.get("temp"),

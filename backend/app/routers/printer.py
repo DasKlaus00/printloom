@@ -635,20 +635,20 @@ def _book_direct_print(device, name: str = "", height_mm: Optional[float] = None
 
     Gebucht wird VOR dem Startbefehl: Geht nur die Antwort verloren, druckt der Drucker
     trotzdem. Ruht die Farm, zählt jeder Drucker (welchen sie als nächsten nimmt, steht
-    nicht fest); läuft sie mit einem anderen, bleibt ihr Bett unberührt.
+    nicht fest). Gilt die Buchung einem anderen Drucker, steht dieser hier extra.
 
     → Rücknahme für den Fall, dass der Drucker eindeutig ablehnt."""
     from app.routers import autofarm
     farm = autofarm._farm
-    if farm.get("running") and farm.get("bambu_id") not in (None, device.id):
-        return lambda: None
+    vermerkt = device.id in (farm.get("_other_beds") or ())
+    if autofarm.counts_for_other_printer(device.id):
+        if not autofarm.note_other_bed(device.id):
+            raise HTTPException(507, autofarm.STATE_UNSAVED)
+        return lambda: None if vermerkt else autofarm.note_other_bed(device.id, False)
     vorher, hinweis = autofarm.bed_marks(), farm.get("recovery")
-    anderer = autofarm.adoptable_elsewhere(device.id)      # vor der Buchung: sie löscht den Vermerk
     autofarm.note_bed_print(device, name, height_mm, direct=True)
     autofarm._set_bed("printing")
     farm["recovery"] = autofarm._load_recovery()
-    if anderer:
-        farm["_adopt_marks"], farm["recovery"] = anderer, hinweis
     if not autofarm._persist_state():
         # Nach einem Neustart wüsste niemand mehr vom Druck auf dem Bett.
         autofarm.restore_bed(vorher)
@@ -661,7 +661,7 @@ def _book_direct_print(device, name: str = "", height_mm: Optional[float] = None
         if autofarm.bed_changes() != stand:
             return          # inzwischen neu gebucht, z. B. ein Druck auf dem anderen Drucker
         autofarm.restore_bed(vorher)
-        farm["recovery"] = hinweis if anderer else autofarm._load_recovery()
+        farm["recovery"] = autofarm._load_recovery()
     return undo
 
 

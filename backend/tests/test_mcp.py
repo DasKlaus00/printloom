@@ -491,16 +491,26 @@ def farm(monkeypatch):
         sent.append(c)
     monkeypatch.setattr(autofarm, "_send_print_cmd", cmd)
     for k, v in {"running": True, "paused": False, "paused_by": None, "stopping": False, "error": None,
-                 "error_class": None, "arm": {"holding": "none"}, "bed": "empty", "stop_reason": None}.items():
+                 "error_class": None, "arm": {"holding": "none"}, "bed": "empty", "stop_reason": None,
+                 "_printer_held": False}.items():
         monkeypatch.setitem(autofarm._farm, k, v)
     return sent
 
 
-def test_ki_hebt_nur_ihre_eigene_pause_auf(client, db, farm):
+@pytest.mark.parametrize("stand_schon", [False, True])
+def test_ki_hebt_nur_ihre_eigene_pause_auf(client, db, farm, monkeypatch, stand_schon):
+    """Stand der Drucker schon vor ihrer Pause oder antwortet er nicht, hebt sie auch die nicht auf."""
+    async def stand():
+        return stand_schon
+    monkeypatch.setattr(autofarm, "_printer_was_paused", stand)
     key = _key()
     assert not _tool(client, key, "pause_farm")["isError"]
     assert autofarm._farm["paused_by"] == "ai"
-    assert not _tool(client, key, "resume_farm")["isError"]
+    r = _tool(client, key, "resume_farm")
+    if stand_schon:
+        assert r["isError"] and farm == ["pause"] and autofarm._farm["paused"]
+        return
+    assert not r["isError"]
     assert farm == ["pause", "resume"] and autofarm._farm["paused_by"] is None
 
 

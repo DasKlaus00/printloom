@@ -42,11 +42,9 @@ def druck(monkeypatch, tmp_path):
             return lage["reports"].pop(0)
         return lage["reports"][0]
 
-    async def do_send(job, device, use_ams):
+    async def do_send(job, device, use_ams, check_filament=False):
         lage["gesendet"].append(job["id"])
-
-    async def filament(*a):
-        lage["filament"] += 1
+        lage["filament"] += check_filament
 
     async def print_cmd(cmd):
         lage["befehle"].append(cmd)
@@ -62,7 +60,6 @@ def druck(monkeypatch, tmp_path):
     monkeypatch.setattr(af.bambu_manager, "request_pushall", lambda d: True)
     monkeypatch.setattr(af.bambu_manager, "last_status", last_status)
     monkeypatch.setattr(af, "_do_send_file", do_send)
-    monkeypatch.setattr(af, "_ensure_ams_ready", filament)
     monkeypatch.setattr(af, "_send_print_cmd", print_cmd)
     monkeypatch.setattr(af, "capture_snapshot", nichts)
     monkeypatch.setattr(af, "_handle_hms", nichts)

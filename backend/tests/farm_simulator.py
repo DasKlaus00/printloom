@@ -97,6 +97,7 @@ class Welt:
             self.arm = None
 
     boeden = 1
+    verbindung = (0, 1)          # neue Nummer = Drucker war weg
 
     def reicht(self, r, f):
         return [f"{r}-{f + i}" for i in range(self.boeden)]
@@ -252,6 +253,8 @@ def farm(monkeypatch, tmp_path):
     monkeypatch.setattr(bm, "is_connected", lambda d: w.verbunden)
     monkeypatch.setattr(bm, "request_pushall", lambda d: True)
     monkeypatch.setattr(bm, "fresh_report", lambda d, *a, **k: w.verbunden)
+    monkeypatch.setattr(bm, "steady", lambda d: w.verbunden)
+    monkeypatch.setattr(bm, "connection_no", lambda d: w.verbindung)
     monkeypatch.setattr(bm, "status_age", lambda d: 0.1)
     monkeypatch.setattr(bm, "last_status", lambda d: w.status())
     monkeypatch.setattr(bm, "start_print", lambda d, n, **k: w.verbunden and w.start(n))
@@ -267,7 +270,8 @@ def farm(monkeypatch, tmp_path):
                      "geometry": None, "arm": dict(af._ARM_EMPTY), "_queue_next_id": 1}.items():
         monkeypatch.setitem(af._farm, key, val)
     for key in ("_plate_ready", "_restart_job", "_moving_plate", "_storing", "_queue_broken", "_status_cache",
-                "_returning", "_settings_mtime", "_sent_print", "_resume_due", "_rack_todo", "_parked_idle", "_maintenance"):
+                "_returning", "_settings_mtime", "_sent_print", "_resume_due", "_rack_todo", "_parked_idle", "_maintenance",
+                "_known_run", "_other_beds", "_own_files", "_run_device", "_z_homed_on", "_printer_held"):
         af._farm.pop(key, None)
     storage.write_json(af.SEQ_PATH, {"schema_version": af.SEQ_SCHEMA_VERSION, "seq_new": NEW, "seq_next": NEXT})
     storage.write_json(af.SETTINGS_PATH, {**farm_settings.DEFAULTS, "use_ams": False, "poll_interval": 1,

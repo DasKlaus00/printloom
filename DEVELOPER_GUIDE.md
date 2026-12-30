@@ -208,9 +208,12 @@ in `TOOLS` (`services/mcp_tools.py`):
 - `clean` in `bed_print` sagt, ob das Bett vor dem Druck nachweislich frei war. „empty“ oder „plate“
   allein beweist das nicht, denn einen Druck vom Display bucht Printloom nie. `plate_after` merkt sich
   deshalb, welcher Druck der letzte war, bevor die Platte hineinkam.
-- Wartet die laufende Farm ohne Druck (Leerlauf, Pause, Betriebszeit, zurückgestellte Jobs), merkt sie
-  sich den letzten Druck (`_note_rest`). Meldet der Drucker vor dem nächsten Job einen anderen, gilt
-  das Bett als belegt (`_foreign_print_gate`). Bei gestoppter Farm greift das nicht.
+- Die laufende Farm merkt sich den letzten Druck, den der Drucker nannte (`_known_run`). Meldet er vor
+  dem nächsten Job oder direkt vor dem Einlegen einen fremden, gilt das Bett als belegt
+  (`_foreign_print`). Ohne vollständigen Bericht hält sie an. Bei gestoppter Farm greift das nicht.
+- `bed` gehört zu EINEM Drucker. Ein Direktdruck auf einem anderen steht in `_other_beds` (überlebt den
+  Neustart): Ein Farmstart auf diesem Drucker fragt erst nach dem Bett, die Übernahme eines Laufs auf
+  dem ersten bleibt möglich.
 - Prüfhöhe und Referenzbild legt ein Mensch auf der Seite KI-Zugriff fest. Bis dahin wird die Fahrt nur
   berechnet und ins Log geschrieben.
 - Bestätigt wird „plate“ (leere Platte liegt), nie „empty“: Sonst legte der Arm eine zweite darauf.

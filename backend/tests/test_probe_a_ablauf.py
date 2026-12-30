@@ -224,7 +224,7 @@ def test_nach_stromausfall_faehrt_der_arm_nicht_zum_unreferenzierten_bett(farm, 
         async with api() as c:
             await start(c)
             assert await bis(druckt(farm))
-            farm.lage["flag"] = 0                         # aus und wieder an
+            farm.lage["flag"], farm.verbindung = 0, (0, 2)      # aus und wieder an
             farm.drucker["state"] = "IDLE"
             assert await bis(angehalten("print_lost"))
             bett.clear()
@@ -351,9 +351,71 @@ def test_direktdruck_auf_anderem_drucker_nimmt_das_uebernehmen_nicht_weg(farm):
             await neustart()
             assert await kann(c)
             printer._book_direct_print(db.query(Device).filter(Device.id == 3).first(), "anderer.3mf", 50.0)
-            rec = (await c.get("/api/autofarm/recovery")).json()
-            assert rec["can_adopt"], rec
+            assert (await c.get("/api/autofarm/recovery")).json()["can_adopt"]
+            assert (await start(c)).status_code == 409             # der Start fragt, nimmt aber nichts weg
+            await neustart()                                       # auch ein zweiter Neustart nicht
+            assert (await c.get("/api/autofarm/recovery")).json()["can_adopt"]
+            assert (await c.post("/api/autofarm/recovery/adopt")).status_code == 200
+            farm.drucker["state"] = "FINISH"
+            assert await bis(lambda: af._farm["jobs"][0]["status"] == "done")   # „error“ steht noch vom Neustart
+            await farm_simulator.ende(c)
+            assert af._farm["bed"] == "empty"
+            farm.drucker["state"] = "IDLE"
+            jobs(1)
+            # Drucker 3 hat noch seinen Direktdruck: Erst nachsehen, danach geht es.
+            r = await c.post("/api/autofarm/start", json={"bambu_id": 3, "use_ams": False, "poll_interval": 1})
+            assert r.status_code == 409 and af._farm["bed"] == "printed", r.text
+            assert (await c.post("/api/autofarm/recovery/dismiss", json={})).status_code == 200
+            assert af._farm["bed"] == "empty" and af._farm["_other_beds"] == []
     lauf(ablauf())
+
+
+def test_fremder_druck_waehrend_der_filament_pause(farm, monkeypatch):
+    """In einer langen Pause desselben Jobs druckt jemand am Gerät: Vor dem Einlegen fällt es auf."""
+    regal(farm)
+    jobs(1)
+    status_mit(farm)
+    echt = af._ensure_ams_ready
+    einmal = []
+
+    async def pause(*a):
+        if not einmal:
+            einmal.append(1)
+            farm.drucker = {"state": "FINISH", "polls": 0, "name": "vom_display.3mf",
+                            "seit": af._time.time() + 5000}
+            farm.bett = "druck"
+        await echt(*a)
+    monkeypatch.setattr(af, "_ensure_ams_ready", pause)
+
+    async def ablauf():
+        async with api() as c:
+            await start(c)
+            assert await bis(angehalten("bed_unknown"))
+            assert farm.starts == [] and farm.verstoesse == []
+            farm.bett = None
+            assert (await druecke(c, "confirm_bed_empty")).status_code == 200
+            await weiter(c)
+            assert await bis(druckt(farm))
+            farm.drucker["state"] = "FINISH"
+            assert await bis(fertig)
+            await farm_simulator.ende(c)
+    lauf(ablauf())
+    assert farm.verstoesse == []
+
+
+@pytest.mark.parametrize("vorher,jetzt,verbindung,fremd", [
+    ("none", ("x.3mf", 9), (0, 1), True), (("a.3mf", 5), ("a.3mf", 5), (0, 2), False),
+    (("a.3mf", 5), ("a.3mf", 9), (0, 1), True), (("a.3mf", 5), ("printloom_homing.3mf", 9), (0, 1), False),
+    (("a.3mf", 5), ("a.3mf", 0), (0, 1), False), (("a.3mf", 5), ("a.3mf", 0), (0, 2), True)])
+def test_wann_ein_druck_als_fremd_gilt(farm, vorher, jetzt, verbindung, fremd):
+    geraet = type("D", (), {"id": 1, "device_type": PrinterType.BAMBU_LAB})()
+    vor = vorher if vorher == "none" else [1, vorher[0], float(vorher[1])]
+    farm.verbindung = verbindung
+    farm.status_hook = lambda d: {"gcode_state": "FINISH", "subtask_name": jetzt[0], "gcode_start_time": str(jetzt[1])}
+    af._farm.update(running=True, _known_run=(vor, (0, 1)))
+    assert asyncio.run(af._foreign_print(geraet)) is fremd
+    farm.verbunden = False
+    assert asyncio.run(af._foreign_print(geraet)) is None
 
 
 # 10 ── Druck scheitert in der letzten Minute: Vorstart und Bergung
@@ -451,13 +513,14 @@ def _mit_bettfahrt():
 
 
 @pytest.mark.parametrize("flag,gesehen,weg", [
-    (7, True, False), (4, True, False), (0, True, True), (3, False, True),
-    (0, False, False), (None, True, False), (True, True, False)])
+    (7, (0, 1), False), (4, (0, 1), False), (0, (0, 1), True), (0, (0, 2), False), (3, None, True),
+    (0, None, False), (None, (0, 1), False), (True, (0, 1), False)])
 def test_wann_die_referenz_als_verloren_gilt(monkeypatch, flag, gesehen, weg):
-    """Meldet ein Modell die Referenz nie, beweist 0 nichts; X und Y dürfen stromlos sein."""
+    """Nur Z nicht referenziert UND neue Verbindung (0, 2) heißt: Der Drucker war aus."""
     monkeypatch.setattr(af.printer_link, "is_moonraker", lambda d: False)
     monkeypatch.setattr(af.printer_link, "last_status", lambda d: {"print": {"home_flag": flag}})
-    monkeypatch.setitem(af._farm, "_z_homed_seen", gesehen)
+    monkeypatch.setattr(af.bambu_manager, "connection_no", lambda d: (0, 2))
+    monkeypatch.setitem(af._farm, "_z_homed_on", gesehen)
     assert af._reference_lost(None) is weg
 
 
@@ -473,7 +536,7 @@ def test_stromausfall_karte_und_weiter_nach_der_entnahme(farm, monkeypatch):
         async with api() as c:
             await start(c)
             assert await bis(druckt(farm))
-            farm.lage["flag"] = 0
+            farm.lage["flag"], farm.verbindung = 0, (0, 2)
             farm.drucker["state"] = "FAILED"
             assert await bis(angehalten("bed_lost"))
             fahrten = list(farm.fahrten)

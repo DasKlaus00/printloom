@@ -45,7 +45,7 @@ def test_eine_meldung_je_pause(farm, monkeypatch, tmp_path):
             stand = lage["polls"]
             for _ in range(60):                                         # die Schleife muss die Pause sehen
                 await SCHLAF(0.003)
-            assert lage["polls"] <= stand + 1
+            assert lage["polls"] <= stand + 2          # höchstens die laufende Runde
             await c.post("/api/autofarm/pause", json={"paused": False})
             assert await bis(lambda: gemeldet() == 3)                   # Fortsetzen half nicht
             farm.status_hook = None                                     # druckt fertig

@@ -17,7 +17,7 @@ from typing import Optional
 from app.services import storage
 from app.db.database import SessionLocal
 from app.models.models import Device, PrinterType, SystemConfig
-from app.services import bambu_manager, credentials, device_settings, support_log
+from app.services import bambu_manager, credentials, device_settings, rack_store, support_log
 from app import paths
 
 router = APIRouter(tags=["System"])
@@ -699,7 +699,7 @@ BACKUP_SCHEMA = "printloom-backup/3"
 # (path, backup-key) for the flat JSON config files in the db dir.
 def _backup_files() -> list:
     from app.routers import autofarm, filaments, control, project
-    from app.services import ams_match, farm_settings, maintenance, nightly, rack_store
+    from app.services import ams_match, farm_settings, maintenance, nightly
     db_dir = _db_dir()
     return [
         (autofarm.SEQ_PATH,          "sequences"),
@@ -1439,6 +1439,14 @@ async def _import_backup(body: dict, exact: bool = False, before_write=None):
             prepared[key] = (path, rules[key][1]())
     if before_write is not None:
         await asyncio.to_thread(before_write)
+    # Reicht der Platz? Probeweise alles schreiben, bevor sich an Geräten oder Dateien etwas ändert.
+    try:
+        for key, (path, data) in prepared.items():
+            _safe_write_json(f"{path}.restore", data)
+    finally:
+        for path, _ in prepared.values():
+            if os.path.exists(f"{path}.restore"):
+                os.remove(f"{path}.restore")
     restored = []
     unmapped = []
     dropped: dict = {}
@@ -1482,7 +1490,7 @@ async def _import_backup(body: dict, exact: bool = False, before_write=None):
     except Exception:
         for key, (path, _) in prepared.items():
             try:
-                with _write_lock(key):
+                with rack_store._lock if key == "rack_slots" else _write_lock(key):
                     storage.put_back(path, old[path])
             except OSError as e:
                 logger.error(f"Restore failed and {key} could not be put back: {e}")

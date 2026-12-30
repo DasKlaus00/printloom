@@ -411,7 +411,8 @@ def apply_config(data: dict, body: dict) -> dict:
     Die übrigen Felder sind die gemeinsamen Werte."""
     was_mixed = rack_logic.is_mixed(data)
     before = {r: rack_logic.is_compact(rack_logic.rack_cfg(data, r)) for r in rack_logic.rack_numbers(data)}
-    had_magazine = was_mixed or int(data.get("magazine_slot") or 0) > 0
+    had_magazine = {r for r in rack_logic.rack_numbers(data)
+                    if rack_logic.magazine_slot_of(rack_logic.rack_cfg(data, r))}
     overrides = body.get("rack_overrides", data.get("rack_overrides")) or {}
     data.pop("rack_overrides", None)       # bis zum Schluss geht es um die gemeinsamen Werte
     if "num_racks" in body:
@@ -526,12 +527,13 @@ def apply_config(data: dict, body: dict) -> dict:
     defs = (defs + [DEFAULT_MAGAZINE_DEFAULT] * nr)[:nr]
     data["magazine_defaults"] = defs
     cnts = [max(0, int(c)) for c in data.get("magazine_counts", [])]
-    if not had_magazine and mag and not isinstance(body.get("magazine_counts"), list) \
-            and body.get("reset_counts") is not True:
-        cnts = []                # der alte Zähler stammt von vor dem Umbau, niemand hat gezählt
     # Neues Magazin: 0, nicht die Sollzahl. Bis v1.1.102 galten nie eingelegte Platten als
     # vorhanden, und der Arm griff ins Leere.
     cnts = (cnts + [0] * nr)[:nr]
+    if not isinstance(body.get("magazine_counts"), list) and body.get("reset_counts") is not True:
+        # Auch ein alter Zähler von vor einem Umbau zählt nicht: Niemand hat nachgesehen.
+        cnts = [c if r in had_magazine or not rack_logic.magazine_slot_of(rack_logic.rack_cfg(data, r)) else 0
+                for r, c in enumerate(cnts, 1)]
     # Sinkt in DIESER Eingabe die Sollzahl, wird der Bestand darauf gekappt. Sonst
     # bleibt er, wie er ist — auch über der Sollzahl, wenn der Nutzer ihn so
     # eingetragen hat (ein stilles Kappen wäre wieder eine Änderung ohne Auftrag).

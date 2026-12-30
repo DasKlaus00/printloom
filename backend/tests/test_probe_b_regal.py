@@ -81,3 +81,14 @@ def test_abgebrochenes_zurueckholen_sperrt_den_start(anlage, monkeypatch):
         return                                      # beide oder keine: auch gut
     r = start_erlaubt()
     assert r.status_code == 400, f"Start mit geplant/gefahren {abstaende()} mm: {r.status_code}"
+
+
+def test_alter_magazinzaehler_lebt_beim_umbau_nicht_auf():
+    d = rack_store.default_data(3, 6)
+    d.update(magazine_defaults=[4, 4, 4], magazine_counts=[4, 4, 4])
+    rack_store.apply_config(d, {"rack_type": "compact", "slot_height_mm": 16})
+    d["magazine_counts"] = [4, 4, 4]                  # Anlagen aus älteren Versionen behielten den Wert
+    ueber = {"1": {"rack_type": "standard", "slots": 6, "slot_height_mm": 55, "content": "both"}}
+    rack_store.apply_config(d, {"rack_overrides": ueber})
+    assert rack_logic.magazine_slot_of(rack_logic.rack_cfg(d, 1)), d["rack_overrides"]
+    assert d["magazine_counts"][0] == 0
