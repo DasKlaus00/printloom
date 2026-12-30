@@ -356,7 +356,7 @@ def update_slot(slot_id: str, body: dict):
             raise HTTPException(400, f"An Platz {rack} steht kein Regal")
         # Geprüft wird das Fach, wie der Mensch es sieht. Die Frist zum Rückgängig endet erst,
         # wenn nichts mehr ablehnt.
-        checked = rack_store.booked(data)
+        checked = rack_store.settled_copy(data, slot_id)
         slot = checked["slots"][slot_id]
         old_status = slot.get("status")
         if body.get("status") == rack_logic.OFF:
