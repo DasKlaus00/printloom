@@ -186,7 +186,7 @@ function RackManager() {
               {tr('Anzahl Racks')}
               <span className="text-surface-700 ml-1">{tr('(nebeneinander)')}</span>
             </label>
-            <input
+            <input aria-label={tr('Anzahl Racks')}
               type="number" min="1" max={data?.limits?.num_racks?.[1]} value={numRacks} disabled={locked}
               onChange={e => setNumRacks(e.target.value)}
               className="font-mono w-full"
@@ -197,7 +197,7 @@ function RackManager() {
               {tr('Fächer pro Rack')}
               <span className="text-surface-700 ml-1">{tr('(übereinander)')}</span>
             </label>
-            <input
+            <input aria-label={tr('Fächer pro Rack')}
               type="number" min="1" max={data?.limits?.slots_per_rack?.[1]} value={slotsPerRack} disabled={locked}
               onChange={e => setSlotsPerRack(e.target.value)}
               className="font-mono w-full"
@@ -205,7 +205,7 @@ function RackManager() {
           </div>
           <div>
             <label className="text-xs text-surface-500 block mb-1">{tr('Fachhöhe (mm)')}</label>
-            <input
+            <input aria-label={tr('Fachhöhe (mm)')}
               type="number" min="10" max="500" step="1" value={slotH} disabled={locked}
               onChange={e => setSlotH(e.target.value)}
               className="font-mono w-full"
@@ -216,12 +216,12 @@ function RackManager() {
               {tr('Fächer-Toleranz (mm)')}
               <span className="text-surface-700 ml-1">{tr('(Überstand nach oben)')}</span>
             </label>
-            <input
+            <input aria-label={tr('Fächer-Toleranz (mm)')}
               type="number" min="0" max="100" step="1" value={slotTol}
               onChange={e => setSlotTol(e.target.value)}
               className="font-mono w-full"
             />
-            <p className="text-[10px] text-surface-600 mt-1">
+            <p className="text-[11px] text-surface-600 mt-1">
               {tr('Wie weit ein Objekt über sein oberstes Fach ragen darf, bevor ein weiteres reserviert wird. Höher = weniger Fächer, aber Kollisionsgefahr.')}
             </p>
           </div>}

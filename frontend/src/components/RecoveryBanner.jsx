@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react'
 import { autofarmService } from '../services/api'
 import { useLanguage, locale } from '../services/i18n'
 import { recoveryHint } from '../services/recovery'
-import { pushToast } from '../services/toast'
+import { pushToast, toastFreedSlots } from '../services/toast'
 import { apiError } from '../services/apiError'
 import Icon from './Icon'
 import HoldButton from './HoldButton'
@@ -58,6 +58,7 @@ export default function RecoveryBanner({ onDismissed, reloadKey, hidden = false 
       const r = await autofarmService.dismissRecovery({ arm_cleared: cleared, bed_cleared: cleared })
       if (r.data?.pending) { setShort(true); load() }
       else { setRec(null); setShort(false) }
+      toastFreedSlots(r, tr)
       onDismissed?.()
     } catch (e) {
       // Hinweis stehen lassen, damit er nicht still verschwindet.

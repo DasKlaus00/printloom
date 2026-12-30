@@ -796,13 +796,13 @@ docker compose up -d`}
         </p>
 
         <div className="space-y-2">
-          <label className="flex items-center gap-2 text-xs text-surface-300 cursor-pointer">
+          <label className="flex items-center gap-2 min-h-[44px] text-xs text-surface-300 cursor-pointer">
             <input type="checkbox" checked={withSecrets} onChange={e => setWithSecrets(e.target.checked)} />
             {tr('Zugangsdaten mitsichern (für einen Umzug auf ein neues Gerät)')}
           </label>
           {withSecrets && (
             <div className="pl-6 space-y-1.5">
-              <input type="password" value={backupPw} onChange={e => setBackupPw(e.target.value)}
+              <input aria-label={tr('Passwort (mind. 8 Zeichen, empfohlen)')} type="password" value={backupPw} onChange={e => setBackupPw(e.target.value)}
                 autoComplete="new-password" placeholder={tr('Passwort (mind. 8 Zeichen, empfohlen)')}
                 className="text-sm w-full max-w-xs" />
               <p className={`text-[11px] ${backupPw ? 'text-surface-500' : 'text-amber-500/90'}`}>
@@ -854,7 +854,7 @@ docker compose up -d`}
               <p className="text-xs text-surface-300">
                 {tr('Die Zugangsdaten in diesem Backup sind verschlüsselt. Passwort eingeben — oder ohne Zugangsdaten einspielen.')}
               </p>
-              <input type="password" value={importPw} onChange={e => setImportPw(e.target.value)}
+              <input aria-label={tr('Backup-Passwort')} type="password" value={importPw} onChange={e => setImportPw(e.target.value)}
                 autoComplete="off" autoFocus placeholder={tr('Backup-Passwort')}
                 className="text-sm w-full max-w-xs" />
             </>)}

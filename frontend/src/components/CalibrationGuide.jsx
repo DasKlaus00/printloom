@@ -148,7 +148,7 @@ function FineRow({ label, value, axes, onNudge, busy, note }) {
             <button type="button" disabled={busy || value === null} onClick={() => onNudge(axis, flip ? 1 : -1)}
               aria-label={`${label}, ${name} −`} className="btn btn-secondary btn-sm w-11 min-h-[44px]">−</button>
             <span className="font-mono text-sm text-center w-20 text-surface-100">
-              <span className="block text-[10px] text-surface-500">{name}</span>{val ?? '—'}
+              <span className="block text-[11px] text-surface-500">{name}</span>{val ?? '—'}
             </span>
             <button type="button" disabled={busy || value === null} onClick={() => onNudge(axis, flip ? -1 : 1)}
               aria-label={`${label}, ${name} +`} className="btn btn-secondary btn-sm w-11 min-h-[44px]">+</button>

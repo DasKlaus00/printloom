@@ -166,7 +166,7 @@ export default function Library({ setCurrentPage }) {
     <div className="space-y-4">
       <PageHeader title={tr('Bibliothek')} subtitle={tr('Sprachpakete, Drucker-Profile und Sequenzen')}
         actions={<>
-          <span className="text-[10px] text-surface-600">{tr('Stand')}: {timeAgo(data?.fetched_at, tr)}</span>
+          <span className="text-[11px] text-surface-600">{tr('Stand')}: {timeAgo(data?.fetched_at, tr)}</span>
           <BusyButton busy={loading} busyLabel={tr('Lade…')} onClick={() => load(true)} disabled={loading}
             className="btn-secondary text-sm disabled:opacity-50">{tr('⟳ Aktualisieren')}</BusyButton>
         </>} />
@@ -183,7 +183,7 @@ export default function Library({ setCurrentPage }) {
             return { id: k.id, label: tr(k.label),
                      content: <><Icon name={k.icon} /> {tr(k.label)} <span className="text-sub">({n})</span></> }
           })} />
-        <input type="text" value={q} onChange={e => setQ(e.target.value)}
+        <input aria-label={tr('Suchen (Name, Autor, Beschreibung)…')} type="text" value={q} onChange={e => setQ(e.target.value)}
           placeholder={tr('Suchen (Name, Autor, Beschreibung)…')}
           className="flex-1 min-w-[180px] text-xs py-1" />
       </div>
@@ -211,12 +211,12 @@ export default function Library({ setCurrentPage }) {
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-surface-100 break-words">{it.name}</p>
-                    <span className={`inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded border ${meta.cls || 'border-surface-700 text-surface-400'}`}>
+                    <span className={`inline-block mt-1 text-[11px] px-1.5 py-0.5 rounded border ${meta.cls || 'border-surface-700 text-surface-400'}`}>
                       <Icon name={meta.icon} /> {tr(meta.label || it.kind)}
                     </span>
                   </div>
                   {it.version && (
-                    <span className="text-[10px] font-mono text-surface-500 shrink-0"
+                    <span className="text-[11px] font-mono text-surface-500 shrink-0"
                       title={tr('Version des Eintrags')}>v{it.version}</span>
                   )}
                 </div>
@@ -225,7 +225,7 @@ export default function Library({ setCurrentPage }) {
                   ? <p className="text-[11px] text-surface-400 leading-relaxed">{it.description}</p>
                   : <p className="text-[11px] text-surface-600 italic">{tr('Keine Beschreibung')}</p>}
 
-                <dl className="text-[10px] space-y-0.5 pt-1.5 border-t border-surface-700">
+                <dl className="text-[11px] space-y-0.5 pt-1.5 border-t border-surface-700">
                   <div className="flex gap-2">
                     <dt className="text-surface-600 w-14 shrink-0">{tr('Autor')}</dt>
                     <dd className="text-surface-400 min-w-0 break-words">{it.author || tr('unbekannt')}</dd>
@@ -250,7 +250,7 @@ export default function Library({ setCurrentPage }) {
 
       {msg && <p className={`text-[12px] ${msg.err ? 'text-red-400' : 'text-emerald-400'}`}>{msg.text}</p>}
 
-      <p className="text-[10px] text-surface-600">
+      <p className="text-[11px] text-surface-600">
         {tr('Inhalte kommen von {0} und werden vor der Anzeige geprüft. Übernommen wird nur, was du bestätigst.', cfg?.server_url || '—')}
       </p>
 
@@ -258,7 +258,7 @@ export default function Library({ setCurrentPage }) {
       {preview && (
         <Sheet title={preview.item?.name} onClose={() => setPreview(null)} width="max-w-2xl">
           <div className="space-y-3">
-            <p className="text-[10px] text-surface-500">
+            <p className="text-[11px] text-surface-500">
               {tr(KIND_META[preview.item?.kind]?.label || preview.item?.kind)}
               {preview.item?.version && ` · v${preview.item.version}`}
               {preview.item?.author && ` · ${preview.item.author}`}
@@ -279,12 +279,12 @@ export default function Library({ setCurrentPage }) {
                   </p>
                 )}
                 {preview.item?.kind === 'language' && preview.content?.code && (
-                  <p className="text-[10px] text-surface-500">
+                  <p className="text-[11px] text-surface-500">
                     {tr('Wird als Sprache „{0}" ({1}) installiert — unabhängig vom Katalog-Namen.',
                         preview.content.code, preview.content.name || preview.content.code)}
                   </p>
                 )}
-                <pre className="text-[10px] leading-snug font-mono text-surface-300 bg-surface-900/70 border border-surface-700/60 rounded-lg p-2 overflow-auto max-h-72 whitespace-pre-wrap">
+                <pre className="text-[11px] leading-snug font-mono text-surface-300 bg-surface-900/70 border border-surface-700/60 rounded-lg p-2 overflow-auto max-h-72 whitespace-pre-wrap">
                   {JSON.stringify(preview.content, null, 2)?.slice(0, 8000)}
                 </pre>
                 <div className="flex justify-end gap-2">

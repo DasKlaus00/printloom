@@ -143,7 +143,6 @@ const EN_STRINGS = {
   'Nicht geladen: {0} — „Speichern“ bleibt gesperrt.': 'Not loaded: {0} — “Save” stays disabled.',
   'Kamera-Einstellungen nicht geladen — „Speichern“ bleibt gesperrt.': 'Camera settings not loaded — “Save” stays disabled.',
   'Regal-Aufbau nicht geladen — Fach-Makros gesperrt.': 'Rack layout not loaded — slot macros disabled.',
-  'Kompakt-Regal: Die alten Fach-Makros passen nicht dazu. Regal-Bewegungen im Tab „Drucker & Regale“ testen.': 'Compact rack: the old slot macros do not fit it. Test rack moves in the “Printers & racks” tab.',
   'Übernehme…': 'Applying…',
   '⚠ Diese Sequenz steuert den OTTOeject. Nach dem Übernehmen im Sequenz-Editor prüfen und einmal ohne Platte testen — fremde Koordinaten können die Mechanik beschädigen.':
     '⚠ This sequence drives the OTTOeject. After applying, review it in the sequence editor and test once without a plate — foreign coordinates can damage the mechanics.',
@@ -3082,6 +3081,19 @@ const EN_STRINGS = {
   "Unbekannte Druckzeit: {0}": "Unknown print time: {0}",
   "Zuletzt wurde eine Platte gegriffen. Mit Platte am Greifer fährt der Schnelltest nicht: erst ablegen oder abnehmen.": "A plate was gripped last. The quick test does not run with a plate in the gripper: put it down or take it off first.",
   "Zuletzt wurde von Hand eine Platte gegriffen. Erst ablegen oder abnehmen und „Greifer ist leer“ tippen.": "A plate was last gripped by hand control. Put it down or take it off first, then tap “Gripper is empty”.",
+  "AMS-Fach für {0}": "AMS slot for {0}",
+  "{0} aus der Warteschlange nehmen": "Remove {0} from the queue",
+  "Aus der Warteschlange nehmen": "Remove from the queue",
+  "von": "from",
+  "Magazin Regal {0}": "Magazine rack {0}",
+  "LAN-Subnetz": "LAN subnet",
+  "Farbe (Hex)": "Color (hex)",
+  "Dateiname": "File name",
+  "Dateien auswählen": "Choose files",
+  "Ordnername": "Folder name",
+  "Webcam-URL": "Webcam URL",
+  "Kompakt-Regal: Die alten Fach-Makros passen nicht dazu. Regal-Bewegungen testest du unter „Kalibrierung“.": "Compact rack: the old slot macros do not fit. Test rack moves under “Calibration”.",
+  "Fach {0} ist wieder frei. Liegt dort doch eine Platte, bitte im Regal eintragen.": "Slot {0} is free again. If there is a plate in it after all, please enter it in the rack.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

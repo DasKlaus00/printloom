@@ -157,6 +157,15 @@ def _arm_pitch(racks: int):
         + ottoeject_motion.SLOT_Z_EXTRA
 
 
+def _keep_marks(body: dict, current: dict, compact_new: bool) -> None:
+    """Mit Magazin zählt der Stapel, markierte Leerplatten fielen weg. Im Assistenten ist das
+    eine bewusste Umstellung; hier lägen die Platten noch da, und der Arm legte darauf ab."""
+    marks = rack_logic.marked_empty_plates(current)
+    if marks and not compact_new and rack_store._number(
+            {"magazine_slot": 0, **body}, "magazine_slot", int) > 0:
+        raise rack_store.RackShrinkConflict([f"{r}-{s}" for r, s in marks])
+
+
 def rack_body(incoming: dict, current: dict, *, from_backup: bool = False) -> dict:
     """Regal-Aufbau aus Profil oder Backup als Eingabe für rack_store.apply_config.
     ValueError, wenn er nicht sicher zum vorhandenen Regal passt.
@@ -215,17 +224,13 @@ def rack_body(incoming: dict, current: dict, *, from_backup: bool = False) -> di
                     f"Die Fachhöhe im Profil ({planned['slot_height_mm']:g} mm) ist größer als der "
                     f"Fachabstand des Arms ({pitch:g} mm). Fachabstand zuerst im Setup-Assistenten "
                     "einstellen.")
+        _keep_marks(body, current, compact_new)
         return body
 
     # Das Backup enthält die Regal-Datei selbst: Ohne Bauart ist es ein Standard-Regal.
     body.setdefault("rack_type", "standard")
     compact_new = rack_logic.is_compact(body)
-    marks = rack_logic.marked_empty_plates(current)
-    if marks and not compact_new and rack_store._number(
-            {"magazine_slot": 0, **body}, "magazine_slot", int) > 0:
-        # Mit Magazin zählt der Stapel, die Marken fielen weg. Im Assistenten ist das eine
-        # bewusste Umstellung; hier lägen die Platten noch da, und der Arm legte darauf ab.
-        raise rack_store.RackShrinkConflict([f"{r}-{s}" for r, s in marks])
+    _keep_marks(body, current, compact_new)
     if compact_new != compact_now:
         belegt = sorted(k for k, s in (current.get("slots") or {}).items() if rack_store._slot_in_use(s))
         if belegt:

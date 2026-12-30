@@ -101,7 +101,7 @@ export default function SetupHealth({ compact = false }) {
           const ic = ICON[c.state] ?? ICON.warn
           return (
             <div key={c.key} className="flex items-center gap-2 text-xs">
-              <span className={`w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold ${ic.cls}`}>{ic.sym}</span>
+              <span className={`w-4 h-4 rounded-full flex items-center justify-center text-[11px] font-bold ${ic.cls}`}>{ic.sym}</span>
               <span className="text-surface-300">{c.label}</span>
               <span className="text-surface-600 ml-auto truncate max-w-[55%] text-right">{c.detail}</span>
             </div>

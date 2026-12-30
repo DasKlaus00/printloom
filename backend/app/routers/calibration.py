@@ -183,9 +183,9 @@ async def step(request: dict, db: Session = Depends(get_db)):
     except ValueError as e:
         raise HTTPException(400, str(e))
     _check_script(g, script, op, w)
-    # Beim Ablegen ist die Platte erst nach dem letzten Schritt vom Greifer.
-    last = index == len(motion.compact_waypoints(g, op, w["rack"], w["slot"])) - 1
-    running = await _run(db, script, op if op == "grab" or last else None)
+    # Beim Ablegen ist die Platte erst nach dem Herausfahren vom Greifer. Der letzte Schritt
+    # allein genügt nicht: Vor dem Einlernen des Einlege-Punkts endet der Ablauf vor dem Regal.
+    running = await _run(db, script, op if op == "grab" or point["id"] == "leave" else None)
     return {"success": True, "script": script, "running": running, "step": point["id"]}
 
 
@@ -194,7 +194,7 @@ async def gripper_empty():
     """Jemand hat nachgesehen: Von der Handfahrt hängt nichts mehr am Greifer. Ändert nichts
     an dem, was die Farm über Greifer und Bett weiß."""
     from app.routers import autofarm
-    autofarm._farm.pop("_hand_plate", None)
+    autofarm.set_hand_plate(False)
     return {"success": True}
 
 

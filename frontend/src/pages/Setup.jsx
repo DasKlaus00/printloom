@@ -36,7 +36,7 @@ function StepDots({ step }) {
               : 'border-surface-700 text-surface-600'
             }`}>{i < step ? '✓' : i + 1}</div>
             {/* Schmal steht nur der Name des laufenden Schritts da, sonst liefe die Zeile hinaus. */}
-            <span className={`text-[10px] ${i === step ? 'text-blue-300' : 'sr-only sm:not-sr-only text-surface-600'}`}>{tr(label)}</span>
+            <span className={`text-[11px] ${i === step ? 'text-blue-300' : 'sr-only sm:not-sr-only text-surface-600'}`}>{tr(label)}</span>
           </div>
           {i < STEPS.length - 1 && <div className={`flex-1 h-px mt-3.5 ${i < step ? 'bg-emerald-600' : 'bg-surface-700'}`} />}
         </React.Fragment>
@@ -137,7 +137,7 @@ export default function Setup({ setCurrentPage }) {
         {tr('Printloom läuft in einem Docker-Bridge-Netz und sieht dein LAN nicht automatisch. Gib dein LAN-Subnetz ein und suche erneut — oder nutze „network_mode: host".')}
       </p>
       <div className="flex items-center gap-2">
-        <input type="text" value={scanSubnet} onChange={e => setScanSubnet(e.target.value)}
+        <input aria-label={tr('LAN-Subnetz')} type="text" value={scanSubnet} onChange={e => setScanSubnet(e.target.value)}
           placeholder="192.168.1" className="text-xs font-mono py-1 w-32" />
         <button onClick={() => runDiscover(scanSubnet)} disabled={discovering || !scanSubnet.trim()}
           className="btn-secondary text-xs disabled:opacity-50">{tr('Erneut suchen')}</button>
@@ -512,8 +512,8 @@ export default function Setup({ setCurrentPage }) {
                 oben, wo noch nichts eingegeben wurde. */}
             <div className="border border-surface-700 rounded-lg p-3 bg-surface-900/50">
               <label className="text-xs font-medium text-surface-300 block mb-1"><Icon name="globe" /> {tr('Sprache')}</label>
-              <p className="text-[10px] text-surface-600 mb-2">{tr('Gilt für die ganze Oberfläche. Später jederzeit unter „System" änderbar.')}</p>
-              <select value={lang} onChange={e => { if (e.target.value !== lang) setLanguage(e.target.value) }}
+              <p className="text-[11px] text-surface-600 mb-2">{tr('Gilt für die ganze Oberfläche. Später jederzeit unter „System" änderbar.')}</p>
+              <select aria-label={tr('Sprache')} value={lang} onChange={e => { if (e.target.value !== lang) setLanguage(e.target.value) }}
                 className="w-full text-sm">
                 {availableLanguages().map(l => (
                   <option key={l.code} value={l.code}>{l.name}{l.builtin ? '' : ' ·'}</option>
@@ -524,8 +524,8 @@ export default function Setup({ setCurrentPage }) {
             {/* 2.1: Zeitzone gleich am Anfang — Basis für Betriebszeiten & Uhrzeiten */}
             <div className="border border-surface-700 rounded-lg p-3 bg-surface-900/50">
               <label className="text-xs font-medium text-surface-300 block mb-1"><Icon name="clock" /> {tr('Zeitzone')}</label>
-              <p className="text-[10px] text-surface-600 mb-2">{tr('Maßgeblich für Betriebszeiten & angezeigte Uhrzeiten. Der Server läuft sonst in UTC — die Farm würde zur falschen Uhrzeit starten.')}</p>
-              <select value={tz} onChange={e => saveTz(e.target.value)} className="w-full text-sm">
+              <p className="text-[11px] text-surface-600 mb-2">{tr('Maßgeblich für Betriebszeiten & angezeigte Uhrzeiten. Der Server läuft sonst in UTC — die Farm würde zur falschen Uhrzeit starten.')}</p>
+              <select aria-label={tr('Zeitzone')} value={tz} onChange={e => saveTz(e.target.value)} className="w-full text-sm">
                 {(TIMEZONES.includes(tz) ? TIMEZONES : [tz, ...TIMEZONES]).map(z => (
                   <option key={z} value={z}>{z}{z === browserTz ? tr(' (erkannt)') : ''}</option>
                 ))}
@@ -553,7 +553,7 @@ export default function Setup({ setCurrentPage }) {
 
             {!savedRack?.mixed && <label className="block border border-surface-700 rounded-lg p-3 bg-surface-900/50">
               <span className="text-xs font-medium text-surface-300">{tr('Anzahl Regale')}</span>
-              <p className="text-[10px] text-surface-600 mb-1.5">{tr('Wie viele Regal-Türme stehen neben dem Drucker? (Regal 1 = direkt am Drucker)')}</p>
+              <p className="text-[11px] text-surface-600 mb-1.5">{tr('Wie viele Regal-Türme stehen neben dem Drucker? (Regal 1 = direkt am Drucker)')}</p>
               <input type="number" min="1" max="10" value={nr} onChange={e => { nrEdited.current = true; setNr(e.target.value) }}
                 className="w-24 text-sm" />
             </label>}
@@ -562,7 +562,7 @@ export default function Setup({ setCurrentPage }) {
               <div key={group.id} className="space-y-2">
                 <div>
                   <p className="text-xs font-medium text-surface-300">{tr(group.title)}</p>
-                  <p className="text-[10px] text-surface-600">{tr(group.hint)}</p>
+                  <p className="text-[11px] text-surface-600">{tr(group.hint)}</p>
                 </div>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {group.options.map(opt => {
@@ -588,7 +588,7 @@ export default function Setup({ setCurrentPage }) {
                             active ? 'border-blue-400 bg-blue-500' : 'border-surface-600'}`} />
                           <span className={`text-sm font-medium ${active ? 'text-blue-200' : 'text-surface-300'}`}>{tr(opt.name)}</span>
                           {opt.vendor && (
-                            <span className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 border ${
+                            <span className={`text-[11px] px-1.5 py-0.5 rounded shrink-0 border ${
                               opt.vendor === 'ottomat3d'
                                 ? 'border-emerald-800/60 bg-emerald-950/40 text-emerald-400'
                                 : 'border-violet-800/60 bg-violet-950/40 text-violet-300'}`}>
@@ -596,14 +596,14 @@ export default function Setup({ setCurrentPage }) {
                             </span>
                           )}
                           {soon ? (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-950/40 border border-amber-800/60 text-amber-400 shrink-0">
+                            <span className="text-[11px] px-1.5 py-0.5 rounded bg-amber-950/40 border border-amber-800/60 text-amber-400 shrink-0">
                               {lockReason ? tr('Nicht mit dem Kompakt-Regal') : tr('In Arbeit')}
                             </span>
                           ) : opt.badge && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface-800 text-surface-400 shrink-0">{tr(opt.badge)}</span>
+                            <span className="text-[11px] px-1.5 py-0.5 rounded bg-surface-800 text-surface-400 shrink-0">{tr(opt.badge)}</span>
                           )}
                         </div>
-                        <p className="text-[10px] leading-relaxed text-surface-500">{tr(opt.desc)}</p>
+                        <p className="text-[11px] leading-relaxed text-surface-500">{tr(opt.desc)}</p>
                       </button>
                     )
                   })}
@@ -616,7 +616,7 @@ export default function Setup({ setCurrentPage }) {
               const cfg = derivedConfig(components, savedRack, savedGeo)
               return (
                 <div className="rounded-lg border border-surface-700 bg-surface-950/60 px-3 py-2 space-y-1">
-                  <p className="text-[10px] text-surface-500">{tr('Daraus folgt:')}</p>
+                  <p className="text-[11px] text-surface-500">{tr('Daraus folgt:')}</p>
                   <p className="text-[11px] font-mono text-surface-300">
                     {tr('{0} Regale × {1} Lagerfächer', +nr || 3, cfg.slots_per_rack)}
                     {' · '}
@@ -626,7 +626,7 @@ export default function Setup({ setCurrentPage }) {
                     {' · '}{tr('Z-Schritt {0} mm', cfg.pitch)}
                     {' · '}{tr('Fachhöhe {0} mm', cfg.slot_height_mm)}
                   </p>
-                  <p className="text-[10px] text-surface-500">
+                  <p className="text-[11px] text-surface-500">
                     {cfg.rack_type === 'compact'
                       ? tr('Leere Platten im letzten Regal, fertige Drucke ab Regal 1 von oben. Wie viele Platten du eingelegt hast, fragt der Schritt „Regal".')
                       : cfg.with_magazine
@@ -685,7 +685,7 @@ export default function Setup({ setCurrentPage }) {
                         <button key={i} onClick={() => setPForm(f => ({ ...f, name: b.name || f.name, ip_address: b.ip || '', serial_number: b.serial || '', model: b.model_id || f.model }))}
                           className="w-full text-left px-3 py-1.5 rounded-lg bg-surface-950 border border-surface-700 hover:border-blue-700 transition-colors">
                           <span className="text-sm text-surface-200"><Icon name="printer" /> {b.name || 'Bambu Lab'} <span className="font-mono text-xs text-surface-500">· {b.ip}</span></span>
-                          <span className="block text-[10px] font-mono text-surface-600">{b.serial ? `S/N: ${b.serial}` : tr('Seriennummer manuell nötig')}</span>
+                          <span className="block text-[11px] font-mono text-surface-600">{b.serial ? `S/N: ${b.serial}` : tr('Seriennummer manuell nötig')}</span>
                         </button>
                       ))}
                       {foundU1.map((k, i) => (
@@ -693,34 +693,34 @@ export default function Setup({ setCurrentPage }) {
                                                                                ip_address: k.ip || '', port: k.port || MOONRAKER_PORT }))}
                           className="w-full text-left px-3 py-1.5 rounded-lg bg-surface-950 border border-surface-700 hover:border-blue-700 transition-colors">
                           <span className="text-sm text-surface-200"><Icon name="printer" /> {k.hostname || 'Snapmaker U1'} <span className="font-mono text-xs text-surface-500">· {k.ip}:{k.port}</span></span>
-                          <span className="block text-[10px] text-surface-600">{tr('Moonraker · Drucker mit Extruder (z. B. Snapmaker U1) — nicht der Arm')}</span>
+                          <span className="block text-[11px] text-surface-600">{tr('Moonraker · Drucker mit Extruder (z. B. Snapmaker U1) — nicht der Arm')}</span>
                         </button>
                       ))}
                     </div>
                   )}
                   {pDriver === 'bambu' && (
-                    <p className="text-[10px] text-surface-600">{tr('Access-Code wird nie mitgesendet — den trägst du selbst ein.')}</p>
+                    <p className="text-[11px] text-surface-600">{tr('Access-Code wird nie mitgesendet — den trägst du selbst ein.')}</p>
                   )}
                 </div>
 
                 <div className="space-y-2">
-                  <input className="w-full text-sm" placeholder={tr('Name (z. B. Bambu X1C)')} value={pForm.name}
+                  <input aria-label={tr('Name (z. B. Bambu X1C)')} className="w-full text-sm" placeholder={tr('Name (z. B. Bambu X1C)')} value={pForm.name}
                     onChange={e => setPForm(f => ({ ...f, name: e.target.value }))} />
                   {/* Modell: davon hängt das Kamera-Protokoll ab (X1-Serie RTSP, P1/A1
                       Port 6000). Ohne Angabe erkennt Printloom es selbst. */}
-                  <select className="w-full text-sm" value={pForm.model}
+                  <select aria-label={tr('Modell')} className="w-full text-sm" value={pForm.model}
                     onChange={e => { const v = e.target.value
                       setPForm(f => ({ ...f, model: v, name: nameForModel(f.name, models, f.model, v) })) }}>
                     <option value="">{tr('Modell wählen (optional — wird sonst erkannt)')}</option>
                     {models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
                   </select>
-                  <input className="w-full text-sm" placeholder={tr('IP-Adresse (192.168.1.100)')} value={pForm.ip_address}
+                  <input aria-label={tr('IP-Adresse (192.168.1.100)')} className="w-full text-sm" placeholder={tr('IP-Adresse (192.168.1.100)')} value={pForm.ip_address}
                     onChange={e => setPForm(f => ({ ...f, ip_address: e.target.value }))} />
                   {pDriver === 'moonraker' ? (
                     <>
-                      <input className="w-full text-sm" type="number" placeholder={tr('Port (7125)')} value={pForm.port}
+                      <input aria-label={tr('Port (7125)')} className="w-full text-sm" type="number" placeholder={tr('Port (7125)')} value={pForm.port}
                         onChange={e => setPForm(f => ({ ...f, port: e.target.value }))} />
-                      <input className="w-full text-sm" type="password" value={pForm.access_code}
+                      <input aria-label={tr('API-Schlüssel (optional)')} className="w-full text-sm" type="password" value={pForm.access_code}
                         placeholder={`${tr('API-Schlüssel (optional)')} — ${tr('nur nötig, wenn am Drucker eine Anmeldung eingerichtet ist')}`}
                         onChange={e => setPForm(f => ({ ...f, access_code: e.target.value }))} />
                       <p className="text-[11px] text-surface-600">
@@ -729,9 +729,9 @@ export default function Setup({ setCurrentPage }) {
                     </>
                   ) : (
                     <>
-                      <input className="w-full text-sm" placeholder={tr('Seriennummer (z. B. 00M…)')} value={pForm.serial_number}
+                      <input aria-label={tr('Seriennummer (z. B. 00M…)')} className="w-full text-sm" placeholder={tr('Seriennummer (z. B. 00M…)')} value={pForm.serial_number}
                         onChange={e => setPForm(f => ({ ...f, serial_number: e.target.value }))} />
-                      <input className="w-full text-sm" type="password" placeholder={tr('Access-Code')} value={pForm.access_code}
+                      <input aria-label={tr('Access-Code')} className="w-full text-sm" type="password" placeholder={tr('Access-Code')} value={pForm.access_code}
                         onChange={e => setPForm(f => ({ ...f, access_code: e.target.value }))} />
                     </>
                   )}
@@ -799,11 +799,11 @@ export default function Setup({ setCurrentPage }) {
                 </div>
 
                 <div className="space-y-2">
-                  <input className="w-full text-sm" placeholder={tr('Name (z. B. OTTOeject)')} value={kForm.name}
+                  <input aria-label={tr('Name (z. B. OTTOeject)')} className="w-full text-sm" placeholder={tr('Name (z. B. OTTOeject)')} value={kForm.name}
                     onChange={e => setKForm(f => ({ ...f, name: e.target.value }))} />
-                  <input className="w-full text-sm" placeholder={tr('IP-Adresse (192.168.1.101)')} value={kForm.ip_address}
+                  <input aria-label={tr('IP-Adresse (192.168.1.101)')} className="w-full text-sm" placeholder={tr('IP-Adresse (192.168.1.101)')} value={kForm.ip_address}
                     onChange={e => setKForm(f => ({ ...f, ip_address: e.target.value }))} />
-                  <input className="w-full text-sm" type="number" placeholder={tr('Port (7125)')} value={kForm.port}
+                  <input aria-label={tr('Port (7125)')} className="w-full text-sm" type="number" placeholder={tr('Port (7125)')} value={kForm.port}
                     onChange={e => setKForm(f => ({ ...f, port: e.target.value }))} />
                 </div>
                 {kErr && <p className="text-xs text-red-400">{kErr}</p>}
@@ -853,28 +853,28 @@ export default function Setup({ setCurrentPage }) {
             <p className="text-xs text-surface-500">{tr('Aus den Komponenten vorbelegt — hier fein justieren.')}</p>
             <div className="grid grid-cols-3 gap-3">
               <label className="space-y-1">
-                <span className="text-[10px] text-surface-500">{tr('Regale')}</span>
+                <span className="text-[11px] text-surface-500">{tr('Regale')}</span>
                 <input type="number" min="1" max="9" className="w-full text-sm" value={nr} onChange={e => setNr(e.target.value)} />
               </label>
               <label className="space-y-1">
-                <span className="text-[10px] text-surface-500">{tr('Fächer/Regal')}</span>
+                <span className="text-[11px] text-surface-500">{tr('Fächer/Regal')}</span>
                 <input type="number" min="1" max="20" className="w-full text-sm" value={spr} onChange={e => setSpr(e.target.value)} />
               </label>
               <label className="space-y-1">
-                <span className="text-[10px] text-surface-500">{tr('Fachhöhe (mm)')}</span>
+                <span className="text-[11px] text-surface-500">{tr('Fachhöhe (mm)')}</span>
                 <input type="number" min="10" max="300" className="w-full text-sm" value={h} onChange={e => setH(e.target.value)} />
               </label>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <label className="space-y-1">
-                <span className="text-[10px] text-surface-500">{tr('Z-Schritt Fach→Fach (mm)')}</span>
+                <span className="text-[11px] text-surface-500">{tr('Z-Schritt Fach→Fach (mm)')}</span>
                 <input type="number" min="5" max="300" className="w-full text-sm" value={pitch} onChange={e => setPitch(e.target.value)} />
-                <span className="block text-[10px] text-surface-600">{tr('Gemessener Abstand von Fach zu Fach (Standard 55)')}</span>
+                <span className="block text-[11px] text-surface-600">{tr('Gemessener Abstand von Fach zu Fach (Standard 55)')}</span>
               </label>
               <label className="space-y-1">
-                <span className="text-[10px] text-surface-500">{tr('Magazin-Fach (0 = keins)')}</span>
+                <span className="text-[11px] text-surface-500">{tr('Magazin-Fach (0 = keins)')}</span>
                 <input type="number" min="0" max="20" className="w-full text-sm" value={magSlot} onChange={e => setMagSlot(e.target.value)} />
-                <span className="block text-[10px] text-surface-600">{tr('Fach mit dem Stapel leerer Platten')}</span>
+                <span className="block text-[11px] text-surface-600">{tr('Fach mit dem Stapel leerer Platten')}</span>
               </label>
             </div>
             <RackPreview numRacks={nr} slotsPerRack={spr} slotHeightMm={h} />
@@ -908,7 +908,7 @@ export default function Setup({ setCurrentPage }) {
                 jede Bewegung, die aus der Achse fahren würde, VOR dem Senden. */}
             <div className="border-t border-surface-700 pt-3 space-y-2">
               <p className="text-xs font-medium text-surface-300">{tr('Achsgrenzen des OTTOeject')}</p>
-              <p className="text-[10px] text-surface-600">
+              <p className="text-[11px] text-surface-600">
                 {tr('Einmal vom Gerät holen: danach wird jede Bewegung vorher geprüft und eine, die aus der Achse fährt, gar nicht erst gesendet.')}
               </p>
               <div className="flex items-center gap-2">

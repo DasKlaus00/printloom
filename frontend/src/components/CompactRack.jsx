@@ -43,7 +43,7 @@ function CompactPicture({ nr, spr, marks, tr }) {
     <div className="flex items-end gap-3" aria-hidden="true">
       {Array.from({ length: n }, (_, i) => i + 1).map(r => (
         <div key={r} className="flex flex-col items-center gap-1">
-          <span className="text-[10px] text-surface-500">
+          <span className="text-[11px] text-surface-500">
             {r === 1 ? tr('Drucke ↓') : (hasPlates(r) ? tr('leer') : '')}
           </span>
           <div className="flex flex-col gap-px border border-surface-600 rounded-sm p-0.5">
@@ -52,7 +52,7 @@ function CompactPicture({ nr, spr, marks, tr }) {
                 filled.has(`${r}-${f}`) ? 'bg-surface-400' : 'bg-surface-800'}`} />
             ))}
           </div>
-          <span className="text-[10px] text-surface-500 font-mono">R{r}</span>
+          <span className="text-[11px] text-surface-500 font-mono">R{r}</span>
         </div>
       ))}
     </div>
@@ -144,11 +144,11 @@ export function CompactRackPlan({ onSaved, onBack }) {
       <div className="flex flex-wrap gap-5 items-start">
         <div className="grid grid-cols-2 gap-3 flex-1 min-w-[16rem]">
           <label className="space-y-1">
-            <span className="text-[10px] text-surface-500">{tr('Regale')}</span>
+            <span className="text-[11px] text-surface-500">{tr('Regale')}</span>
             <input type="number" min="1" max="10" className={field} value={nr} onChange={e => setNr(e.target.value)} />
           </label>
           <label className="space-y-1">
-            <span className="text-[10px] text-surface-500">{tr('Fächer je Regal')}</span>
+            <span className="text-[11px] text-surface-500">{tr('Fächer je Regal')}</span>
             <input type="number" min="2" max="40" className={field} value={spr} onChange={e => setSpr(e.target.value)} />
           </label>
           {reach && !reach.ok && (
@@ -160,30 +160,30 @@ export function CompactRackPlan({ onSaved, onBack }) {
             </div>
           )}
           <label className="space-y-1">
-            <span className="text-[10px] text-surface-500">{tr('Fachabstand (mm)')}</span>
+            <span className="text-[11px] text-surface-500">{tr('Fachabstand (mm)')}</span>
             <input type="number" min="8" max="60" step="0.1" className={field} value={pitch} onChange={e => setPitch(e.target.value)} />
-            <span className="block text-[10px] text-surface-500">{tr('wird beim Einmessen nachgemessen')}</span>
+            <span className="block text-[11px] text-surface-500">{tr('wird beim Einmessen nachgemessen')}</span>
           </label>
           <label className="space-y-1">
-            <span className="text-[10px] text-surface-500">{tr('Zugabe über dem Druck (mm)')}</span>
+            <span className="text-[11px] text-surface-500">{tr('Zugabe über dem Druck (mm)')}</span>
             <input type="number" min="0" max="60" step="0.5" className={field} value={clearance} onChange={e => setClearance(e.target.value)} />
-            <span className="block text-[10px] text-surface-500">{tr('Plattenstärke + Hub beim Tragen + etwas Luft')}</span>
+            <span className="block text-[11px] text-surface-500">{tr('Plattenstärke + Hub beim Tragen + etwas Luft')}</span>
           </label>
           <label className="col-span-2 flex items-center gap-2">
             <input type="checkbox" checked={topOpen} onChange={e => setTopOpen(e.target.checked)} />
             <span className="text-xs text-surface-300">{tr('Über dem obersten Fach ist es offen — ein Druck darf oben herausragen')}</span>
           </label>
           <label className="col-span-2 space-y-1">
-            <span className="text-[10px] text-surface-500">{tr('Wie viele leere Platten hast du eingelegt?')}</span>
+            <span className="text-[11px] text-surface-500">{tr('Wie viele leere Platten hast du eingelegt?')}</span>
             <input type="number" min="0" className={field} value={plates} onChange={e => setPlates(e.target.value)} />
-            <span className={`block text-[10px] ${tooMany ? 'text-red-400' : 'text-surface-500'}`}>
+            <span className={`block text-[11px] ${tooMany ? 'text-red-400' : 'text-surface-500'}`}>
               {tooMany ? tr('Mehr Platten als Fächer') : (where.length ? where.join(' · ') : tr('keine'))}
             </span>
           </label>
         </div>
         <CompactPicture nr={nr} spr={spr} marks={marks} tr={tr} />
       </div>
-      <p className="text-[10px] text-surface-500">
+      <p className="text-[11px] text-surface-500">
         {tr('Lege die leeren Platten ab Fach 1 (oben) in das letzte Regal, ohne Lücke. Die Farm holt immer die oberste. Zwischen einem fertigen Druck und einer leeren Platte lässt sie ein Fach frei.')}
       </p>
       {err && <p className="text-xs text-red-400">{err}</p>}

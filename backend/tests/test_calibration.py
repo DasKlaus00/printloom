@@ -584,13 +584,13 @@ async def test_ablegen_in_schritten_gilt_erst_nach_dem_letzten(anlage, monkeypat
     g, kinds = control._load_geometry(), []
     if not motion.is_compact(g):
         pytest.skip("nur Kompakt-Regal")
-    monkeypatch.setattr(cal, "step_script", lambda *a: ("G1 Y10", {"id": "x"}))
+    ids = ["carry", "drop", "leave"]
+    monkeypatch.setattr(cal, "step_script", lambda *a: ("G1 Y10", {"id": ids[a[4]]}))
 
     async def senden(db, script, kind=None):
         kinds.append(kind)
         return script, False
     monkeypatch.setattr(control, "_send_script", senden)
-    monkeypatch.setattr(motion, "compact_waypoints", lambda *a: [1, 2, 3])
     for i in range(3):
         await api.step({"op": "store", "index": i, "rack": 1, "slot": 1}, None)
     await api.step({"op": "grab", "index": 0, "rack": 1, "slot": 1}, None)

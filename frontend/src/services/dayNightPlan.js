@@ -75,8 +75,10 @@ export const needsHands = (forecast) => new Set((forecast?.jobs ?? [])
     'during' = irgendwann mittendrin: Ob die Spule reicht, prüft vor dem Start niemand. */
 export function needsPerson(plan, spool, full) {
   if (!plan || SKIPPED.has(plan.reason) || plan.reason === 'after_full') return null
-  if (plan.plate === false || spool?.state === 'no_material') return 'before'
+  if (spool?.state === 'no_material') return 'before'
+  // Vor der fehlenden Platte: Die legt man vorher ein, die knappe Spule hält trotzdem im Druck.
   if (spool?.state === 'short') return 'during'
+  if (plan.plate === false) return 'before'
   if (plan.reason === 'by_hand' || (plan.reason === 'rack_full' && full !== 'defer' && full !== 'skip')) return 'after'
   return null
 }

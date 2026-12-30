@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { autofarmService } from '../services/api'
 import { useLanguage } from '../services/i18n'
+import { toastFreedSlots } from '../services/toast'
 import { apiError } from '../services/apiError'
 import { recoveryHint } from '../services/recovery'
 import { FAULT_ACTIONS, visibleActions, needsHold, trFarmText } from '../services/faultHelp'
@@ -23,7 +24,7 @@ export default function FaultCard({ status, onReload, setCurrentPage }) {
     const def = FAULT_ACTIONS[action]
     setBusy(true); setMsg('')
     try {
-      await autofarmService.recoveryAction(action, help.class)
+      toastFreedSlots(await autofarmService.recoveryAction(action, help.class), tr)
       if (def.page) setCurrentPage?.(def.page)
     } catch (e) {
       const text = trFarmText(apiError(e))

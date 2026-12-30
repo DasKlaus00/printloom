@@ -142,7 +142,7 @@ export default function RackBoard({ rackData, jobs, forecast, running, numbers, 
                     {...(readOnly ? { role: 'group' }
                       : { type: 'button', 'aria-pressed': on, onClick: () => setSel(on ? null : b.slots[0]) })}
                     className={`flex items-center gap-2 rounded border px-2 text-left text-xs ${readOnly ? 'min-h-[1.75rem]' : 'min-h-[var(--hit-sm)]'} ${LOOK[b.kind]} ${on ? 'ring-2 ring-blue-500' : ''}`}>
-                    <span className="font-mono text-[11px] shrink-0 opacity-80">{rangeText(b)}</span>
+                    <span className="font-mono text-[11px] shrink-0">{rangeText(b)}</span>
                     <span className="flex-1 min-w-0 truncate">{b.kind === 'free' ? '' : text}</span>
                     {b.kind === 'locked' && <Icon name="lock" size={12} />}
                     {b.kind === 'ghost' && b.plate && <Icon name="box" size={12} />}

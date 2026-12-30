@@ -82,7 +82,7 @@ export default function QueuePlanner({ jobs, tr, onDayNight }) {
               <span className="font-mono text-surface-600 w-4 text-right shrink-0">{i + 1}</span>
               <span className="text-surface-300 flex-1 min-w-0 truncate">{j.fileName?.replace(/\.[^.]+$/, '')}</span>
               {j.plate != null && (
-                <span className="shrink-0 font-mono text-[10px] px-1 py-0.5 rounded border border-blue-900/60 bg-blue-950/20 text-blue-300/90"
+                <span className="shrink-0 font-mono text-[11px] px-1 py-0.5 rounded border border-blue-900/60 bg-blue-950/20 text-blue-300/90"
                   title={tr('Platte {0} von {1}', j.plate, j.plateTotal ?? '?') + (j.plateName ? ` — ${j.plateName}` : '')}>
                   {j.plateTotal > 1 ? tr('P{0}/{1}', j.plate, j.plateTotal) : tr('P{0}', j.plate)}
                 </span>
@@ -109,7 +109,7 @@ export default function QueuePlanner({ jobs, tr, onDayNight }) {
         </div>
       )}
       {waiting && (
-        <p className="text-[10px] text-blue-400/80 text-right"><Icon name="clock" /> {tr('inkl. Wartezeit bis zur nächsten Betriebszeit')}</p>
+        <p className="text-[11px] text-blue-400/80 text-right"><Icon name="clock" /> {tr('inkl. Wartezeit bis zur nächsten Betriebszeit')}</p>
       )}
     </div>
   )

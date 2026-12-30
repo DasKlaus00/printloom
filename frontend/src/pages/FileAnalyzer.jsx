@@ -70,7 +70,7 @@ function FileColumn({ data, label }) {
 
       {/* Slicer */}
       {data.slicer && (
-        <p className="text-[10px] text-surface-600 font-mono px-3 truncate" title={data.slicer}>
+        <p className="text-[11px] text-surface-600 font-mono px-3 truncate" title={data.slicer}>
           {data.slicer}
         </p>
       )}
@@ -134,8 +134,8 @@ function Rows({ a, b }) {
             {two && (
               <div className={`grid grid-cols-[minmax(0,140px)_1fr_1fr] gap-2 px-3 pb-1`}>
                 <span />
-                <span className="text-[10px] text-surface-600 font-semibold">{a?.file_name ?? 'A'}</span>
-                <span className="text-[10px] text-surface-600 font-semibold">{b?.file_name ?? 'B'}</span>
+                <span className="text-[11px] text-surface-600 font-semibold">{a?.file_name ?? 'A'}</span>
+                <span className="text-[11px] text-surface-600 font-semibold">{b?.file_name ?? 'B'}</span>
               </div>
             )}
             {/* Merge slot list from both sides */}
@@ -152,19 +152,19 @@ function Rows({ a, b }) {
                       {s.type || '—'}
                     </span>
                     {s.profile && (
-                      <span className="text-surface-600 text-[10px] font-mono truncate max-w-[120px]" title={s.profile}>
+                      <span className="text-surface-600 text-[11px] font-mono truncate max-w-[120px]" title={s.profile}>
                         {s.profile}
                       </span>
                     )}
                     {s.nozzle_temp > 0 && (
-                      <span className="text-surface-600 font-mono text-[10px]">{s.nozzle_temp}°/{s.bed_temp}°</span>
+                      <span className="text-surface-600 font-mono text-[11px]">{s.nozzle_temp}°/{s.bed_temp}°</span>
                     )}
                     {s.used ? (
-                      <span className="text-emerald-400 font-mono text-[10px] shrink-0">
+                      <span className="text-emerald-400 font-mono text-[11px] shrink-0">
                         ✓ {s.used_m > 0 ? `${s.used_m}m` : ''}{s.used_g > 0 ? ` ${s.used_g}g` : ''}
                       </span>
                     ) : (
-                      <span className="text-surface-700 font-mono text-[10px] shrink-0">{tr('nicht gedruckt')}</span>
+                      <span className="text-surface-700 font-mono text-[11px] shrink-0">{tr('nicht gedruckt')}</span>
                     )}
                   </div>
                 )
@@ -194,14 +194,14 @@ function Rows({ a, b }) {
                   <div className="flex items-center gap-1.5 text-xs min-w-0">
                     <ColorDot hex={f.color} />
                     <span className={`font-mono ${diff ? 'text-amber-300' : 'text-surface-200'}`}>{f.type || '—'}</span>
-                    <span className="text-blue-300 font-mono px-1 rounded bg-blue-950/40 border border-blue-800/40 text-[10px]">{f.ams_label}</span>
+                    <span className="text-blue-300 font-mono px-1 rounded bg-blue-950/40 border border-blue-800/40 text-[11px]">{f.ams_label}</span>
                     {f.nozzle_temp > 0 && <span className="text-surface-600 font-mono">{f.nozzle_temp}°/{f.bed_temp}°</span>}
                   </div>
                   {two && bf && (
                     <div className="flex items-center gap-1.5 text-xs min-w-0">
                       <ColorDot hex={bf.color} />
                       <span className={`font-mono ${diff ? 'text-amber-300' : 'text-surface-200'}`}>{bf.type || '—'}</span>
-                      <span className="text-blue-300 font-mono px-1 rounded bg-blue-950/40 border border-blue-800/40 text-[10px]">{bf.ams_label}</span>
+                      <span className="text-blue-300 font-mono px-1 rounded bg-blue-950/40 border border-blue-800/40 text-[11px]">{bf.ams_label}</span>
                     </div>
                   )}
                 </div>
@@ -218,7 +218,7 @@ function Rows({ a, b }) {
             {[a, b].filter(Boolean).map((d, idx) => (
               <div key={idx} className="space-y-0.5">
                 {d.zip_files?.map(f => (
-                  <p key={f} className="text-[10px] font-mono text-surface-600 truncate px-1">{f}</p>
+                  <p key={f} className="text-[11px] font-mono text-surface-600 truncate px-1">{f}</p>
                 ))}
               </div>
             ))}
@@ -230,7 +230,7 @@ function Rows({ a, b }) {
       <Section title={tr('GCode-Header (roh)')} defaultOpen={false}>
         <div className={`grid ${two ? 'grid-cols-2' : 'grid-cols-1'} gap-4`}>
           {[a, b].filter(Boolean).map((d, idx) => (
-            <pre key={idx} className="text-[10px] font-mono text-surface-600 whitespace-pre-wrap leading-4 max-h-64 overflow-y-auto p-2 bg-surface-900 rounded">
+            <pre key={idx} className="text-[11px] font-mono text-surface-600 whitespace-pre-wrap leading-4 max-h-64 overflow-y-auto p-2 bg-surface-900 rounded">
               {d.raw_header || tr('(leer)')}
             </pre>
           ))}
@@ -246,8 +246,8 @@ function FileSelect({ files, value, onChange, label }) {
   const { tr } = useLanguage()
   return (
     <div className="flex flex-col gap-1 min-w-0">
-      <label className="text-[10px] text-surface-600 uppercase tracking-wide">{label}</label>
-      <select value={value ?? ''} onChange={e => onChange(e.target.value ? +e.target.value : null)} className="text-sm">
+      <label className="text-[11px] text-surface-600 uppercase tracking-wide">{label}</label>
+      <select aria-label={label} value={value ?? ''} onChange={e => onChange(e.target.value ? +e.target.value : null)} className="text-sm">
         <option value="">{tr('— Datei wählen —')}</option>
         {files.map(f => (
           <option key={f.id} value={f.id}>{f.original_filename}</option>

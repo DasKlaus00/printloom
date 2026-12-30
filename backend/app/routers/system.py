@@ -747,7 +747,7 @@ def _data_files() -> list:
 # Nur Dateien mit Vorgabe lassen sich zurücksetzen; der Rest wird nur gemeldet.
 def _data_file_rules() -> dict:
     from app.routers import autofarm
-    from app.services import farm_settings, maintenance, rack_store
+    from app.services import appsettings, farm_settings, maintenance, rack_store
     return {
         "rack_slots": (dict, rack_store.default_data),
         "settings":   (dict, lambda: dict(farm_settings.DEFAULTS)),
@@ -767,6 +767,9 @@ def _data_file_rules() -> dict:
         "mcp_access":   (dict, lambda: {}),       # zurückgesetzt = aus, ohne Schlüssel
         "bed_check":    (dict, lambda: {}),       # ohne Referenzbild fährt nichts
         "nightly":      (dict, lambda: {}),
+        "camera_settings":       (dict, lambda: dict(appsettings.CAMERA_DEFAULTS)),
+        "dashboard_layout":      (dict, lambda: {}),
+        "dashboard_layout_home": (dict, lambda: {}),
         "maintenance":  (dict, maintenance.default_data),
     }
 
@@ -1042,7 +1045,7 @@ def _export_devices(db) -> tuple:
 
 
 # Reine Ansichts-Einstellungen: Sie dürfen das Sichern der Anlage nicht blockieren
-# (für die meisten gibt es kein Zurücksetzen). Ausgelassenes steht in „skipped_sections".
+# (sie lassen sich danach zurücksetzen). Ausgelassenes steht in „skipped_sections".
 _BACKUP_OPTIONAL = {"dashboard_layout", "dashboard_layout_home", "camera_settings",
                     "langpacks", "ui_language", "nightly", "maintenance"}
 

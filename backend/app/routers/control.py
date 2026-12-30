@@ -255,7 +255,7 @@ async def _send_script(db: Session, script: str, kind: Optional[str] = None) -> 
     `kind`: die Operation dahinter, wenn der G-code sie nicht selbst nennt."""
     from app.routers import autofarm
     klipper = _klipper(db, bewegt=True, greift=not _only_xz(script), faehrt=_moves(script))
-    kinds = {kind, *(autofarm._macro_kind(name) for name in _command_names(script))}
+    kinds = [kind, *(autofarm._macro_kind(name) for name in _command_names(script))]
     autofarm.hand_plate(kinds)
     script = _mirror_for_device(script)
     running = await _fire_moonraker_script(f"{_base(klipper)}/printer/gcode/script", script)
@@ -284,7 +284,7 @@ async def execute_macro(request: MacroExecutionRequest, db: Session = Depends(ge
     from app.routers import autofarm
     klipper = _klipper(db, bewegt=True)
     stand = autofarm.hand_moves()
-    kinds = {autofarm._macro_kind(request.macro_name)}
+    kinds = [autofarm._macro_kind(request.macro_name)]
     autofarm.hand_plate(kinds)
     # Wie jedes Script absolut (G90), und mit dem globalen Vorschub: Das Makro setzt
     # beides nicht selbst und führe sonst relativ bzw. im Tempo der letzten Operation.

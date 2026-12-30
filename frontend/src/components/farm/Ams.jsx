@@ -28,11 +28,11 @@ export function AmsPreview({ filaments, amsSlots }) {
   const rows = amsAutoMap(filaments, amsSlots)
   return (
     <div className="space-y-1 mt-1.5">
-      <p className="text-[10px] uppercase tracking-wide text-surface-600">{tr('AMS-Zuordnung (Vorschau)')}</p>
+      <p className="text-[11px] uppercase tracking-wide text-surface-600">{tr('AMS-Zuordnung (Vorschau)')}</p>
       {rows.map((r, i) => {
         const q = AMS_Q[r.quality] ?? AMS_Q.unreadable
         return (
-          <div key={i} className="flex items-center gap-1.5 text-[10px]">
+          <div key={i} className="flex items-center gap-1.5 text-[11px]">
             <AmsDot hex={r.color} />
             <span className="text-surface-400 truncate max-w-[7rem]">{(r.type || '?')}{r.color ? ` · ${colorLabel(r.color)}` : ''}</span>
             <span className="text-surface-700">→</span>
@@ -60,8 +60,8 @@ export function AmsMapper({ filaments, amsSlots, value, onChange }) {
   const [draft, setDraft] = React.useState(null)
   const mapArr = draft?.length === filaments.length ? draft : initialMapping(value, filaments, amsSlots)
 
-  if (!filaments.length) return <p className="text-[10px] text-surface-600 py-1">{tr('Keine Filament-Info in Datei (älteres Format)')}</p>
-  if (!amsSlots.length)  return <p className="text-[10px] text-surface-600 py-1">{tr('Kein AMS erkannt — Drucker offline?')}</p>
+  if (!filaments.length) return <p className="text-[11px] text-surface-600 py-1">{tr('Keine Filament-Info in Datei (älteres Format)')}</p>
+  if (!amsSlots.length)  return <p className="text-[11px] text-surface-600 py-1">{tr('Kein AMS erkannt — Drucker offline?')}</p>
 
   const autoMatch = () => setDraft(autoMatchMapping(filaments, amsSlots, mapArr))
 
@@ -75,14 +75,14 @@ export function AmsMapper({ filaments, amsSlots, value, onChange }) {
         return (
           <div key={fi} className="flex items-center gap-1.5">
             <AmsDot hex={f.color} />
-            <span className="text-[10px] text-surface-400 w-20 truncate shrink-0" title={f.color ? colorLabel(f.color) : ''}>
+            <span className="text-[11px] text-surface-400 w-20 truncate shrink-0" title={f.color ? colorLabel(f.color) : ''}>
               {f.type||'?'}{f.color ? ` · ${colorLabel(f.color)}` : ''}
             </span>
-            <span className="text-surface-700 text-[10px]">→</span>
-            <select
+            <span className="text-surface-700 text-[11px]">→</span>
+            <select aria-label={tr('AMS-Fach für {0}', f.type || '?')}
               value={slot ? slot.gid : ''}
               onChange={e => { const nm=[...mapArr]; nm[fi]=+e.target.value; setDraft(nm) }}
-              className="flex-1 text-[10px] font-mono h-6 py-0"
+              className="flex-1 text-[11px] font-mono h-6 py-0"
             >
               {!slot && <option value="" disabled>{tr('—')}</option>}
               {amsSlots.map(s => (
@@ -91,7 +91,7 @@ export function AmsMapper({ filaments, amsSlots, value, onChange }) {
             </select>
             <AmsDot hex={slot?.color} />
             {q && (
-              <span className={`flex items-center gap-0.5 text-[10px] shrink-0 ${q.text}`} title={tr('Trefferqualität')}>
+              <span className={`flex items-center gap-0.5 text-[11px] shrink-0 ${q.text}`} title={tr('Trefferqualität')}>
                 <span className={`w-1.5 h-1.5 rounded-full ${q.dot}`} />{tr(q.label)}
               </span>
             )}
@@ -99,7 +99,7 @@ export function AmsMapper({ filaments, amsSlots, value, onChange }) {
         )
       })}
       <div className="flex items-center gap-2 pt-1 border-t border-surface-700">
-        <span className="text-[10px] text-surface-700 font-mono">{tr('Map:')} {mapArr.map(g => g ?? '—').join(',')}</span>
+        <span className="text-[11px] text-surface-700 font-mono">{tr('Map:')} {mapArr.map(g => g ?? '—').join(',')}</span>
         <button onClick={() => onChange(mapArr.join(','))}
           disabled={!canApplyMapping(mapArr, value, filaments, amsSlots)}
           className="btn btn-primary btn-sm text-xs disabled:opacity-40">

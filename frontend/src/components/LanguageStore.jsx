@@ -216,7 +216,7 @@ export default function LanguageStore() {
           <button type="button" onClick={exportTemplate} className="btn btn-ghost btn-sm">{tr('Template exportieren')}</button>
           <button type="button" onClick={() => fileRef.current?.click()} className="btn btn-ghost btn-sm">{tr('Pack importieren')}</button>
         </div>
-        <p className="text-[10px] text-surface-500 leading-relaxed">
+        <p className="text-[11px] text-surface-500 leading-relaxed">
           {tr('Eigene Pakete ergänzen die ausgelieferten: Ein Paket mit demselben Code (z. B. zh-cn) gilt als Korrektur und geht vor. Was einem Paket fehlt, erscheint auf Englisch, nie auf Deutsch. Das Template enthält alle deutschen Texte mit englischer Vorlage.')}
         </p>
       </div>
@@ -236,10 +236,10 @@ export default function LanguageStore() {
           <button type="button" className="btn btn-secondary btn-sm" disabled={!wish || !!busy}
             onClick={sendWish}>{tr('Anfrage senden')}</button>
         </div>
-        <p className="text-[10px] text-surface-500 leading-relaxed">
+        <p className="text-[11px] text-surface-500 leading-relaxed">
           {tr('Fehlt deine Sprache? Wähle sie aus — Printloom schickt nach deiner Bestätigung nur den Sprachcode und die Version an den Printloom-Server. Vorhandene und ähnliche Sprachen (z. B. eine zweite Chinesisch-Variante) stehen nicht in der Liste: Für sie kommt kein eigenes Paket.')}
         </p>
-        {wish && <p className="text-[10px] text-surface-500">{languageName(wish, 'en')}</p>}
+        {wish && <p className="text-[11px] text-surface-500">{languageName(wish, 'en')}</p>}
       </div>
 
       {status && (

@@ -60,7 +60,7 @@ function NumField({ label, hint, value, onChange }) {
   return (
     <label className="block">
       <span className="text-[11px] text-surface-400">{label}</span>
-      {hint && <span className="block text-[10px] text-surface-600">{hint}</span>}
+      {hint && <span className="block text-[11px] text-surface-600">{hint}</span>}
       <input type="text" inputMode="decimal" value={value ?? ''}
         onChange={e => onChange(e.target.value)} className="w-full text-sm font-mono mt-0.5" />
     </label>
@@ -72,7 +72,7 @@ function NumField({ label, hint, value, onChange }) {
 function TriState({ value, onToggle, disabled, label }) {
   const { tr } = useLanguage()
   if (value == null) return (
-    <span className="text-[10px] text-surface-600 w-[52px] text-center shrink-0" title={tr('Drucker hat diesen Wert noch nicht gemeldet')}>—</span>
+    <span className="text-[11px] text-surface-600 w-[52px] text-center shrink-0" title={tr('Drucker hat diesen Wert noch nicht gemeldet')}>—</span>
   )
   return <Switch on={!!value} disabled={disabled} label={label} onChange={onToggle} />
 }
@@ -88,7 +88,7 @@ function Section({ id, title, subtitle, badge, open, onToggle, children, tone = 
           <span className="text-sm font-medium text-surface-200 flex items-center gap-2 flex-wrap">
             {title}{badge}
           </span>
-          {subtitle && <span className="block text-[10px] text-surface-600 mt-0.5">{subtitle}</span>}
+          {subtitle && <span className="block text-[11px] text-surface-600 mt-0.5">{subtitle}</span>}
         </span>
         <span className="text-[11px] text-blue-400 shrink-0">
           {open ? tr('▾ ausblenden') : tr('▸ anzeigen')}
@@ -191,13 +191,13 @@ function StressTest({ open, onToggle, busy }) {
         : tr('Magazine leerräumen und die Platten zufällig verteilen.')}
       open={open} onToggle={onToggle}>
 
-      <p className="text-[10px] text-surface-500 leading-relaxed">
+      <p className="text-[11px] text-surface-500 leading-relaxed">
         {tr('Holt eine leere Platte aus Magazin 1, legt sie in ein zufälliges freies Fach und wiederholt das, bis alle Magazine leer sind. Weil die Ziele gewürfelt werden, entstehen lauter unterschiedlich lange Wege quer über die Schiene statt derselben Strecke im Kreis — der Test für Riemen, Endschalter, Wiederholgenauigkeit und die eingemessene Geometrie, ganz ohne Druck.')}
       </p>
-      <p className="text-[10px] text-amber-400/80 leading-relaxed">
+      <p className="text-[11px] text-amber-400/80 leading-relaxed">
         {tr('⚠ Danach sind die Magazine LEER und die Platten liegen verteilt in den Fächern. Das ist das Ergebnis, kein Versehen — zurückräumen ist Handarbeit.')}
       </p>
-      <p className="text-[10px] text-surface-600 leading-relaxed">
+      <p className="text-[11px] text-surface-600 leading-relaxed">
         {tr('Nicht als Ziel vergeben werden: Magazin-Fächer (dort steht der Stapel), gesperrte Fächer, belegte Fächer und Fächer über einem hohen Druck — dort käme die Platte nicht herein.')}
       </p>
 
@@ -208,14 +208,14 @@ function StressTest({ open, onToggle, busy }) {
           disabled={laeuft} onChange={e => setMitDrucker(e.target.checked)} />
         <span className="flex-1 min-w-0">
           <span className="block text-[11px] text-surface-200">{tr('Drucker einbeziehen')}</span>
-          <span className="block text-[10px] text-surface-500 leading-relaxed">
+          <span className="block text-[11px] text-surface-500 leading-relaxed">
             {tr('Jede Platte macht unterwegs den Umweg über den Drucker: auflegen, wieder herunternehmen, dann erst ins Fach. Damit hängen auch Anfahrt, Bett-Höhe, Auswerfen und Einlegen mit im Dauerlauf — der reine Regal-Lauf lässt genau das aus.')}
           </span>
-          <span className="block text-[10px] text-amber-400/80 leading-relaxed mt-0.5">
+          <span className="block text-[11px] text-amber-400/80 leading-relaxed mt-0.5">
             {tr('⚠ Das Bett fährt einmal zu Beginn auf Z200 und bleibt dort. Im Drucker darf nichts liegen, und er darf nicht drucken.')}
           </span>
           {plan?.has_door && (
-            <span className="block text-[10px] text-surface-500 leading-relaxed mt-0.5">
+            <span className="block text-[11px] text-surface-500 leading-relaxed mt-0.5">
               {tr('Die Tür geht einmal auf und am Ende wieder zu — nicht bei jeder Platte.')}
             </span>
           )}
@@ -238,7 +238,7 @@ function StressTest({ open, onToggle, busy }) {
       )}
 
       {plan?.skipped?.length > 0 && (
-        <p className="text-[10px] text-amber-400/80">
+        <p className="text-[11px] text-amber-400/80">
           {tr('{0} Platte(n) bleiben im Magazin liegen: {1}', plan.skipped.length,
               plan.skipped[0]?.reason || '')}
         </p>
@@ -279,12 +279,12 @@ function StressTest({ open, onToggle, busy }) {
         <button onClick={ladePlan} disabled={laeuft}
           className="btn btn-ghost btn-sm text-xs disabled:opacity-50">{tr('↻ Neu würfeln')}</button>
         {plan && (
-          <span className="text-[10px] text-surface-600">
+          <span className="text-[11px] text-surface-600">
             {tr('{0} freie Fächer · weiteste Wege bis Regal {1}', plan.free_count, plan.farthest_rack)}
           </span>
         )}
       </div>
-      <p className="text-[10px] text-surface-600">
+      <p className="text-[11px] text-surface-600">
         {tr('Die Ziele werden beim Start ausgewürfelt — die Liste oben zeigt eine mögliche Verteilung; gefahren wird der Wurf vom Startzeitpunkt. Die Dauer ist hochgerechnet: Printloom erzeugt den G-code, den der Test wirklich fährt, und rechnet Strecke ÷ Vorschub plus Zuschlag fürs Beschleunigen. Die echte Zeit hängt an deiner Klipper-Beschleunigung und liegt eher darüber.')}
       </p>
     </Section>
@@ -336,14 +336,14 @@ function OpCard({ op, icon, title, fields = [], extra, note, busy, gcodeOn, onTe
       {showGcode ? (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] text-blue-300">{tr('⚙ Eigener G-code — Werte werden ignoriert')}</span>
+            <span className="text-[11px] text-blue-300">{tr('⚙ Eigener G-code — Werte werden ignoriert')}</span>
             <HoldButton onConfirm={() => onClearGcode(op)} targetKey={op}
               hint={tr('Der eigene G-code geht verloren.')}>{tr('✕ zurück zu Werten')}</HoldButton>
           </div>
-          <textarea value={gval} onChange={e => onChangeGcode(op, e.target.value)} spellCheck={false} rows={8}
+          <textarea aria-label={`${title}, G-code`} value={gval} onChange={e => onChangeGcode(op, e.target.value)} spellCheck={false} rows={8}
             className="w-full text-[11px] leading-snug font-mono bg-surface-900/70 border border-surface-700/60 rounded-lg p-2 whitespace-pre" />
-          <p className="text-[10px] text-surface-600">{tr('Wird 1:1 an den OTTOeject gesendet. „Test" fährt genau diesen G-code.')}</p>
-          <p className="text-[10px] text-blue-400/80 leading-relaxed">
+          <p className="text-[11px] text-surface-600">{tr('Wird 1:1 an den OTTOeject gesendet. „Test" fährt genau diesen G-code.')}</p>
+          <p className="text-[11px] text-blue-400/80 leading-relaxed">
             {tr('Platzhalter für Regale/Fächer:')}{' '}
             <span className="font-mono text-blue-300">{'{rack_x} {slot_z} {mag_z} {y_engage} {y_pullback} {rack} {slot}'}</span>
             {' — '}{tr('EIN G-code fährt so jedes Regal (R1 am Drucker) und Fach korrekt an. Versätze gehen mit: {slot_z+25} ist die Fachhöhe plus 25 mm.')}
@@ -358,8 +358,8 @@ function OpCard({ op, icon, title, fields = [], extra, note, busy, gcodeOn, onTe
                   onChange={f.onChange} />
               ))}
             </div>
-          ) : (note && <p className="text-[10px] text-surface-500">{note}</p>)}
-          {fields.length > 0 && note && <p className="text-[10px] text-surface-600">{note}</p>}
+          ) : (note && <p className="text-[11px] text-surface-500">{note}</p>)}
+          {fields.length > 0 && note && <p className="text-[11px] text-surface-600">{note}</p>}
           <button onClick={() => onLoadGcode(op, extra)} className="hit text-xs text-blue-400 hover:text-blue-300">
             {tr('⚙ Eigenen G-code bearbeiten (Feinjustage)')}
           </button>
@@ -461,7 +461,7 @@ function PrinterSettingsPanel({ deviceId, printerName, canCalibrate }) {
         <span className="text-[11px] text-blue-400">{open ? tr('▾ ausblenden') : tr('▸ anzeigen')}</span>
       </button>
       {!open ? (
-        <p className="text-[10px] text-surface-600">
+        <p className="text-[11px] text-surface-600">
           {tr('KI-Erkennung, Geschwindigkeit, Auto-Recovery, Licht und Kalibrierung — direkt hier, ohne an den Drucker zu gehen.')}
         </p>
       ) : deviceId == null ? (
@@ -483,7 +483,7 @@ function PrinterSettingsPanel({ deviceId, printerName, canCalibrate }) {
                   onToggle={v => apply(row.key, v)} />
                 <span className="min-w-0">
                   <span className="block text-[11px] text-surface-300">{tr(row.label)}</span>
-                  <span className="block text-[10px] text-surface-600">{tr(row.desc)}</span>
+                  <span className="block text-[11px] text-surface-600">{tr(row.desc)}</span>
                 </span>
               </label>
             ))}
@@ -497,14 +497,14 @@ function PrinterSettingsPanel({ deviceId, printerName, canCalibrate }) {
                 className={busy === 'speed_level' ? 'opacity-50 pointer-events-none' : ''}
                 options={SPEED_OPTIONS.map(o => ({ id: o.lvl, label: tr(o.label) }))}
                 onChange={lvl => { if (busy !== 'speed_level') apply('speed_level', lvl) }} />
-              {s?.speed_level == null && <span className="text-[10px] text-surface-600">{tr('(aktuell unbekannt)')}</span>}
+              {s?.speed_level == null && <span className="text-[11px] text-surface-600">{tr('(aktuell unbekannt)')}</span>}
             </div>
             <label className="flex items-start gap-2 min-h-[44px] cursor-pointer">
               <TriState value={s?.auto_recovery} disabled={busy === 'auto_recovery'} label={tr('Auto-Recovery bei Schrittverlust')}
                 onToggle={v => apply('auto_recovery', v)} />
               <span>
                 <span className="block text-[11px] text-surface-300">{tr('Auto-Recovery bei Schrittverlust')}</span>
-                <span className="block text-[10px] text-surface-600">{tr('Druckt nach einem Schrittverlust weiter statt abzubrechen.')}</span>
+                <span className="block text-[11px] text-surface-600">{tr('Druckt nach einem Schrittverlust weiter statt abzubrechen.')}</span>
               </span>
             </label>
             <label className="flex items-start gap-2 min-h-[44px] cursor-pointer">
@@ -512,11 +512,11 @@ function PrinterSettingsPanel({ deviceId, printerName, canCalibrate }) {
                 onToggle={v => apply('chamber_light', v)} />
               <span>
                 <span className="block text-[11px] text-surface-300">{tr('Kammerlicht')}</span>
-                <span className="block text-[10px] text-surface-600">{tr('Beleuchtung im Bauraum (wird für die Kamera automatisch eingeschaltet).')}</span>
+                <span className="block text-[11px] text-surface-600">{tr('Beleuchtung im Bauraum (wird für die Kamera automatisch eingeschaltet).')}</span>
               </span>
             </label>
             {(s?.nozzle_diameter || s?.nozzle_type) && (
-              <p className="text-[10px] text-surface-600 font-mono">
+              <p className="text-[11px] text-surface-600 font-mono">
                 {tr('Düse')}: {s.nozzle_type || '?'} · {s.nozzle_diameter || '?'} mm
               </p>
             )}
@@ -527,7 +527,7 @@ function PrinterSettingsPanel({ deviceId, printerName, canCalibrate }) {
           {canCalibrate !== false && (
             <div className="pt-2 border-t border-surface-700 space-y-1.5">
               <p className="text-[11px] font-medium text-surface-300">{tr('Kalibrierung (X1-Serie)')}</p>
-              <p className="text-[10px] text-surface-600">
+              <p className="text-[11px] text-surface-600">
                 {tr('Alle drei zusammen dauern ~16 Minuten und blockieren den Drucker. Nur starten, wenn nichts läuft — die Farm sollte gestoppt sein.')}
               </p>
               <div className="flex items-center gap-3 flex-wrap">
@@ -546,7 +546,7 @@ function PrinterSettingsPanel({ deviceId, printerName, canCalibrate }) {
             </div>
           )}
           {canCalibrate === false && (
-            <p className="pt-2 border-t border-surface-700 text-[10px] text-surface-600">
+            <p className="pt-2 border-t border-surface-700 text-[11px] text-surface-600">
               {tr('{0} nimmt keine Kalibrierung über Printloom entgegen — die läuft am Drucker selbst.', printerName)}
             </p>
           )}
@@ -556,7 +556,7 @@ function PrinterSettingsPanel({ deviceId, printerName, canCalibrate }) {
           )}
           <div className="flex items-center gap-2">
             <button onClick={load} className="hit text-xs text-blue-400 hover:text-blue-300">{tr('⟳ Zustand neu lesen')}</button>
-            <span className="text-[10px] text-surface-600">
+            <span className="text-[11px] text-surface-600">
               {tr('„—" = der Drucker hat den Wert noch nicht gemeldet. Nicht jedes Modell unterstützt jede Option.')}
             </span>
           </div>
@@ -575,7 +575,7 @@ function BedControls({ dev, busy, onGcode }) {
     <div className="flex items-center gap-2 flex-wrap rounded-lg border border-surface-700 bg-surface-900/40 p-2.5">
       <span className="text-[11px] text-surface-400"><Icon name="printer" /> {tr('Druckbett')}</span>
       <label className="flex items-center gap-1">
-        <span className="text-[10px] text-surface-500">Z</span>
+        <span className="text-[11px] text-surface-500">Z</span>
         <input type="number" step="10" value={z} onChange={e => setZ(e.target.value)}
           disabled={busy} className="w-16 font-mono text-[11px] h-8 py-0 px-2" />
       </label>
@@ -587,7 +587,7 @@ G1 Z${Math.round(num(z, 200))} F3000`,
         className="hit text-xs text-blue-400 hover:text-blue-300">{tr('= Z200')}</button>
       <HoldButton onConfirm={() => onGcode(dev.id, 'G28', tr('Drucker-Bett homen'))} disabled={busy} targetKey={`bedhome:${dev.id}`}
         hint={tr('G28 an den Drucker — referenziert die Achsen neu')}>{tr('⌂ Bett homen')}</HoldButton>
-      <span className="text-[10px] text-surface-600">{tr('Z200 = Ladeposition für den Platten-Wechsel. Drucker muss idle sein.')}</span>
+      <span className="text-[11px] text-surface-600">{tr('Z200 = Ladeposition für den Platten-Wechsel. Drucker muss idle sein.')}</span>
     </div>
   )
 }
@@ -674,7 +674,7 @@ function PrinterSection({ p, index, dev, open, onToggle, onPatch,
           <span className="text-surface-400">{tr('Gerät')}:</span>
           <span className="text-surface-200">{dev.name}</span>
           {model && <span className="text-surface-500">· {model.label}</span>}
-          <span className="text-[10px] text-surface-600">
+          <span className="text-[11px] text-surface-600">
             {tr('Name und Modell werden unter Konfiguration → Geräte gepflegt.')}
           </span>
         </div>
@@ -717,12 +717,12 @@ function PrinterSection({ p, index, dev, open, onToggle, onPatch,
         )}
       </div>
       {p.model && !model?.preset && (
-        <p className="text-[10px] text-surface-500">
+        <p className="text-[11px] text-surface-500">
           {tr('Für dieses Modell gibt es keine fertige Vorlage — die Positionen einmessen (Lineal-Taste an jeder Karte).')}
         </p>
       )}
       {dev == null && (
-        <p className="text-[10px] text-amber-400/90">
+        <p className="text-[11px] text-amber-400/90">
           {tr('Noch kein Drucker unter Konfiguration → Geräte angelegt. Einmessen und Testen geht trotzdem; Druckstatus, Bett und Drucker-Einstellungen brauchen das Gerät. Sobald es angelegt ist, gehören diese Werte dazu.')}
         </p>
       )}
@@ -774,7 +774,7 @@ function PrinterSection({ p, index, dev, open, onToggle, onPatch,
       </div>
 
       {!p.enclosed && (
-        <p className="text-[10px] text-surface-600">
+        <p className="text-[11px] text-surface-600">
           {tr('{0} ist offen (ohne Tür) — Tür-Aktionen entfallen. In der Farm-Sequenz die Tür-Schritte weglassen (Sequenz-Editor).', p.name)}
         </p>
       )}
@@ -840,11 +840,11 @@ function RackSection({ nr, geo, open, onToggle, onPatch, printers, slots, magazi
           </select>
         </label>
       </div>
-      <p className="text-[10px] text-surface-600">
+      <p className="text-[11px] text-surface-600">
         {tr('Die Zuordnung entscheidet, wo die Farm die fertigen Platten dieses Druckers einlagert und woher sie leere holt. „Alle Drucker" = gemeinsamer Pool.')}
       </p>
       {tooClose && (
-        <p className="text-[10px] text-red-400">
+        <p className="text-[11px] text-red-400">
           {tr('X {0} mm liegt näher am Endschalter als der Andruck-Weg ({1} mm) — Greifen und Ablegen gehen hier nicht, nur Anfahren. Regal weiter weg stellen oder den Andruck-Weg verkleinern.', r1(x), push)}
         </p>
       )}
@@ -881,11 +881,11 @@ function RackSection({ nr, geo, open, onToggle, onPatch, printers, slots, magazi
             hint={magazineCount <= 0 ? tr('Magazin leer — Bestand unter Auto Farm → Regal setzen')
                                       : tr('Platte aus Magazin R{0} holen (NOLIFT, Fach {1})', nr, magazineSlot)}>
             <span>{tr('▶ Magazin')}</span>
-            <span className={`font-mono text-[10px] px-1.5 py-0.5 rounded ${magazineCount > 0 ? 'bg-emerald-950/60 text-emerald-300' : 'bg-red-950/60 text-red-400'}`}>{magazineCount}</span>
+            <span className={`font-mono text-[11px] px-1.5 py-0.5 rounded ${magazineCount > 0 ? 'bg-emerald-950/60 text-emerald-300' : 'bg-red-950/60 text-red-400'}`}>{magazineCount}</span>
           </HoldButton>
         )}
       </div>
-      <p className="text-[10px] text-surface-600">
+      <p className="text-[11px] text-surface-600">
         {tr('„Anfahren" fährt nur vors Fach (greift nicht). Magazin = oberstes Fach ({0}) wird ohne Anheben gegriffen; die Entnahme zählt den Bestand runter.', magazineSlot || '—')}
         {owner ? ' ' + tr('Zugeordnet: {0}.', owner.name) : ''}
       </p>
@@ -1494,22 +1494,22 @@ function Drucker({ setCurrentPage, onReload } = {}) {
             <button key={v} onClick={() => applySpeed(v)} disabled={armBusy}
               className={`hit text-xs px-2 rounded border transition-colors disabled:opacity-50 ${(+speedFactor || 100) === v ? 'border-blue-600 bg-blue-950/40 text-blue-300' : 'border-surface-700 text-surface-500 hover:text-surface-300'}`}>{v}%</button>
           ))}
-          <span className="text-[10px] text-surface-600">{tr('M220-Fallback · pro Operation eigene Geschwindigkeit einstellbar')}</span>
-          <span className="text-[10px] text-surface-500 ml-auto">
+          <span className="text-[11px] text-surface-600">{tr('M220-Fallback · pro Operation eigene Geschwindigkeit einstellbar')}</span>
+          <span className="text-[11px] text-surface-500 ml-auto">
             {activeFarm === 0
               ? tr('Farm nutzt aktuell die Geräte-Macros (keine App-Position aktiv).')
               : tr('Farm nutzt {0} App-Position(en). Rest über Geräte-Macros.', activeFarm)}
           </span>
         </div>
         <div className="flex items-center gap-2 pt-1 border-t border-surface-700">
-          <input type="text" value={gcodeLine} onChange={e => setGcodeLine(e.target.value)}
+          <input aria-label={tr('G-code direkt an den OTTOeject — z. B. G1 X100 F6000')} type="text" value={gcodeLine} onChange={e => setGcodeLine(e.target.value)}
             placeholder={tr('G-code direkt an den OTTOeject — z. B. G1 X100 F6000')}
             className="flex-1 font-mono text-[11px] h-8 py-0 px-2" disabled={armBusy} />
           <HoldButton onConfirm={sendGcodeLine} disabled={armBusy || !gcodeLine.trim()} targetKey={gcodeLine}
             className="btn btn-hold btn-sm shrink-0"
             hint={tr('Die Zeile geht direkt an den OTTOeject und wird sofort ausgeführt.')}>{tr('▶ Senden')}</HoldButton>
         </div>
-        <p className="text-[10px] text-surface-600">
+        <p className="text-[11px] text-surface-600">
           {tr('Wird 1:1 an Klipper geschickt. Vorher homen; RACK=-Nummern werden automatisch in die Geräte-Zählung übersetzt.')}
         </p>
         {jog.msg && (
@@ -1521,7 +1521,7 @@ function Drucker({ setCurrentPage, onReload } = {}) {
               {showScript ? tr('▾ Gesendeten G-code ausblenden') : tr('▸ Gesendeten G-code der letzten Aktion')}
             </button>
             {showScript && (
-              <pre className="mt-1 text-[10px] leading-snug font-mono text-surface-300 bg-surface-900/70 border border-surface-700/60 rounded-lg p-2 overflow-auto max-h-64 whitespace-pre">{lastScript}</pre>
+              <pre className="mt-1 text-[11px] leading-snug font-mono text-surface-300 bg-surface-900/70 border border-surface-700/60 rounded-lg p-2 overflow-auto max-h-64 whitespace-pre">{lastScript}</pre>
             )}
           </div>
         )}
@@ -1530,7 +1530,7 @@ function Drucker({ setCurrentPage, onReload } = {}) {
       {/* ── Drucker: einer je angelegtem Gerät ── */}
       <div className="flex items-center justify-between px-1">
         <p className="section-label">{tr('Drucker')}</p>
-        <span className="text-[10px] text-surface-600">
+        <span className="text-[11px] text-surface-600">
           {devices.length
             ? tr('{0} Drucker — Anzahl in Konfiguration → Geräte', devices.length)
             : tr('Noch kein Drucker angelegt — Konfiguration → Geräte')}
@@ -1566,7 +1566,7 @@ function Drucker({ setCurrentPage, onReload } = {}) {
       {/* ── Regale ── */}
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 pt-1">
         <p className="section-label">{tr('Regale')}</p>
-        <span className="text-[10px] text-surface-600">
+        <span className="text-[11px] text-surface-600">
           {rackCfg.mixed ? tr('Verschieden gebaut, Aufbau im Setup-Assistenten, Schritt „Regal“') : <>{tr('{0} Regale · {1} Fächer · Magazin-Fach {2} — Anzahl in Konfiguration → Allgemein → Regal-Konfiguration',
               numRacks, rackCfg.slots_per_rack, magazineSlot || tr('keins'))}</>}
         </span>
@@ -1627,17 +1627,17 @@ function Drucker({ setCurrentPage, onReload } = {}) {
                 <button key={v} onClick={() => setPlate(v)}
                   className={`text-xs px-2 py-1 rounded border ${plate === v ? 'border-blue-600 bg-blue-950/40 text-blue-300' : 'border-surface-700 text-surface-500'}`}>{v} mm</button>
               ))}
-              <span className="text-[10px] text-surface-600">{tr('bestimmt den Rückzugs-Y ({0} mm)', yPullback)}</span>
+              <span className="text-[11px] text-surface-600">{tr('bestimmt den Rückzugs-Y ({0} mm)', yPullback)}</span>
             </div>
           </div>
         </div>
-        <p className="text-[10px] text-surface-600">
+        <p className="text-[11px] text-surface-600">
           {isMagnet
             ? tr('Magnet-Greifer: beim GREIFEN fährt der Arm auf Fachhöhe unter die Platte und hebt sie an. Beim ABLEGEN kommt er höher herein und senkt sich UNTER die Fachhöhe — dabei bleibt die Platte liegen und löst sich vom Magneten. Kein Weg nach links/rechts; der Andruck-Weg gilt nur noch für Auswurf und Einlegen am Drucker.')
             : tr('Andruck-Weg: der Arm fährt beim Greifen/Ablegen um diesen Weg über die X hinaus, um den Greifer in die Halterung zu drücken (Auswerfen/Einlegen: +, Greifen/Ablegen: −). Original 30. ACHTUNG: Genau diese Bewegung IST der Griff — bei 0 hakt der Greifer nicht ein, der Arm fährt vor und kommt leer zurück.')}
         </p>
         {isMagnet && (
-          <p className="text-[10px] text-surface-600">
+          <p className="text-[11px] text-surface-600">
             {tr('Die Startwerte stammen aus Messungen: Lagerfach (Regal 3 Fach 1, Höhe 15 mm) Greifen Y280 → Z15 → Y300 → Y342 → Z30 → Y25, Ablegen X/Z zusammen → Y300 → Y340 → Z10 → Y300. Magazin (Höhe 345 mm) X/Y/Z in einem Zug → Y328 → Z350 → Y25 — dort wird nur wenig angehoben, weil die Achse dicht darüber endet, und die Höhe bleibt fest, egal wie voll das Magazin ist. Am Drucker fährt der Magnet eigene Wege — auch dort ohne Andruck. Weicht dein Aufbau ab, sind das die Stellschrauben.')}
           </p>
         )}
@@ -1669,13 +1669,13 @@ function Drucker({ setCurrentPage, onReload } = {}) {
                 )}
               </div>
               {typeof gcodeOverride[op] === 'string' && (
-                <textarea value={gcodeOverride[op]} spellCheck={false} rows={8}
+                <textarea aria-label={`${op}, G-code`} value={gcodeOverride[op]} spellCheck={false} rows={8}
                   onChange={e => setGcodeOverride(m => ({ ...m, [op]: e.target.value }))}
                   className="w-full text-[11px] leading-snug font-mono bg-surface-900/70 border border-surface-700/60 rounded-lg p-2 whitespace-pre" />
               )}
             </div>
           ))}
-          <p className="text-[10px] text-blue-400/80 leading-relaxed">
+          <p className="text-[11px] text-blue-400/80 leading-relaxed">
             {tr('Platzhalter für Regale/Fächer:')}{' '}
             <span className="font-mono text-blue-300">{'{rack_x} {slot_z} {mag_z} {y_engage} {y_pullback} {rack} {slot}'}</span>
             {' — '}{tr('EIN G-code fährt so jedes Regal (R1 am Drucker) und Fach korrekt an. Versätze gehen mit: {slot_z+25} ist die Fachhöhe plus 25 mm.')}
@@ -1694,7 +1694,7 @@ function Drucker({ setCurrentPage, onReload } = {}) {
         </>}
         subtitle={tr('Prüft jede Bewegung aller Drucker und Regale, bevor sie gesendet wird.')}
         open={openSec === 'check'} onToggle={() => toggleSec('check')}>
-        <p className="text-[10px] text-surface-500">
+        <p className="text-[11px] text-surface-500">
           {tr('Achsgrenzen des OTTOeject (mm). Sind sie bekannt, prüft Printloom jede Bewegung VOR dem Senden und verweigert sie, wenn sie aus der Achse fährt. Leer = unbekannt → es wird nur geprüft, ob eine Bewegung unter 0 mm fährt.')}
         </p>
         <div className="flex flex-wrap items-end gap-2">
@@ -1736,7 +1736,7 @@ function Drucker({ setCurrentPage, onReload } = {}) {
         {check && !check.errors?.length && !check.warnings?.length && (
           <p className="text-[11px] text-emerald-400">{tr('✓ Alle Bewegungen liegen innerhalb der Achsen.')}</p>
         )}
-        <p className="text-[10px] text-surface-600">
+        <p className="text-[11px] text-surface-600">
           {tr('Geprüft werden alle Operationen über alle Drucker, Regale und das erste/letzte Fach — dort liegen die Extremwerte. Ob eine Position mechanisch passt (z. B. genau vor dem Fach), kann nur das Einmessen zeigen.')}
         </p>
       </Section>
@@ -1750,7 +1750,7 @@ function Drucker({ setCurrentPage, onReload } = {}) {
         <StressTest open={openSec === 'stress'} onToggle={() => toggleSec('stress')} busy={jog.busy} />
       )}
 
-      <p className="text-[10px] text-surface-600 px-1">
+      <p className="text-[11px] text-surface-600 px-1">
         {tr('Printloom speichert diese Werte und sendet den G-code direkt (nur OTTOEJECT_HOME bleibt Geräte-Macro). Für die Auto-Farm wirken sie erst, wenn „Farm nutzt diese Position" für die jeweilige Operation aktiv ist — sonst fährt die Farm weiter die Geräte-Macros.')}
       </p>
     </div>

@@ -383,3 +383,46 @@ def test_laufender_job_steht_im_gesicherten_zustand(state, bett):
     autofarm._farm["_current_job_slot"] = "1-3"
     autofarm._persist_state()
     assert _saved(state)["job_name"] == "teil.3mf" and _saved(state)["slot"] == "1-3"
+
+
+# ── Reserviertes Fach nach einem Absturz ─────────────────────────────────────
+@pytest.fixture
+def reserviert(state, tmp_path, monkeypatch):
+    rs = autofarm.rack_store
+    monkeypatch.setattr(rs, "SLOTS_PATH", str(tmp_path / "rack.json"))
+    d = rs.default_data(1, 6)
+    d["slots"]["1-1"].update(status="printing", object_height_mm=30)
+    d["slots"]["1-2"].update(status="done", object_height_mm=20)
+    d["slots"]["1-3"].update(status="locked")
+    rs.save(d)
+    for k, v in (("bed", "printing"), ("_storing", None), ("_rack_todo", None), ("_hand_plate", True),
+                 ("error_class", None), ("paused", False)):
+        monkeypatch.setitem(autofarm._farm, k, v)
+    monkeypatch.setitem(autofarm._farm, "recovery", {"running": True, "bed": "printing",
+                                                     "arm": dict(autofarm._ARM_EMPTY)})
+    return lambda: [rs.load()["slots"][f"1-{i}"]["status"] for i in (1, 2, 3)]
+
+
+def test_bestaetigt_leer_gibt_das_reservierte_fach_frei(reserviert):
+    r = asyncio.run(autofarm.dismiss_recovery({"arm_cleared": True, "bed_cleared": True}))
+    assert r["pending"] is False and r["freed_slots"] == ["1-1"]
+    assert reserviert() == ["free", "done", "locked"]
+    assert not autofarm._farm.get("_hand_plate")
+
+
+def test_liegt_noch_ein_druck_im_drucker_bleibt_das_fach_reserviert(reserviert):
+    r = asyncio.run(autofarm.dismiss_recovery({"arm_cleared": True, "bed_cleared": False}))
+    assert r["pending"] is True
+    assert reserviert() == ["printing", "done", "locked"]
+
+
+def test_offenes_einlagern_gibt_nichts_frei(reserviert):
+    autofarm._farm["_storing"] = "1-1"
+    autofarm._end_recovery()
+    assert reserviert() == ["printing", "done", "locked"]
+
+
+def test_karte_bestaetigt_beides_leer(reserviert):
+    autofarm._farm["bed"] = "empty"
+    assert autofarm._after_handgriff() == ["1-1"]
+    assert reserviert() == ["free", "done", "locked"]

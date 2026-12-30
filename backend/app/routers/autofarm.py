@@ -411,6 +411,7 @@ def _persist_state() -> bool:
             "plate_after":    _farm.get("plate_after"),
             "needs_home":     bool(_farm.get("needs_home")),
             "hand_moved":     bool(_farm.get("hand_moved")),
+            "hand_plate":     bool(_farm.get("_hand_plate")),
             "paused_by":      _farm.get("paused_by"),
             "bambu_id":       _farm.get("bambu_id"),
             "storing":        _farm.get("_storing"),   # Fach, in das gerade eingelagert wird
@@ -434,6 +435,7 @@ def _clear_state():
                                         "paused_by": _farm.get("paused_by"),
                                         "storing": _farm.get("_storing"),
                                         "hand_moved": bool(_farm.get("hand_moved")),
+                                        "hand_plate": bool(_farm.get("_hand_plate")),
                                         "needs_home": bool(_farm.get("needs_home"))})
     except Exception as e:
         logger.warning(f"farm state clear failed: {e}")
@@ -674,11 +676,13 @@ def _init_recovery():
         _load_bed_print(s)
         _farm["needs_home"] = bool(s.get("needs_home"))
         _farm["hand_moved"] = bool(s.get("hand_moved"))
+        _farm["_hand_plate"] = bool(s.get("hand_plate"))
         _farm["paused_by"] = "user" if s.get("paused_by") == "user" else None
         return
     if rec.get("paused_by") == "user":
         _farm["paused_by"] = "user"
     _farm["recovery"] = rec
+    _farm["_hand_plate"] = bool(rec.get("hand_plate"))
     _farm["arm"] = rec.get("arm") or dict(_ARM_EMPTY)
     _farm["bed"] = rec.get("bed") or "empty"
     _load_bed_print(rec)
@@ -4067,11 +4071,20 @@ def hand_plate(kinds, done: bool = False) -> None:
     """Handfahrten buchen keine Platte, aber wer gerade von Hand gegriffen hat, hat wohl eine
     am Arm. Vor der Fahrt (`done=False`) zählt Greifen, danach Ablegen. Was mit einzelnen
     Schritten der Tasten geschieht, weiß Printloom nicht."""
-    kinds = set(kinds)
-    if not done and kinds & {"grab", "grab_magazine", "eject"}:
-        _farm["_hand_plate"] = True
-    elif done and kinds & {"store", "place"}:
-        _farm.pop("_hand_plate", None)
+    greift, legt = {"grab", "grab_magazine", "eject"}, {"store", "place"}
+    kinds = [k for k in kinds if k in greift | legt]
+    if not done and greift & set(kinds):
+        set_hand_plate(True)
+    elif done and kinds and kinds[-1] in legt:       # die Reihenfolge im G-code entscheidet
+        set_hand_plate(False)
+
+
+def set_hand_plate(holds: bool) -> None:
+    if bool(_farm.get("_hand_plate")) == holds:
+        return
+    _farm["_hand_plate"] = holds
+    if not _farm.get("recovery"):       # sonst ginge die Meldung verloren, siehe homed_by_hand
+        _persist_state()
 
 
 def _macro_kind(val: str) -> Optional[str]:
@@ -5757,16 +5770,7 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
         # physische Platte (die liegt im Drucker). Wir loggen sie aber, damit der
         # Nutzer prüfen kann, falls der Stopp ausnahmsweise mitten im Einlagern kam.
         try:
-            freed = []
-            _flush_rack()
-            _clear_storing()         # erst nachholen, sonst gilt eine liegende Platte als frei
-            if rack_store.exists():
-                with rack_store.edit() as data:
-                    for key, slot_data in data.get("slots", {}).items():
-                        if slot_data.get("status") == "printing":
-                            slot_data["status"] = "free"
-                            slot_data["object_height_mm"] = None
-                            freed.append(key)
+            freed = _free_reserved_slots()
             if freed:
                 _log(f"⚠ Reservierte Fächer beim Stopp freigegeben: {', '.join(freed)} "
                      f"— falls dort doch eine Platte liegt, im Rack Manager prüfen", en=f"⚠ Reserved slots released on stop: {', '.join(freed)} "
@@ -6695,17 +6699,52 @@ def _help_for_class(cls: Optional[str], fresh: bool) -> Optional[dict]:
     return farm_help.help_for(cls, context)
 
 
-def _after_handgriff() -> None:
+def _free_reserved_slots() -> list:
+    """Alle nur reservierten Fächer („printing") freigeben → ihre Nummern."""
+    freed = []
+    _flush_rack()
+    _clear_storing()         # erst nachholen, sonst gilt eine liegende Platte als frei
+    if rack_store.exists():
+        with rack_store.edit() as data:
+            for key, slot_data in data.get("slots", {}).items():
+                if slot_data.get("status") == "printing":
+                    slot_data["status"] = "free"
+                    slot_data["object_height_mm"] = None
+                    freed.append(key)
+    return freed
+
+
+def _end_recovery() -> list:
+    """Der unterbrochene Lauf ist erledigt: Greifer und Drucker sind bestätigt leer. Das für
+    ihn reservierte Fach galt bis v1.1.102 weiter als belegt, bis zum nächsten Stopp. Lief beim
+    Neustart gerade das Einlagern, ist es gesperrt und bleibt es."""
+    rec, _farm["recovery"] = _farm.get("recovery"), None
+    if not rec or _farm.get("_storing"):
+        return []
+    try:
+        freed = _free_reserved_slots()
+        if freed:
+            _log(f"♻ Für den unterbrochenen Lauf reservierte Fächer wieder frei: {', '.join(freed)}",
+                 en=f"♻ Slots reserved for the interrupted run are free again: {', '.join(freed)}")
+        return freed
+    except Exception as e:
+        _log(f"⚠ Reservierte Fächer nicht freigegeben ({e}) — Regal prüfen",
+             en=f'⚠ Reserved slots not released ("{e}") — check the rack')
+        return []
+
+
+def _after_handgriff() -> list:
     """Nach Bestätigung oder Zurücklegen bei gestoppter Farm: Hinweis nachziehen."""
     if _farm.get("running"):
-        return
+        return []
     if _plate_left():
         _persist_state()
         _farm["recovery"] = _load_recovery() if _farm.get("recovery") else None
-    else:
-        _farm["recovery"] = None
-        _clear_state()
-        _clear_error()
+        return []
+    freed = _end_recovery()
+    _clear_state()
+    _clear_error()
+    return freed
 
 
 async def _return_plate() -> None:
@@ -6781,7 +6820,7 @@ async def recovery_action(body: RecoveryActionBody):
     help_ = _error_help(fresh=True)
     if not help_ or help_["class"] != body.error_class or body.action not in help_["actions"]:
         raise HTTPException(409, "Diese Aktion wird gerade nicht angeboten — Seite neu laden")
-    action = body.action
+    action, freed = body.action, []
     if action == "resume":
         await pause_farm(PauseBody(paused=False))
     elif action == "stop":
@@ -6810,10 +6849,10 @@ async def recovery_action(body: RecoveryActionBody):
                 _farm["_door_shut"] = help_["note"] == farm_help.NOTE_DOOR_CLOSE
             _log("✓ Bestätigt — das Druckbett ist leer", en="✓ Confirmed — the print bed is empty")
         _note_plates_removed(holding, bed)
-        _after_handgriff()
+        freed = _after_handgriff()
     # open_*/refill_magazine öffnet nur die Seite.
     return {"success": True, "action": action, "paused": _farm.get("paused"),
-            "error_help": _error_help()}
+            "error_help": _error_help(), "freed_slots": freed}
 
 
 def _public_status() -> dict:
@@ -7662,6 +7701,7 @@ async def dismiss_recovery(body: Optional[dict] = None):
     if body.get("arm_cleared", True):
         _farm["arm"] = dict(_ARM_EMPTY)
         _farm.pop("_moving_plate", None)
+        _farm.pop("_hand_plate", None)
     if body.get("bed_cleared", True):
         _farm["bed"] = "empty"
     _note_plates_removed(holding, bed)
@@ -7673,10 +7713,10 @@ async def dismiss_recovery(body: Optional[dict] = None):
         _farm["recovery"] = _load_recovery()
         _log("↩ Hinweis quittiert — laut letztem Stand liegt noch eine Platte im Greifer/Drucker.", en="↩ Notice acknowledged — according to the last state a plate is still in the gripper/printer.")
         return {"success": True, "pending": True}
-    _farm["recovery"] = None
+    freed = _end_recovery()
     _clear_state()
     _log("↩ Unterbrochener Lauf quittiert — vor der nächsten Bewegung wird referenziert.", en="↩ Interrupted run acknowledged — the arm homes before the next move.")
-    return {"success": True, "pending": False}
+    return {"success": True, "pending": False, "freed_slots": freed}
 
 
 @router.get("/hms-history")

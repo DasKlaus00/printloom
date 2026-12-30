@@ -102,7 +102,7 @@ function CurrentStep({ farmStatus, idle }) {
     return (
       <div className="card p-2.5">
         <p className="section-label mb-1">{tr('Aktueller Schritt')}</p>
-        <p className="text-[10px] text-surface-600">{tr('Kein aktiver Schritt')}</p>
+        <p className="text-[11px] text-surface-600">{tr('Kein aktiver Schritt')}</p>
       </div>
     )
   }
@@ -111,7 +111,7 @@ function CurrentStep({ farmStatus, idle }) {
       <p className="section-label mb-1">{tr('Aktueller Schritt')}</p>
       <div className="flex items-center gap-1.5">
         <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse shrink-0" />
-        <p className="text-[10px] font-mono text-blue-300 truncate">{tr(farmStatus.seq_step_label)}</p>
+        <p className="text-[11px] font-mono text-blue-300 truncate">{tr(farmStatus.seq_step_label)}</p>
       </div>
     </div>
   )
@@ -152,7 +152,7 @@ function FarmViz({ farmStatus, jobs, curJobId }) {
       {/* Ablauf-Phasen — der „Aktuelle Schritt" sitzt jetzt oben in der Sidebar (CurrentStep) */}
       <div className="card p-2.5 space-y-0.5">
         {PHASES.map(p => (
-          <div key={p.id} className={`flex items-center gap-1.5 px-1.5 py-0.5 rounded text-[10px] font-mono transition-colors ${
+          <div key={p.id} className={`flex items-center gap-1.5 px-1.5 py-0.5 rounded text-[11px] font-mono transition-colors ${
             activePhase === p.id && running
               ? 'bg-blue-900/30 text-blue-300'
               : 'text-surface-700'
@@ -1103,7 +1103,7 @@ function AutoFarm({ setCurrentPage } = {}) {
                 style={{ width: `${Math.round(((seqProgress.idx + 1) / seqProgress.total) * 100)}%` }}
               />
             </div>
-            <span className="text-[10px] font-mono text-blue-300 truncate">{tr(seqProgress.label)}</span>
+            <span className="text-[11px] font-mono text-blue-300 truncate">{tr(seqProgress.label)}</span>
           </div>
         )}
 
@@ -1130,7 +1130,7 @@ function AutoFarm({ setCurrentPage } = {}) {
               >
                 {tr('▶ Aktivieren')}
                 {pendingJobs.length > 0 && (
-                  <span className="ml-1.5 opacity-60 text-[10px] font-mono">{pendingJobs.length}</span>
+                  <span className="ml-1.5 text-[11px] font-mono">{pendingJobs.length}</span>
                 )}
               </button>
             </>
@@ -1232,7 +1232,7 @@ function AutoFarm({ setCurrentPage } = {}) {
       )}
 
       {editingDash && (
-        <p className="text-[10px] text-surface-600 -mt-1">
+        <p className="text-[11px] text-surface-600 -mt-1">
           {tr('Panel am Rahmen ziehen zum Verschieben, an der rechten unteren Ecke zum Größe-Ändern. Jede Bildschirmbreite hat ihre eigene Anordnung — am Handy liegt alles untereinander.')}
         </p>
       )}
@@ -1291,7 +1291,7 @@ function AutoFarm({ setCurrentPage } = {}) {
                   <div ref={tplMenuRef} style={{ position: 'fixed', right: tplPos.right, top: tplPos.top, bottom: tplPos.bottom }}
                     className="z-menu w-64 card p-2 space-y-2 shadow-xl border border-surface-700">
                     <div className="flex items-center gap-1">
-                      <input
+                      <input aria-label={tr('Name der aktuellen Queue…')}
                         type="text"
                         value={tplName}
                         onChange={e => setTplName(e.target.value)}
@@ -1308,7 +1308,7 @@ function AutoFarm({ setCurrentPage } = {}) {
                     </div>
                     <div className="max-h-48 overflow-y-auto space-y-0.5">
                       {Object.keys(templates).length === 0 ? (
-                        <p className="text-[10px] text-surface-600 text-center py-2">{tr('Noch keine Vorlagen')}</p>
+                        <p className="text-[11px] text-surface-600 text-center py-2">{tr('Noch keine Vorlagen')}</p>
                       ) : (
                         Object.entries(templates).map(([name, entries]) => {
                           const total = entries.reduce((s, e) => s + (e.count || 1), 0)
@@ -1320,7 +1320,7 @@ function AutoFarm({ setCurrentPage } = {}) {
                                 title={tr('{0} Jobs laden', total)}
                               >
                                 <span className="text-[11px] text-surface-200 truncate block">{name}</span>
-                                <span className="text-[10px] text-surface-600 font-mono">{tr('{0} Datei(en) · {1} Jobs', entries.length, total)}</span>
+                                <span className="text-[11px] text-surface-600 font-mono">{tr('{0} Datei(en) · {1} Jobs', entries.length, total)}</span>
                               </button>
                               <HoldButton compact className="btn-icon shrink-0" targetKey={name}
                                 onConfirm={() => deleteTemplate(name)}
@@ -1419,13 +1419,13 @@ function AutoFarm({ setCurrentPage } = {}) {
                         </span>
                       )}
                       {pending && jobEstSec > 0 && (
-                        <span className="text-[10px] text-surface-700 font-mono shrink-0"
+                        <span className="text-[11px] text-surface-700 font-mono shrink-0"
                           title={tr('Slicer-Prognose dieser Platte')}>~{fmtDur(jobEstSec)}</span>
                       )}
                       <div className="flex-1" />
                       {/* oben rechts: Höhe + Fächer-Bedarf */}
                       {job.plate != null && (
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-blue-900/60 bg-blue-950/20 text-blue-300 shrink-0 max-w-[13rem] truncate"
+                        <span className="text-[11px] font-mono px-1.5 py-0.5 rounded border border-blue-900/60 bg-blue-950/20 text-blue-300 shrink-0 max-w-[13rem] truncate"
                           title={tr('Platte {0} aus Multi-Plate-.3mf', job.plate) + (job.plateName ? ` — ${job.plateName}` : '')}>
                           {job.plateName
                             ? `${job.plateName} · ${job.plate}${job.plateTotal ? `/${job.plateTotal}` : ''}`
@@ -1433,17 +1433,17 @@ function AutoFarm({ setCurrentPage } = {}) {
                         </span>
                       )}
                       {job.heightLoading ? (
-                        <span className="text-[10px] text-surface-700 font-mono animate-pulse shrink-0">{tr('Höhe…')}</span>
+                        <span className="text-[11px] text-surface-700 font-mono animate-pulse shrink-0">{tr('Höhe…')}</span>
                       ) : displayH != null && displayH > 0 ? (
                         <span
-                          className="text-[10px] font-mono px-1.5 py-0.5 rounded border text-emerald-400 border-emerald-900/60 bg-emerald-950/20 shrink-0"
+                          className="text-[11px] font-mono px-1.5 py-0.5 rounded border text-emerald-400 border-emerald-900/60 bg-emerald-950/20 shrink-0"
                           title={job.layerCount > 0 && job.layerHeightMm > 0
                             ? tr('Roh: {0} mm · {1} Schichten × {2} mm · +{3}% = {4} mm', job.objectHeight, job.layerCount, job.layerHeightMm, heightMarginPct, job.computedHeight)
                             : `${job.objectHeight} mm (${job.heightSource ?? ''})`}
                         >
                           {displayH} mm
                           {slotsUsed > 0 && (
-                            <span className="opacity-70 ml-1 text-[10px]">· {tr(slotsUsed === 1 ? '{0} Fach' : '{0} Fächer', slotsUsed)}</span>
+                            <span className="ml-1 text-[11px]">· {tr(slotsUsed === 1 ? '{0} Fach' : '{0} Fächer', slotsUsed)}</span>
                           )}
                         </span>
                       ) : null}
@@ -1462,7 +1462,8 @@ function AutoFarm({ setCurrentPage } = {}) {
                         </>
                       )}
                       {!busy && !['running', 'printing', 'sending'].includes(job.status) && (
-                        <button onClick={() => removeJob(job.id)} className="btn-icon opacity-25 hover:opacity-100 ml-0.5">
+                        <button onClick={() => removeJob(job.id)} className="btn-icon ml-0.5"
+                          aria-label={tr('{0} aus der Warteschlange nehmen', job.fileName)} title={tr('Aus der Warteschlange nehmen')}>
                           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                             <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
                           </svg>
@@ -1496,7 +1497,7 @@ function AutoFarm({ setCurrentPage } = {}) {
                       <div className="space-y-1">
                         {jobNeedsAms(job) && (
                           <span
-                            className="inline-block text-[10px] font-mono px-1 rounded border border-red-800/60 bg-red-950/30 text-red-400"
+                            className="inline-block text-[11px] font-mono px-1 rounded border border-red-800/60 bg-red-950/30 text-red-400"
                             title={jobAmsMissing(job).map(m => `${m.type ?? '?'} ${m.color ?? ''} (${tr(m.reason)})`).join(', ')}
                           >{tr('⚠ Manuelle AMS-Festlegung')}</span>
                         )}
@@ -1562,7 +1563,7 @@ function AutoFarm({ setCurrentPage } = {}) {
               <div className="flex items-center gap-2">
                 <p className="section-label">{tr('Regal')}</p>
                 {rackData && (
-                  <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                  <span className={`text-[11px] font-mono px-1.5 py-0.5 rounded border ${
                     rackData.magazine_count === 0 ? 'border-red-800/60 bg-red-950/30 text-red-400' :
                     rackData.magazine_count <= 1  ? 'border-amber-800/50 bg-amber-950/20 text-amber-400' :
                     'border-surface-700/50 bg-surface-800/30 text-surface-500'
@@ -1598,7 +1599,7 @@ function AutoFarm({ setCurrentPage } = {}) {
               <div className="flex items-center gap-2 min-w-0">
                 <p className="section-label shrink-0">{tr('Aktivität')}</p>
                 {seqProgress && (
-                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-900/40 border border-blue-700/60 text-blue-300 animate-pulse truncate">
+                  <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-blue-900/40 border border-blue-700/60 text-blue-300 animate-pulse truncate">
                     {tr(seqProgress.label)}
                   </span>
                 )}
@@ -1606,12 +1607,12 @@ function AutoFarm({ setCurrentPage } = {}) {
               <div className="flex items-center gap-1.5 shrink-0">
                 {farmLog.length > 0 && (
                   <div className="relative">
-                    <input
+                    <input aria-label={tr('Filter…')}
                       ref={logFilterRef}
                       value={logFilter}
                       onChange={e => setLogFilter(e.target.value)}
                       placeholder={tr('Filter…')}
-                      className="w-24 focus:w-32 transition-all bg-surface-900/60 border border-surface-700 rounded px-2 py-0.5 text-[10px] text-surface-300 placeholder-surface-700 focus:outline-none focus:border-blue-700"
+                      className="w-24 focus:w-32 transition-all bg-surface-900/60 border border-surface-700 rounded px-2 py-0.5 text-[11px] text-surface-300 placeholder-surface-700 focus:outline-none focus:border-blue-700"
                     />
                     {logFilter && (
                       <button onClick={() => setLogFilter('')} className="hit absolute right-0 top-1/2 -translate-y-1/2 text-surface-500 hover:text-surface-300 text-xs" title={tr('Filter löschen')}>✕</button>
@@ -1631,13 +1632,13 @@ function AutoFarm({ setCurrentPage } = {}) {
               </div>
             </div>
             {!farmLog.length ? (
-              <p className="text-[10px] text-surface-700 py-2">{tr('Noch keine Aktivität')}</p>
+              <p className="text-[11px] text-surface-700 py-2">{tr('Noch keine Aktivität')}</p>
             ) : (() => {
               const shown = logFilter ? farmLog.filter(l => l.toLowerCase().includes(logFilter.toLowerCase())) : farmLog
-              if (!shown.length) return <p className="text-[10px] text-surface-700 py-2">{tr('Kein Treffer für „{0}"', logFilter)}</p>
+              if (!shown.length) return <p className="text-[11px] text-surface-700 py-2">{tr('Kein Treffer für „{0}"', logFilter)}</p>
               return (
-              <div className="space-y-0.5 font-mono text-[10px] flex-1 min-h-0 overflow-y-auto">
-                {logFilter && <p className="text-[10px] text-surface-600 sticky top-0 bg-surface-800 py-0.5">{tr('{0} von {1} Zeilen', shown.length, farmLog.length)}</p>}
+              <div className="space-y-0.5 font-mono text-[11px] flex-1 min-h-0 overflow-y-auto">
+                {logFilter && <p className="text-[11px] text-surface-600 sticky top-0 bg-surface-800 py-0.5">{tr('{0} von {1} Zeilen', shown.length, farmLog.length)}</p>}
                 {shown.map((line, i) => (
                   <p key={i} className={
                     line.includes('FEHLER') ? 'text-red-400' :

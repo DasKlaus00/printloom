@@ -174,13 +174,13 @@ function StreamView({ url, label, grow = 'flex-1' }) {
     <div className={`relative ${grow} min-h-0 w-full cam-surface rounded-lg overflow-hidden`}>
       {!url ? (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 px-3 text-center">
-          <p className="text-[10px]">{label}</p>
-          <p className="text-[10px] cam-muted">{tr('URL in Konfiguration → Kameras')}</p>
+          <p className="text-[11px]">{label}</p>
+          <p className="text-[11px] cam-muted">{tr('URL in Konfiguration → Kameras')}</p>
         </div>
       ) : err ? (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-3 text-center">
-          <p className="text-[10px]">{tr('{0} nicht erreichbar', label)}</p>
-          <p className="text-[10px] font-mono cam-muted break-all">{src}</p>
+          <p className="text-[11px]">{tr('{0} nicht erreichbar', label)}</p>
+          <p className="text-[11px] font-mono cam-muted break-all">{src}</p>
           <button onClick={reconnect} className="btn btn-ghost btn-sm">{tr('Neu verbinden')}</button>
         </div>
       ) : type === 'webrtc' ? (
@@ -190,12 +190,12 @@ function StreamView({ url, label, grow = 'flex-1' }) {
       ) : active ? (
         <img key={k} src={src} alt={label} onError={() => setErr(true)} onLoad={() => setErr(false)} className="absolute inset-0 w-full h-full object-contain" />
       ) : (
-        <div className="absolute inset-0 flex items-center justify-center cam-muted text-[10px]">{tr('Pausiert (Seite im Hintergrund)')}</div>
+        <div className="absolute inset-0 flex items-center justify-center cam-muted text-[11px]">{tr('Pausiert (Seite im Hintergrund)')}</div>
       )}
       {url && !err && (
         <>
-          <span className="absolute top-1.5 left-1.5 text-[10px] font-mono px-1 py-0.5 rounded bg-red-600/80 text-white">● LIVE</span>
-          <span className="absolute top-1.5 right-1.5 text-[10px] font-mono px-1 py-0.5 rounded bg-black/60 text-white/80">{CAM_TYPE_LABEL[type]}</span>
+          <span className="absolute top-1.5 left-1.5 text-[11px] font-mono px-1 py-0.5 rounded bg-red-600/80 text-white">● LIVE</span>
+          <span className="absolute top-1.5 right-1.5 text-[11px] font-mono px-1 py-0.5 rounded bg-black/60 text-white/80">{CAM_TYPE_LABEL[type]}</span>
           <button onClick={reconnect} title={tr('Neu verbinden')}
             className="absolute bottom-1.5 right-1.5 text-xs leading-none px-1.5 py-1 rounded bg-black/50 text-white/80 hover:text-white">⟳</button>
         </>
@@ -250,7 +250,7 @@ function X1CView({ bambuId, grow = 'flex-1' }) {
   return (
     <div className={`flex flex-col gap-1.5 ${grow} min-h-0`}>
       <div className="flex items-center justify-between gap-2 shrink-0">
-        <span className="text-[10px] text-surface-500 truncate">{tr('Oben · Drucker-Kamera (direkt)')}</span>
+        <span className="text-[11px] text-surface-500 truncate">{tr('Oben · Drucker-Kamera (direkt)')}</span>
         <button onClick={() => live ? stop() : connect()} disabled={!bambuId}
           className={`btn btn-sm px-2 ${live ? 'btn-primary' : 'btn-ghost'}`}
           title={tr('LAN-Liveview muss am Drucker aktiv sein')}>
@@ -261,8 +261,8 @@ function X1CView({ bambuId, grow = 'flex-1' }) {
         {live ? (
           err ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-3 text-center">
-              <p className="text-[10px]">{tr('Drucker-Kamera nicht erreichbar')}</p>
-              {err && <p className="text-[10px] font-mono cam-error break-all">{err}</p>}
+              <p className="text-[11px]">{tr('Drucker-Kamera nicht erreichbar')}</p>
+              {err && <p className="text-[11px] font-mono cam-error break-words">{err}</p>}
               <button onClick={connect} className="btn btn-ghost btn-sm mt-0.5">{tr('Neu verbinden')}</button>
             </div>
           ) : ready ? (
@@ -271,18 +271,18 @@ function X1CView({ bambuId, grow = 'flex-1' }) {
                 onError={() => setErr(e => e || tr('Stream-Verbindung abgebrochen'))}
                 className="absolute inset-0 w-full h-full object-contain" />
             ) : (
-              <div className="absolute inset-0 flex items-center justify-center cam-muted text-[10px]">{tr('Pausiert (Seite im Hintergrund)')}</div>
+              <div className="absolute inset-0 flex items-center justify-center cam-muted text-[11px]">{tr('Pausiert (Seite im Hintergrund)')}</div>
             )
           ) : (
-            <div className="absolute inset-0 flex items-center justify-center cam-muted text-[10px]">{tr('Verbinde …')}</div>
+            <div className="absolute inset-0 flex items-center justify-center cam-muted text-[11px]">{tr('Verbinde …')}</div>
           )
         ) : (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 px-3 text-center">
-            <p className="text-[10px]">{bambuId ? tr('X1C bereit') : tr('Kein Drucker')}</p>
-            {bambuId && <p className="text-[10px] cam-muted">{tr('„Live“ drücken')}</p>}
+            <p className="text-[11px]">{bambuId ? tr('X1C bereit') : tr('Kein Drucker')}</p>
+            {bambuId && <p className="text-[11px] cam-muted">{tr('„Live“ drücken')}</p>}
           </div>
         )}
-        {live && ready && <span className="absolute top-1.5 left-1.5 text-[10px] font-mono px-1 py-0.5 rounded bg-red-600/80 text-white">● LIVE</span>}
+        {live && ready && <span className="absolute top-1.5 left-1.5 text-[11px] font-mono px-1 py-0.5 rounded bg-red-600/80 text-white">● LIVE</span>}
       </div>
     </div>
   )
@@ -316,18 +316,18 @@ function HaPollView({ deviceId, label, grow = 'flex-1' }) {
       {src ? (
         <img src={src} alt={label} className="absolute inset-0 w-full h-full object-contain" />
       ) : !err ? (
-        <div className="absolute inset-0 flex items-center justify-center cam-muted text-[10px]">{tr('Verbinde mit Home Assistant …')}</div>
+        <div className="absolute inset-0 flex items-center justify-center cam-muted text-[11px]">{tr('Verbinde mit Home Assistant …')}</div>
       ) : null}
       {err && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 px-3 text-center">
-          <p className="text-[10px]">{tr('{0} nicht erreichbar', label)}</p>
-          <p className="text-[10px] cam-muted">{tr('Home Assistant / Token prüfen')}</p>
+          <p className="text-[11px]">{tr('{0} nicht erreichbar', label)}</p>
+          <p className="text-[11px] cam-muted">{tr('Home Assistant / Token prüfen')}</p>
         </div>
       )}
       {src && !err && (
         <>
-          <span className="absolute top-1.5 left-1.5 text-[10px] font-mono px-1 py-0.5 rounded bg-red-600/80 text-white">● LIVE</span>
-          <span className="absolute top-1.5 right-1.5 text-[10px] font-mono px-1 py-0.5 rounded bg-black/60 text-white/80">HA</span>
+          <span className="absolute top-1.5 left-1.5 text-[11px] font-mono px-1 py-0.5 rounded bg-red-600/80 text-white">● LIVE</span>
+          <span className="absolute top-1.5 right-1.5 text-[11px] font-mono px-1 py-0.5 rounded bg-black/60 text-white/80">HA</span>
         </>
       )}
     </div>
@@ -343,7 +343,7 @@ export function CameraPanel({ bambuId, webcamUrl, webcamUrlTop, haCamReady, came
       <div className="flex items-center justify-between gap-2 shrink-0">
         <p className="section-label mb-0">{tr('Kameras')}</p>
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-[10px] text-surface-600 cq-hide-narrow truncate">{tr('Konfiguration → Kameras')}</span>
+          <span className="text-[11px] text-surface-600 cq-hide-narrow truncate">{tr('Konfiguration → Kameras')}</span>
           {cameraOn && (
             <button
               onClick={onToggleCam2}
@@ -378,7 +378,7 @@ export function CameraPanel({ bambuId, webcamUrl, webcamUrlTop, haCamReady, came
       ) : (
         <div className="flex-1 flex flex-col items-center justify-center text-surface-600 gap-1 py-8 text-center">
           <p className="text-[11px]">{tr('Kamera aus')}</p>
-          <p className="text-[10px] text-surface-700">{tr('Kein Livebild, keine automatischen Snapshots')}</p>
+          <p className="text-[11px] text-surface-700">{tr('Kein Livebild, keine automatischen Snapshots')}</p>
         </div>
       )}
     </div>
