@@ -27,7 +27,12 @@ describe('RackBoard, Kompakt-Regal', () => {
   it('ein hoher Druck bleibt eine Gruppe über seine Fächer', () => {
     const h = html({ onClear: () => {} })
     const gruppe = h.slice(h.indexOf('aria-label="Regal 1, Fach 3–5: Fertig'), h.indexOf('aria-label="Regal 1, Fach 6'))
-    expect(namen(gruppe)).toEqual([3, 4, 5].map(n => `Regal 1, Fach ${n}: Fertig · Vase`))
+    expect(namen(gruppe).filter(a => a.startsWith('Regal'))).toEqual([3, 4, 5].map(n => `Regal 1, Fach ${n}: Fertig · Vase`))
+  })
+
+  it('„Entnommen“ steht direkt am fertigen Druck', () => {
+    expect(html({ onClear: () => {} })).toContain('aria-label="Fach 1-5: Druck entnommen"')
+    expect(html({})).not.toContain('Druck entnommen')
   })
 
   it('die reine Anzeige fasst weiter zusammen', () => {

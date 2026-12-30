@@ -1,0 +1,56 @@
+/* „Entnommen“ mit Rückgängig. Der Stand liegt hier und nicht in der Taste: Nach der Entnahme ist
+   das Fach frei, der Block mit der Taste verschwindet, das Rückgängig muss trotzdem bleiben.
+   Ob es noch geht, prüft der Server; die 10 Sekunden hier sind nur die Anzeige. */
+import { rackManagerService } from './api'
+
+export const RACK_CHANGED_EVENT = 'printloom:rackChanged'
+
+let open = []                    // [{slot, token, until, timer}]
+const listeners = new Set()
+
+export const takenList = () => open
+export function subscribeTaken(fn) {
+  listeners.add(fn)
+  return () => { listeners.delete(fn) }
+}
+
+/** type: taken | undone | refused (Rückgängig abgelehnt) | final (nicht mehr zurücknehmbar).
+    Die Seiten laden darauf ihr Regal neu. */
+function emit(type, slot) {
+  listeners.forEach(fn => fn())
+  window.dispatchEvent(new CustomEvent(RACK_CHANGED_EVENT, { detail: { type, slot } }))
+  window.dispatchEvent(new CustomEvent('printloom:rackConfigSaved'))      // Zähler in der Kopfzeile
+}
+
+function drop(entry) {
+  clearTimeout(entry.timer)
+  open = open.filter(e => e !== entry)
+}
+
+function arm(entry) {
+  entry.timer = setTimeout(() => { drop(entry); emit('final', entry.slot) }, Math.max(0, entry.until - Date.now()))
+}
+
+export async function takeSlot(slot) {
+  const { data } = await rackManagerService.slotTaken(slot)
+  const entry = { slot, token: data.undo.token, until: Date.now() + data.undo.seconds * 1000 }
+  open.filter(e => e.slot === slot).forEach(drop)
+  open = [...open, entry]
+  arm(entry)
+  emit('taken', slot)
+}
+
+export async function undoTaken(slot) {
+  const entry = open.find(e => e.slot === slot)
+  if (!entry) return
+  clearTimeout(entry.timer)
+  try {
+    await rackManagerService.slotTakenUndo(slot, entry.token)
+  } catch (e) {
+    // Abgelehnt ist endgültig. Sonst (Netz weg) darf man es in der Restzeit noch einmal versuchen.
+    if (e.response?.status === 409) { drop(entry); emit('refused', slot) } else arm(entry)
+    throw e
+  }
+  drop(entry)
+  emit('undone', slot)
+}

@@ -5,6 +5,7 @@
    Regal nur Anzeige. */
 import React, { useState } from 'react'
 import HoldButton from './HoldButton'
+import { TakenControl, TakenUndoList } from './Taken'
 import Icon from './Icon'
 import { useLanguage } from '../services/i18n'
 import { rackBoard, slotRange, slotActions } from '../services/rackBoard'
@@ -99,6 +100,9 @@ function Details({ block, rack, slots, picked, onClose, onClear, onLock, onPlate
   const key = block.base || picked
   const hasPlate = !!slots?.[key]?.empty_plate
   const can = slotActions(block.kind, rack, hasPlate)
+  // Ein fertiger oder belegt geführter Druck wird „entnommen“; eine liegengebliebene
+  // Reservierung nur geleert, in ihr lag nie eine Platte.
+  const taken = block.kind === 'done' || slots?.[key]?.status === 'occupied'
   const [, nr] = key.split('-')
   const heraus = tr('Nur bestätigen, wenn die Platte wirklich heraus ist. Das Fach gilt danach als frei.')
   return (
@@ -112,7 +116,9 @@ function Details({ block, rack, slots, picked, onClose, onClear, onLock, onPlate
         <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>{tr('Schließen')}</button>
       </div>
         <div className="flex flex-wrap gap-2">
-          {can.clear && <HoldButton className={HOLD} targetKey={key} onConfirm={() => onClear(key)} hint={heraus}>{tr('Fach leeren')}</HoldButton>}
+          {can.clear && (taken
+            ? <TakenControl slot={key} className={HOLD} />
+            : <HoldButton className={HOLD} targetKey={key} onConfirm={() => onClear(key)} hint={heraus}>{tr('Fach leeren')}</HoldButton>)}
           {can.unlock && (
             <HoldButton className={HOLD} targetKey={key} onConfirm={() => onLock(key, 'free')}
               hint={block.kind === 'off' ? tr('Die Farm darf hier danach wieder ablegen.') : heraus}>
@@ -189,9 +195,10 @@ export default function RackBoard({ rackData, jobs, forecast, running, numbers, 
                   <div key={b.id} role="group" aria-label={label} style={{ flexGrow: b.slots.length * r.slotMm }}
                     className={`flex flex-col rounded border ${LOOK[b.kind]}`}>
                     <Rows block={b} rack={r} slots={rackData.slots} sel={sel} onPick={setSel} tr={tr} />
+                    {b.kind === 'done' && <div className="p-1"><TakenControl slot={b.base} /></div>}
                   </div>
                 )
-                return (
+                const tile = (
                   <Tag key={b.id} title={text} aria-label={label} style={{ flexGrow: b.slots.length * r.slotMm }}
                     {...(readOnly ? { role: 'group' }
                       : { type: 'button', 'aria-pressed': on, onClick: () => setSel(on ? null : b.slots[0]) })}
@@ -204,6 +211,13 @@ export default function RackBoard({ rackData, jobs, forecast, running, numbers, 
                     {b.kind === 'ghost' && b.plate && <Icon name="box" size={12} />}
                   </Tag>
                 )
+                if (readOnly || b.kind !== 'done') return tile
+                return (
+                  <div key={b.id} className="flex flex-col gap-0.5" style={{ flexGrow: b.slots.length * r.slotMm }}>
+                    {tile}
+                    <TakenControl slot={b.base} />
+                  </div>
+                )
               })}
             </section>
           ))}
@@ -211,6 +225,7 @@ export default function RackBoard({ rackData, jobs, forecast, running, numbers, 
       </div>
       {block && <Details key={sel} block={block} rack={rack} slots={rackData.slots} picked={sel} onClose={() => setSel(null)}
         onClear={onClear} onLock={onLock} onPlate={onPlate} tr={tr} />}
+      {!readOnly && <TakenUndoList />}
       {forecast?.no_slot > 0 && (
         <p className="mt-2 px-2 py-1.5 rounded bg-amber-950 border border-amber-800 text-xs text-amber-300">
           {tr('Für {0} Aufträge ist noch kein Fach frei.', forecast.no_slot)} {tr(whenFull(forecast))}

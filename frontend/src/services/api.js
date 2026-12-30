@@ -216,6 +216,9 @@ export const rackManagerService = {
   // Wohin kämen die Platten? Speichert nichts.
   compactPlatesPreview:(body)          => api.post('/rack-manager/compact/empty-plates/preview', body),
   updateSlot:    (slotId, data)        => api.put(`/rack-manager/slots/${slotId}`, data),
+  // „Entnommen“ (fertiger Druck samt Platte heraus) und das Zurücknehmen (services/taken.js)
+  slotTaken:     (slotId)              => api.post(`/rack-manager/slots/${slotId}/taken`),
+  slotTakenUndo: (slotId, token)       => api.post(`/rack-manager/slots/${slotId}/taken/undo`, { token }),
   clearSlots:    (body)                => api.post('/rack-manager/slots/clear', body ?? {}),
   analyzeFile:   (fileId, plate = null) => api.post(`/rack-manager/analyze/${fileId}`, null, { params: (plate !== null && plate !== undefined) ? { plate } : {} }),
 }

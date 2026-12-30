@@ -36,6 +36,12 @@ function _trDetail(d) {
     return tr('Fach {0} ist belegt oder für einen Druck reserviert — sperren geht nur bei einem leeren Fach', m[1])
   if ((m = d.match(/^Fach (\S+) ist für den Arm nicht erreichbar — erst die Farm stoppen und das Regal neu einmessen$/)))
     return tr('Fach {0} ist für den Arm nicht erreichbar — erst die Farm stoppen und das Regal neu einmessen', m[1])
+  if ((m = d.match(/^Fach (\S+): Dort liegt kein fertiger Druck — nichts zu entnehmen$/)))
+    return tr('Fach {0}: Dort liegt kein fertiger Druck — nichts zu entnehmen', m[1])
+  if ((m = d.match(/^Der Arm lagert gerade in Fach (\S+) ein — erst danach entnehmen$/)))
+    return tr('Der Arm lagert gerade in Fach {0} ein — erst danach entnehmen', m[1])
+  if ((m = d.match(/^Fach (\S+) oder ein Fach daneben hat sich inzwischen geändert — nichts zurückgenommen\. Nachsehen und bei Bedarf als belegt markieren\.$/)))
+    return tr('Fach {0} oder ein Fach daneben hat sich inzwischen geändert — nichts zurückgenommen. Nachsehen und bei Bedarf als belegt markieren.', m[1])
   return tr(d)
 }
 

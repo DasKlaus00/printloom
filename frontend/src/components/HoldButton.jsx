@@ -8,7 +8,8 @@
    hint      Folge der Aktion. Steht beim Überfahren, beim Fokus, beim Halten und nach
              einem zu kurzen Tipp an der Taste.
    targetKey stabile ID des Objekts; wechselt sie, bricht das Halten ab.
-   short     kurzes Halten (0,45 s) zum Einmessen und Testen, nie zum Löschen oder Stoppen.
+   short     kurzes Halten (0,45 s): zum Einmessen und Testen und für „Entnommen“, das sich
+             zurücknehmen lässt. Nie zum Löschen oder Stoppen.
    compact   für reine Symbol-Tasten: der Zustand steht dann nur im Hinweis. */
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'

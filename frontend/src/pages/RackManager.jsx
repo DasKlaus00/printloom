@@ -10,6 +10,7 @@ import { useLanguage } from '../services/i18n'
 import HoldButton from '../components/HoldButton'
 import PageHeader from '../components/PageHeader'
 import RackBoard from '../components/RackBoard'
+import { useRackChanged } from '../components/Taken'
 import RackPreview from '../components/RackPreview'
 import BusyButton from '../components/BusyButton'
 
@@ -95,6 +96,7 @@ function RackManager() {
     } catch {}
   }, [])
   useAutoRefresh(refreshData, 12000)
+  useRackChanged(refreshData)
   const refreshFarm = useCallback(async () => {
     try {
       const { data: s } = await autofarmService.getStatus(true)
@@ -185,6 +187,8 @@ function RackManager() {
   }
 
   const slots = data?.slots ?? {}
+  // Ohne Magazin füllt sich nichts von selbst auf.
+  const refills = !data?.mixed && (data?.magazine_slot ?? 0) > 0
   const doneIds = Object.keys(slots).filter(k => slots[k].status === 'done')
   // Kompakt-Regal: Fachabstand und Armbewegung hängen zusammen (CompactRackPlan
   // speichert beides). Hier geändert, liefen sie auseinander — deshalb nur lesen.
@@ -307,7 +311,9 @@ function RackManager() {
           <div className="flex gap-2">
             {doneIds.length > 0 && (
               <HoldButton onConfirm={handleResetAll} targetKey={doneIds.join()}
-                hint={tr('Fertige Platten entnehmen — Magazin füllt sich automatisch wieder auf')}>
+                hint={refills
+                  ? tr('Fertige Platten entnehmen — Magazin füllt sich automatisch wieder auf')
+                  : tr('Nur bestätigen, wenn die Platten wirklich heraus sind.')}>
                 {tr('Alle entnehmen')}
               </HoldButton>
             )}

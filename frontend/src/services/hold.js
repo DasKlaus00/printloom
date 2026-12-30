@@ -9,8 +9,8 @@
    Es gibt dabei kein Zeitlimit. */
 export const HOLD_MS = 1100
 /* Beim Einmessen und Testen steht man daneben und drückt dieselbe Taste oft: lang genug
-   gegen einen Streifschuss, kurz genug zum Arbeiten. Nicht für
-   Löschen, Stoppen oder Verwerfen. */
+   gegen einen Streifschuss, kurz genug zum Arbeiten. Ebenso für „Entnommen“ am Regal: Es lässt
+   sich 10 s lang zurücknehmen. Nicht für Löschen, Stoppen oder Verwerfen. */
 export const HOLD_SHORT_MS = 450
 
 export function createHold({ now = () => performance.now(), onPhase, onFire, ms = HOLD_MS } = {}) {

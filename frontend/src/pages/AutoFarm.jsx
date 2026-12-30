@@ -10,6 +10,7 @@ import {
   FARM_BREAKPOINTS, FARM_COLS, FARM_LAYOUTS, FARM_GRID_VERSION, migrateFarmLayout, mergeChange, shouldPersist,
 } from '../services/dashboardLayout'
 import RackBoard from '../components/RackBoard'
+import { useRackChanged } from '../components/Taken'
 import { slotChange } from '../services/rackBoard'
 import { racksOf } from '../services/rackUtils'
 import { amsMissing } from '../services/amsUtils'
@@ -831,6 +832,14 @@ function AutoFarm({ setCurrentPage } = {}) {
       return prev.filter(j => !(j.status === 'done' && keys.has(j.slot)))
     })
   }
+
+  // „Entnommen“ am Regal: neu laden. Der fertige Job geht erst, wenn nichts mehr
+  // zurückgenommen werden kann.
+  useRackChanged(async ({ type, slot }) => {
+    if (type === 'final') { removeDoneJobsForSlots([slot]); return }
+    try { setRackData((await rackManagerService.getAll()).data) }
+    catch (e) { console.warn('Regal nicht geladen:', e?.message || e) }
+  })
 
   const clearRackSlot = async (slotId) => {
     try {

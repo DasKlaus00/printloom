@@ -3160,6 +3160,17 @@ const EN_STRINGS = {
   "Danach gelten als leer: {0}. Nimm dort liegende Platten vorher heraus und leg alle genau in die angezeigten Fächer.": "After this, these count as empty: {0}. First remove any plates lying there and put all plates exactly in the slots shown.",
   "Die Fächer haben sich seit deiner Bestätigung geändert. Bitte neu entscheiden.": "The slots have changed since you confirmed. Please decide again.",
   "Nicht umgelegt, Platten bleiben eingetragen": "Not moved, keep the plates as entered",
+  "Entnommen": "Removed",
+  "Rückgängig": "Undo",
+  "Gerade entnommen": "Just removed",
+  "Fach {0} entnommen": "Slot {0} removed",
+  "Fach {0}: Druck entnommen": "Slot {0}: print removed",
+  "Fach {0}: Entnahme zurückgenommen": "Slot {0}: removal undone",
+  "Fach {0}: Entnahme rückgängig machen": "Slot {0}: undo removal",
+  "Fach {0}: Dort liegt kein fertiger Druck — nichts zu entnehmen": "Slot {0}: there is no finished print in it — nothing to remove",
+  "Der Arm lagert gerade in Fach {0} ein — erst danach entnehmen": "The arm is storing into slot {0} right now — remove it afterwards",
+  "Rückgängig geht nur kurz nach der Entnahme. Liegt der Druck noch im Fach, markiere das Fach als belegt.": "Undo only works shortly after removing. If the print is still in the slot, mark the slot as occupied.",
+  "Fach {0} oder ein Fach daneben hat sich inzwischen geändert — nichts zurückgenommen. Nachsehen und bei Bedarf als belegt markieren.": "Slot {0} or a slot next to it has changed in the meantime — nothing was undone. Check and mark it as occupied if needed.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */
