@@ -7,6 +7,10 @@ rot ist: Rot heißt, dass sich eine Bewegung oder eine Fachwahl für bestehende 
 Einmal bewusst geändert (v1.1.104, nur Kompakt-Regal, jede Abweichung gegen den alten Code
 verglichen): Leere Platten holt der Arm von unten, Drucke dürfen mit einem freien Fach unter die
 leeren Platten, und die Absenktiefe wird im untersten Fach nicht mehr auf Z 0 gekürzt.
+
+Ein zweites Mal bewusst geändert (nur die Fachwahl der beiden Kompakt-Aufbauten): Die Zugabe über
+einem neuen Druck ist mindestens Hub + 4 mm, hier 9 statt 8. Geprüft: Der alte Code mit Zugabe 9
+wählt genau dieselben Fächer. Die Bewegungen sind unverändert.
 """
 import copy
 import hashlib
