@@ -7,6 +7,7 @@ import HoldButton from './HoldButton'
 import Icon from './Icon'
 import { useLanguage } from '../services/i18n'
 import { rackBoard, slotRange, slotActions } from '../services/rackBoard'
+import { whenFull } from '../services/startPreview'
 
 const LOOK = {
   active: 'border-blue-700 bg-blue-950 text-blue-300',
@@ -156,7 +157,7 @@ export default function RackBoard({ rackData, jobs, forecast, running, numbers, 
         onClear={onClear} onLock={onLock} onPlate={onPlate} tr={tr} />}
       {forecast?.no_slot > 0 && (
         <p className="mt-2 px-2 py-1.5 rounded bg-amber-950 border border-amber-800 text-xs text-amber-300">
-          {tr('Für {0} Aufträge ist noch kein Fach frei. Der fertige Druck wartet im Drucker, bis Platz ist.', forecast.no_slot)}
+          {tr('Für {0} Aufträge ist noch kein Fach frei.', forecast.no_slot)} {tr(whenFull(forecast))}
         </p>
       )}
       {forecast?.missing_plates > 0 && (

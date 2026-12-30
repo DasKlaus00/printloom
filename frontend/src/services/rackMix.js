@@ -66,7 +66,19 @@ export function mixProblems(rows) {
   ].filter(Boolean)
 }
 
-/** Liegen in diesem Aufbau leere Platten einzeln in einem Kompakt-Regal? Dann fragt der
- *  Schritt nach ihrer Zahl. */
-export const asksPlates = (rows) =>
-  rows.some(r => r.kind === 'compact' && (r.content === 'both' || r.content === 'empty'))
+const holdsPlates = (r) => r.kind === 'compact' && (r.content === 'both' || r.content === 'empty')
+
+/** Leere Platten im Kompakt-Regal: {ask, known, fresh}.
+ *  ask: Der Schritt fragt nach der Zahl. known: so viele sind dort schon eingetragen, gezählt nur
+ *  in Regalen, die vorher und nachher einzelne Platten halten. fresh: Mindestens ein Regal ist
+ *  dafür neu; dann muss die Zahl eingetippt und immer gespeichert werden, sonst hielte die Farm
+ *  belegte Fächer für frei. */
+export function platePlan(rows, rackData) {
+  const before = new Set(mixRows(rackData).filter(holdsPlates).map(r => r.nr))
+  const now = rows.filter(holdsPlates).map(r => r.nr)
+  return {
+    ask: now.length > 0,
+    known: (rackData?.empty_plates ?? []).filter(k => now.includes(parseInt(k)) && before.has(parseInt(k))).length,
+    fresh: now.some(nr => !before.has(nr)),
+  }
+}

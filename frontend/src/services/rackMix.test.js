@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { asksPlates, mixBody, mixProblems, mixRows, newRow, resizeRows, withKind } from './rackMix'
+import { mixBody, mixProblems, mixRows, newRow, platePlan, resizeRows, withKind } from './rackMix'
 
 const LIMITS = { slots_per_rack: [1, 40], slot_height_mm: [1, 500], compact_clearance_mm: [0, 60] }
 const SAME = { num_racks: 3, slots_per_rack: 6, slot_height_mm: 50, magazine_slot: 7, rack_type: 'standard', slots: {} }
@@ -50,9 +50,26 @@ describe('rackMix', () => {
   })
 
   it('fragt nur nach Platten, wenn sie einzeln im Kompakt-Regal liegen', () => {
-    expect(asksPlates([newRow(1)])).toBe(false)
-    expect(asksPlates([newRow(1), { ...newRow(2, 'compact'), content: 'prints' }])).toBe(false)
-    expect(asksPlates([newRow(1), newRow(2, 'compact')])).toBe(true)
+    const ask = (...rows) => platePlan(rows, SAME).ask
+    expect(ask(newRow(1))).toBe(false)
+    expect(ask(newRow(1), { ...newRow(2, 'compact'), content: 'prints' })).toBe(false)
+    expect(ask(newRow(1), newRow(2, 'compact'))).toBe(true)
+  })
+
+  it('zählt keine Platten aus Original-Regalen mit und verlangt für ein neues Kompakt-Regal die Zahl', () => {
+    const data = { ...SAME, magazine_slot: 0, empty_plates: ['1-1', '1-2', '1-3'] }
+    const rows = mixRows(data).map(r => (r.nr === 3 ? withKind(r, 'compact') : r))
+    expect(platePlan(rows, data)).toEqual({ ask: true, known: 0, fresh: true })
+  })
+
+  it('ein bestehendes Kompakt-Regal behält seine eingetragene Zahl', () => {
+    const data = { ...SAME, mixed: true, empty_plates: ['1-2', '3-4', '3-5'], racks: [
+      { nr: 1, rack_type: 'standard', content: 'both', slots: 6, slot_height_mm: 50, magazine_slot: 0 },
+      { nr: 2, rack_type: 'compact', content: 'prints', slots: 23, slot_height_mm: 16, magazine_slot: 0 },
+      { nr: 3, rack_type: 'compact', content: 'empty', slots: 23, slot_height_mm: 16, magazine_slot: 0 }] }
+    const rows = mixRows(data)
+    expect(platePlan(rows, data)).toEqual({ ask: true, known: 2, fresh: false })
+    expect(platePlan(rows.map(r => (r.nr === 2 ? { ...r, content: 'both' } : r)), data)).toEqual({ ask: true, known: 2, fresh: true })
   })
 
   it('mehr und weniger Regale lassen die vorhandenen stehen', () => {

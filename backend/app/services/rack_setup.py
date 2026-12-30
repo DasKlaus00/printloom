@@ -33,6 +33,9 @@ def rebuilt_geometry(raw: dict | None, before: dict, after: dict) -> dict:
         if new_kind:
             # Fach 1 wechselt die Seite: Die alte Höhe wäre für ein Original-Regal die Decke.
             block["first_z"] = float(default["first_z_flat"])
+        elif r not in g["remeasure"]:
+            # Die Höhe von Fach 1 ist vom gemessenen Fach mit dem alten Abstand gerechnet.
+            g["remeasure"] = sorted([*g["remeasure"], r])
         g["rack_geo"][str(r)] = block
         g["calibrated"].pop(f"pitch:{r}", None)
     return g

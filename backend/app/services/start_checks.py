@@ -27,7 +27,7 @@ def driven_ops(steps: list, geom: dict, printer, kind_of) -> set:
         op = step_op(st, kind_of)
         if op and (st.get("type") == "app_op" or motion.op_uses_gcode(geom, op, printer)):
             ops.add(op)
-    if motion.any_compact(geom):    # Greifen und Ablegen fahren dort immer als G-code
+    if motion.only_gcode(geom):     # Greifen und Ablegen fahren dort immer als G-code
         ops |= {"grab", "store"}
     return ops
 
@@ -109,13 +109,15 @@ def structure_problems(geom: dict, ops: set, printer) -> list:
     return out
 
 
-def mixed_problems(geom: dict, data: dict) -> list:
+def rack_problems(geom: dict, data: dict) -> list:
     """Verschieden gebaute Regale: Was die Achsprüfung nicht sehen kann.
 
     Eine Verwechslung der Bauart bleibt oft innerhalb der Achsen (eine Original-Ablage fährt
     am Kompakt-Regal zwei Platten zu hoch ein). Darum muss hier alles belegt sein."""
     if not rack_logic.is_mixed(data):
-        return []
+        # Auch lauter gleiche Regale: Nach einem Umbau gelten die alten Werte nicht mehr.
+        return [f"Regal {r} ist noch nicht eingemessen (Kalibrierung)"
+                for r in motion.real_racks(geom) if r in (geom.get("remeasure") or [])]
     out = []
     if motion.gripper_motion(geom) != "magnet":
         out.append("Verschieden gebaute Regale gehen nur mit dem Magnet-Greifer")

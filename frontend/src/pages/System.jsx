@@ -4,6 +4,8 @@ import { withBase } from '../services/basePath'
 import { apiError, apiDetail } from '../services/apiError'
 import HoldButton from '../components/HoldButton'
 import GlideTabs from '../components/GlideTabs'
+import Maintenance from '../components/Maintenance'
+import Nightly from '../components/Nightly'
 import { systemService, healthService, pushService } from '../services/api'
 import SetupHealth from '../components/SetupHealth'
 import OnlineServices from '../components/OnlineServices'
@@ -788,6 +790,10 @@ docker compose up -d`}
         <h2 className="text-[15px] font-semibold text-surface-100">{tr('Einrichtungs-Status')}</h2>
         <SetupHealth />
       </div>
+
+      <Maintenance />
+
+      <Nightly />
 
       {/* Backup & Restore */}
       <div className="card p-6 space-y-4">

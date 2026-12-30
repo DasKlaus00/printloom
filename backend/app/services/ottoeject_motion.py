@@ -326,6 +326,12 @@ def any_compact(g: dict) -> bool:
     return any(is_compact(for_rack(g, r)) for r in real_racks(g))
 
 
+def only_gcode(g: dict) -> bool:
+    """Greifen und Ablegen nur mit Printlooms G-code: Die Makros auf der OTTOeject bekommen
+    bloß eine Regalnummer und fahren jedes Regal gleich an, als Original mit Magazin."""
+    return is_mixed(g) or any_compact(g)
+
+
 def apply_layout(g: dict, layout: dict | None) -> dict:
     """Nur noch ein Aufräumer (seit v1.1.8).
 
@@ -628,9 +634,7 @@ def op_uses_gcode(g: dict, op: str, printer=None) -> bool:
     # Kompakt-Regal: Die Makros auf der OTTOeject kennen diese Bewegung nicht. Ein
     # Geräte-Macro würde den alten Ablauf fahren (25 mm über Fachhöhe einfahren) —
     # bei 16 mm Fachabstand mitten in die Platte darüber.
-    # Steht nur EIN Kompakt-Regal da, gilt das für alle: Das Macro bekommt eine Regalnummer
-    # und fährt jedes Regal gleich an.
-    if op in ("grab", "grab_magazine", "store") and any_compact(g):
+    if op in ("grab", "grab_magazine", "store") and only_gcode(g):
         return True
     if op in PRINTER_OPS:
         v = (printer_block(g, printer).get("use_gcode") or {}).get(op)

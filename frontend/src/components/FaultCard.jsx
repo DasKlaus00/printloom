@@ -7,6 +7,7 @@ import { FAULT_ACTIONS, visibleActions, needsHold, trFarmText } from '../service
 import HoldButton from './HoldButton'
 import HmsErrorText from './HmsErrorText'
 import Icon from './Icon'
+import Snapshot from './Snapshot'
 
 /* EINE Fehlerkarte für Auto Farm, Dashboard und Drucker-Tab: was los ist, der Handgriff
    und die Knöpfe, die der Server gerade anbietet. */
@@ -52,6 +53,7 @@ export default function FaultCard({ status, onReload, setCurrentPage }) {
           <Icon name="hand" /> {[h.armFull && tr(h.arm.key, ...h.arm.args), h.bedFull && tr(h.bed.key, ...h.bed.args)].filter(Boolean).join(' · ')}
         </p>
       )}
+      <Snapshot name={status.error_photo} alt={tr('Foto beim Auftreten des Fehlers')} className="h-32" />
       <div className="no-drag flex flex-wrap gap-2 pt-1">
         {visibleActions(help).map(a => {
           const def = FAULT_ACTIONS[a]

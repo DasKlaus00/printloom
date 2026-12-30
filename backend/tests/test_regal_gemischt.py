@@ -326,7 +326,7 @@ def test_die_bauart_steht_nie_in_der_geometrie_datei(anlage, tmp_path):
 
 def test_fertig_eingemessene_anlage_darf_starten(anlage):
     g = geo(anlage, compact_entry_mm=None)      # Regal 3 hat nur leere Platten: kein Einlege-Punkt nötig
-    assert start_checks.mixed_problems(g, anlage) == []
+    assert start_checks.rack_problems(g, anlage) == []
     calls = start_checks.calls_for({"grab", "store"}, g)
     assert calls == [("grab", 1, 7)] + [("grab", 3, s) for s in range(1, 24)] + [("store", 1, s) for s in range(1, 7)]
     assert start_checks.motion_problems(g, calls, None) == []
@@ -345,18 +345,43 @@ def test_fertig_eingemessene_anlage_darf_starten(anlage):
     ({"rack_geo": {**FIXTURE["geometrie"]["rack_geo"], "3": {"x": 43, "first_z": 358, "slot_gap": -13}}}, "17 mm"),
     ({"rack_geo": {**FIXTURE["geometrie"]["rack_geo"], "1": {"x": 622, "first_z": 15, "slot_gap": -14}}}, "zu klein")])
 def test_start_gesperrt_bis_alles_belegt_ist(anlage, aenderung, grund):
-    assert any(grund in p for p in start_checks.mixed_problems(geo(anlage, **aenderung), anlage))
+    assert any(grund in p for p in start_checks.rack_problems(geo(anlage, **aenderung), anlage))
 
 
 @pytest.mark.parametrize("inhalt,grund", [("prints", "leere Platten"), ("empty", "Drucke")])
 def test_start_braucht_quelle_und_ziel(anlage, inhalt, grund):
     setze(anlage, r1={"content": inhalt}, r3={**KOMPAKT, "content": inhalt})
-    assert any(grund in p for p in start_checks.mixed_problems(geo(anlage), anlage))
+    assert any(grund in p for p in start_checks.rack_problems(geo(anlage), anlage))
 
 
-def test_lauter_gleiche_regale_prueft_hier_nichts():
+def test_lauter_gleiche_regale_nur_nach_einem_umbau():
     d = rs.default_data(3, 6)
-    assert start_checks.mixed_problems(m.merge_defaults({}), d) == []
+    g = m.expand(m.apply_rack_config(m.merge_defaults({}), d))
+    assert start_checks.rack_problems(g, d) == []
+    assert start_checks.rack_problems({**g, "remeasure": [2]}, d) == ["Regal 2 ist noch nicht eingemessen (Kalibrierung)"]
+
+
+# Unterschiedliche Original-Regale: Das Geräte-Makro kennt nur eine Bauform.
+def test_auch_ohne_kompakt_regal_faehrt_eine_mischanlage_nur_eigenen_gcode():
+    d = rs.default_data(2, 6)
+    g = m.expand(m.apply_rack_config(m.merge_defaults({"use_gcode": {"grab": False, "store": False}}), d))
+    assert not m.op_uses_gcode(g, "store") and not rl.only_gcode(d)
+    rs.apply_config(d, {"rack_overrides": {"2": {"magazine_slot": 0}}})
+    g = m.expand(m.apply_rack_config(m.merge_defaults({"use_gcode": {"grab": False, "store": False}}), d))
+    assert rl.only_gcode(d) and not rl.any_compact(d)
+    assert all(m.op_uses_gcode(g, op) for op in ("grab", "grab_magazine", "store"))
+    assert start_checks.driven_ops([], g, None, lambda _v: None) == {"grab", "store"}
+
+
+def test_neues_magazin_ueber_markierten_platten_verliert_sie_nicht():
+    d = rs.default_data(2, 6)
+    rs.apply_config(d, {"magazine_slot": 0})
+    d["slots"]["1-3"]["empty_plate"] = True
+    with pytest.raises(rs.RackShrinkConflict) as e:
+        rs.apply_config(copy.deepcopy(d), {"rack_overrides": {"1": {"magazine_slot": 7}, "2": KOMPAKT}})
+    assert "1-3" in str(e.value.args)
+    d["slots"]["1-3"]["empty_plate"] = False
+    rs.apply_config(d, {"rack_overrides": {"1": {"magazine_slot": 7}, "2": KOMPAKT}})
 
 
 # ── Einmessen ───────────────────────────────────────────────────────────────

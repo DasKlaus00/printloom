@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { compactRacks, FLOW, farSlot, farmOps, nextStep, pitchGroups, rackSlots, realRacks,
+import { compactRacks, FLOW, farSlot, farmOps, nextStep, pitchGroups, quickStops, rackSlots, realRacks,
          signed, stagesOf, stepPoint } from './calibrationFlow'
 
 // Antwortform von GET /control/ottoeject/calibration
@@ -24,6 +24,15 @@ describe('Kalibrierung: Reihenfolge und Stand', () => {
     const d = data({ compact: false, path: undefined })
     d.printers[0].enclosed = false
     expect(stagesOf(d).map(x => x.id)).toEqual(['racks', 'printer', 'test', 'fine'])
+  })
+  it('Schnelltest: erstes, letztes Fach und Magazin, geschätzte und fehlende Regale nicht', () => {
+    const d = data({ mixed: true, compact: false, racks: [
+      { nr: 1, content: 'both', compact: false, slots: 6, magazine_slot: 7 },
+      { nr: 2, content: 'none', slots: 6 },
+      { nr: 3, content: 'empty', compact: true, slots: 23, magazine_slot: 0 },
+      { nr: 4, content: 'both', compact: true, slots: 23, estimated: true }] })
+    expect(quickStops(d, 'printer-1').map(s => s.key === 'move' ? 'drucker' : `${s.rack}-${s.slot}`))
+      .toEqual(['1-1', '1-6', '1-7', '3-1', '3-23', 'drucker'])
   })
   it('ohne Daten leer', () => { expect(stagesOf(null)).toEqual([]) })
   it('Ablegen folgt der beschriebenen Reihenfolge', () => {

@@ -104,6 +104,11 @@ def any_compact(data: dict) -> bool:
                if content_of(data, r) != CONTENT_NONE)
 
 
+def only_gcode(data: dict) -> bool:
+    """Wie ottoeject_motion.only_gcode, aus den Regal-Daten."""
+    return is_mixed(data) or any_compact(data)
+
+
 def source_is_magazine(data: dict, rack: int, slot) -> bool:
     """Ist dieses Fach das Magazin DIESES Regals?"""
     mag = magazine_slot_of(rack_cfg(data, rack))
@@ -398,7 +403,8 @@ def _mixed_source(data: dict) -> tuple:
     # Alles leer: wie bei einer einzigen Bauart ein neutraler Platz, geprüft wird der Bestand.
     if magazines:
         return magazines[0], magazine_slot_of(rack_cfg(data, magazines[0])), True
-    return (holding or [1])[0], 1, False
+    standing = [r for r in rack_numbers(data) if content_of(data, r) != CONTENT_NONE]
+    return (holding or standing or [1])[0], 1, False
 
 
 def plate_source(data: dict) -> tuple:

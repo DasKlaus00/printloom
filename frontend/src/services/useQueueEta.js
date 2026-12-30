@@ -49,6 +49,29 @@ export function jobPrintSec(job, meta, hist) {
   return { sec: est, src: est > 0 ? 'slicer' : 'none' }
 }
 
+/* Die Warteschlange auf der Uhr: wann jeder Job beginnt und endet. Betriebszeiten: Ein
+   wartender Job startet nur im Zeitfenster, die Uhrzeit verschiebt sich also um die Lücken
+   (totalSec bleibt reine Arbeit). `unsure`: Ab hier fehlt eine Druckzeit. */
+export function queueTimeline(jobs, metaOf, hist, settings, now) {
+  let printSec = 0, overheadSec = 0, known = 0, histCount = 0, clock = now, unsure = false
+  const rows = jobs.map(j => {
+    const { sec, src } = jobPrintSec(j, metaOf(j.fileId), hist)
+    if (!PRINTING.has(j.status)) {
+      overheadSec += CHANGEOVER_SEC
+      clock = gateStart(clock + CHANGEOVER_SEC * 1000, settings?.operating_schedule, !!settings?.operating_hours_enabled)
+    }
+    const startAt = clock
+    printSec += sec
+    clock += sec * 1000
+    if (src === 'hist') histCount++
+    if (sec > 0) known++
+    else unsure = true
+    return { id: j.id, sec, startAt, endAt: clock, unsure }
+  })
+  const totalSec = printSec + overheadSec
+  return { rows, printSec, overheadSec, totalSec, known, histCount, finishAt: totalSec > 0 ? new Date(clock) : null }
+}
+
 export function useQueueEta(pollMs = 15000) {
   const [eta, setEta] = useState({
     ready: false, running: false, jobs: 0,
@@ -74,30 +97,8 @@ export function useQueueEta(pollMs = 15000) {
       const need = [...new Set(jobs.map(j => j.fileId).filter(id => id != null && _metaCache[id] === undefined))]
       await Promise.all(need.map(id => ensureMeta(id)))
 
-      // Betriebszeiten: ein wartender Job startet nur im Zeitfenster → die
-      // Fertig-Uhrzeit verschiebt sich um die Wartelücken (totalSec bleibt reine Arbeit).
-      const ophOn    = !!st.data?.operating_hours_enabled
-      const ophSched = st.data?.operating_schedule
-      let printSec = 0, overheadSec = 0, known = 0, histCount = 0
-      let clock = Date.now()
-      for (const j of jobs) {
-        const { sec, src } = jobPrintSec(j, _metaCache[j.fileId], hist)
-        if (!PRINTING.has(j.status)) {
-          overheadSec += CHANGEOVER_SEC
-          clock += CHANGEOVER_SEC * 1000
-          clock = gateStart(clock, ophSched, ophOn)
-        }
-        printSec += sec
-        clock += sec * 1000
-        if (src === 'hist') histCount++
-        if (sec > 0) known++
-      }
-      const totalSec = printSec + overheadSec
-      setEta({
-        ready: true, running, jobs: jobs.length,
-        printSec, overheadSec, totalSec, known, histCount,
-        finishAt: totalSec > 0 ? new Date(clock) : null,
-      })
+      const { rows: _rows, ...line } = queueTimeline(jobs, getCachedMeta, hist, st.data, Date.now())
+      setEta({ ready: true, running, jobs: jobs.length, ...line })
     } catch {
       setEta(e => ({ ...e, ready: true }))
     }

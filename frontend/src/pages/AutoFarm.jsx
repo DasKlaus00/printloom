@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback, useRef } from 'react'
 import PageHeader from '../components/PageHeader'
 import { createPortal } from 'react-dom'
 import { apiError } from '../services/apiError'
-import { withBase } from '../services/basePath'
 import { copyText } from '../services/clipboard'
 import { rackManagerService, fileService, deviceService, printerService, controlService, autofarmService, deviceSettingsService, systemService } from '../services/api'
 import { parseNumber, rackSaveError } from '../services/rackForm'
@@ -29,17 +28,18 @@ import { pickFarmPrinter } from '../services/farmPrinter'
 import { farmLogFor } from '../services/farmLog'
 import Icon from '../components/Icon'
 import HoldButton from '../components/HoldButton'
+import Snapshot from '../components/Snapshot'
+import StartPreview from '../components/StartPreview'
 import FaultCard from '../components/FaultCard'
+import { whenFull } from '../services/startPreview'
 import { choiceFirst, needsHold, replacesRecovery } from '../services/faultHelp'
 import DeferredBadge from '../components/DeferredBadge'
 
-/* Snapshot eines Jobs — blendet sich aus, wenn kein Bild da ist (z. B. keine
-   Webcam am Drucker → 404), statt ein kaputtes Bild-Icon zu zeigen. */
 /* Wohin der Druck voraussichtlich kommt und woher seine Platte. */
-function JobTarget({ plan, tr }) {
+function JobTarget({ plan, full, tr }) {
   const place = (key) => tr('Regal {0}, Fach {1}', ...key.split('-'))
   const why = {
-    rack_full: tr('Kein Fach frei: Der fertige Druck wartet im Drucker, bis Platz ist.'),
+    rack_full: `${tr('Kein Fach frei.')} ${tr(full)}`,
     after_full: tr('Fach noch offen: Davor wartet ein Druck auf Platz im Regal.'),
     too_tall: tr('Zu hoch für das Regal, wird nicht gedruckt.'),
     height_unknown: tr('Höhe unbekannt, das Fach steht erst beim Drucken fest.'),
@@ -52,17 +52,6 @@ function JobTarget({ plan, tr }) {
   )
 }
 
-function JobSnapshot({ name }) {
-  const [err, setErr] = useState(false)
-  if (!name || err) return null
-  const src = withBase(`/api/printer/snapshots/${name}`)
-  return (
-    <a href={src} target="_blank" rel="noreferrer" className="block w-fit">
-      <img src={src} alt="Snapshot" onError={() => setErr(true)}
-        className="h-16 rounded border border-surface-700 object-cover" />
-    </a>
-  )
-}
 async function checkPreflight(bambuId, tr = (s) => s) {
   const errors = []
   try {
@@ -975,6 +964,14 @@ function AutoFarm({ setCurrentPage } = {}) {
     }
   }
 
+  // Erst zeigen, was gleich passiert, dann starten.
+  const [preview, setPreview] = useState(false)
+  const openPreview = () => {
+    if (!queueLoaded) return showFeedback(tr('Warteschlange nicht geladen — erst neu laden'), false)
+    if (!jobs.some(j => j.status === 'pending')) return showFeedback(tr('Keine Jobs in der Warteschlange'), false)
+    setPreview(true)
+  }
+
   const stopFarm = async () => {
     try { await autofarmService.stop(); await fetchStatus() }
     catch (e) { showFeedback(apiError(e), false) }
@@ -1057,6 +1054,11 @@ function AutoFarm({ setCurrentPage } = {}) {
         </div>
       )}
 
+      {preview && pageActive && (
+        <StartPreview jobs={visibleJobs.filter(j => !['done', 'error'].includes(j.status))} numbers={numbers}
+          onClose={() => setPreview(false)} onStart={() => { setPreview(false); startFarm() }} />
+      )}
+
       {/* ── Top bar ────────────────────────────────────────────── */}
       <PageHeader title="Auto Farm"
         subtitle={running && (
@@ -1115,7 +1117,7 @@ function AutoFarm({ setCurrentPage } = {}) {
                 </button>
               )}
               <button
-                onClick={startFarm}
+                onClick={openPreview}
                 disabled={!bambuId}
                 className="btn btn-primary btn-sm"
               >
@@ -1514,10 +1516,10 @@ function AutoFarm({ setCurrentPage } = {}) {
                       </p>
                     )}
 
-                    {pending && !byHand && plan && <JobTarget plan={plan} tr={tr} />}
+                    {pending && !byHand && plan && <JobTarget plan={plan} full={whenFull(forecast)} tr={tr} />}
 
                     {/* ── Snapshot (best-effort; blendet sich aus, wenn kein Bild da ist) ── */}
-                    <JobSnapshot name={job.snapshot} />
+                    <Snapshot name={job.snapshot} />
 
                     {/* ── Error state ── */}
                     {job.status === 'pending' && <DeferredBadge deferred={job.deferred} />}

@@ -78,7 +78,7 @@ def save_items(wanted: list) -> dict:
     """Name, Einheit und Abstand der Einträge speichern. Was schon gezählt wurde, bleibt; ein
     neuer Eintrag beginnt jetzt bei null. ValueError mit einem Text für die Oberfläche."""
     if len(wanted) > ITEMS_MAX:
-        raise ValueError(f"Höchstens {ITEMS_MAX} Einträge")
+        raise ValueError("Höchstens {0} Einträge".format(ITEMS_MAX))
     with _lock:
         data = _load()
         old = {i.get("id"): i for i in data["items"]}
@@ -88,11 +88,11 @@ def save_items(wanted: list) -> dict:
             name = str(w.get("name") or "").strip()
             every, unit = w.get("every"), w.get("unit")
             if not name or len(name) > NAME_MAX:
-                raise ValueError(f"Name fehlt oder ist länger als {NAME_MAX} Zeichen")
+                raise ValueError("Name fehlt oder ist länger als {0} Zeichen".format(NAME_MAX))
             if unit not in UNITS:
                 raise ValueError(f"{name}: unbekannte Einheit")
             if every is not None and not 1 <= _number(every) <= EVERY_MAX:
-                raise ValueError(f"{name}: Der Abstand muss zwischen 1 und {EVERY_MAX} liegen")
+                raise ValueError("{0}: Der Abstand muss zwischen 1 und {1} liegen".format(name, EVERY_MAX))
             prev = old.get(w.get("id"))
             if prev is None or prev["unit"] != unit or w.get("id") in seen:
                 prev = {"id": next_id, "at": data[unit], "done_at": None}

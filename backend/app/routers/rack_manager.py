@@ -147,7 +147,7 @@ def update_racks(body: dict):
         raise HTTPException(400, "racks fehlt")
     from app.routers import autofarm, control
     # Auch bei pausierter Farm nicht: Der Zyklus hat Fach und Weg schon festgelegt.
-    grund = autofarm.motion_owner(include_paused=True)
+    grund = autofarm.rebuild_owner()
     if grund:
         raise HTTPException(409, grund)
     nr = body.get("num_racks")
@@ -294,12 +294,14 @@ def update_slot(slot_id: str, body: dict):
     with rack_store.edit() as data:
         if slot_id not in data["slots"]:
             raise HTTPException(404, f"Slot {slot_id} nicht gefunden")
+        rack = int(slot_id.split("-")[0])
+        if rack_logic.content_of(data, rack) == rack_logic.CONTENT_NONE and body.get("status", "free") != "free":
+            raise HTTPException(400, f"An Platz {rack} steht kein Regal")
         slot = data["slots"][slot_id]
         old_status = slot.get("status")
         for field in ("status", "file_id", "file_name", "object_height_mm", "note"):
             if field in body:
                 slot[field] = body[field]
-        rack = int(slot_id.split("-")[0])
         view, mixed = rack_logic.rack_cfg(data, rack), rack_logic.is_mixed(data)
         no_mag, supply = rack_logic.magazine_slot_of(view) <= 0, rack_logic.holds_empty_plates(data, rack)
         if "empty_plate" in body:
@@ -372,7 +374,7 @@ def clear_slots(body: Optional[dict] = None):
             if only and prev != only:
                 continue
             slots[k].update({"status": "free", "file_id": None,
-                             "file_name": None, "object_height_mm": None})
+                             "file_name": None, "object_height_mm": None, "note": ""})
             cleared += 1
             if prev in _PLATE_BACK:
                 rack = int(k.split("-")[0])

@@ -12,7 +12,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { apiError } from '../services/apiError'
 import { calibrationService, controlService } from '../services/api'
 import { untilStill } from '../services/armStill'
-import { compactRacks, DOOR_POINTS, FLOW, PRINTER_POINTS, farSlot, farmOps, nextStep, pitchGroups, rackSlots, realRacks,
+import { compactRacks, DOOR_POINTS, FLOW, PRINTER_POINTS, farSlot, farmOps, nextStep, pitchGroups, quickStops, rackSlots, realRacks,
          signed, stagesOf, stepPoint } from '../services/calibrationFlow'
 import { useLanguage, trProblem } from '../services/i18n'
 import { usePageActive } from '../services/useAutoRefresh'
@@ -27,6 +27,7 @@ import Switch from './Switch'
 import { STEPS_MM } from './TeachIn'
 
 const FINE_MM = [0.1, 0.5, 1, 5]
+const LOOK_MS = 3000        // so lange steht der Arm beim Schnelltest an jedem Halt
 const fmt = (p, axes = ['x', 'y', 'z']) =>
   axes.filter(a => p?.[a] != null).map(a => `${a.toUpperCase()} ${Math.round(p[a] * 100) / 100}`).join(' · ') || '—'
 
@@ -174,6 +175,8 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState(null)                      // { text, err }
   const [classic, setClassic] = useState(false)
+  const [tour, setTour] = useState(null)                    // Schnelltest: { n, of, stop, moving, ended }
+  const halt = useRef(false)
   const alive = useRef(true)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
 
@@ -391,6 +394,28 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
     }
     return controlService.runOp({ op, rack, slot, printer: pid })
   }, tr('✓ Bewegung fertig'))
+  /* Schnelltest: Der leere Arm fährt alle Punkte ab und bleibt davor stehen. Jede Fahrt ist
+     eine eigene Anfrage. Wird die Seite verlassen, fährt danach nichts mehr. */
+  const stopName = (s) => (s.key === 'move' ? tr('auf Höhe des Druckers')
+    : s.slot === rackSlots(data, s.rack).magazine ? tr('Regal {0}, Magazin', s.rack) : tr('Regal {0}, Fach {1}', s.rack, s.slot))
+  const quickTest = async () => {
+    const stops = quickStops(data, pid)
+    halt.current = false
+    const done = await act(async () => {
+      for (const [n, stop] of stops.entries()) {
+        if (halt.current || !alive.current) break
+        setTour({ n: n + 1, of: stops.length, stop, moving: true })
+        const r = await calibrationService.goto(stop)
+        if (r?.data?.running) await untilStill(controlService.getKlipperPosition, () => alive.current)
+        if (!alive.current) return null
+        setTour({ n: n + 1, of: stops.length, stop, moving: false })
+        for (let t = 0; t < LOOK_MS && !halt.current && alive.current; t += 100) await new Promise(ok => setTimeout(ok, 100))
+      }
+      return null
+    }, () => (halt.current ? tr('Schnelltest angehalten') : tr('✓ Schnelltest fertig. Stand der Greifer überall richtig davor, stimmen Regale und Höhen.')))
+    if (alive.current) setTour(t => (halt.current || !done ? t && { ...t, moving: false, ended: true } : null))
+  }
+
   const setUse = async (o, on) => {
     const r = await act(() => calibrationService.use({ ops: [o.op], on, printer: o.printer }), tr('✓ Gespeichert'))
     if (r) { saved(r); load() }
@@ -446,6 +471,30 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
         {[...data.check.errors, ...data.warnings, ...data.check.warnings].map((w, n) => (
           <p key={n} className={`text-[13px] rounded border px-3 py-2 ${w.severity === 'error' ? 'border-red-700 bg-red-950 text-red-300' : 'border-amber-700 bg-amber-950 text-amber-300'}`}>{trProblem(w)}</p>
         ))}
+        <div className="space-y-2">
+          <p className="section-label">{tr('Schnelltest ohne Greifen')}</p>
+          <p className="text-[13px] text-surface-400">{tr('Der leere Arm fährt nacheinander vor das erste und letzte Fach jedes Regals und auf Höhe des Druckers. Er fährt nirgends hinein und greift nichts. Schau an jedem Halt, ob er richtig davor steht.')}</p>
+          {tour && (
+            <p className="text-base font-semibold text-surface-100" role="status">
+              {tr('Halt {0} von {1}: {2}', tour.n, tour.of, stopName(tour.stop))}
+              <span className="block text-[13px] font-normal text-surface-400">
+                {tour.ended ? tr('Hier endete der Schnelltest.') : tour.moving ? tr('Der Arm fährt…') : tr('Steht er richtig davor?')}</span>
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {busy && tour && !tour.ended ? (
+              <button type="button" className="btn btn-danger min-h-[44px]" onClick={() => { halt.current = true }}>{tr('Nach dieser Fahrt anhalten')}</button>
+            ) : (
+              <HoldButton short disabled={busy} targetKey={`schnelltest:${pid}`} onConfirm={quickTest}
+                hint={tr('Der Greifer muss leer sein. Der Arm fährt sofort los, Arbeitsbereich vorher prüfen.')}>{tr('▶ Schnelltest starten')}</HoldButton>
+            )}
+            {tour?.ended && tour.stop.rack && (
+              <button type="button" className="btn btn-secondary min-h-[44px]" onClick={() => {
+                setRack(tour.stop.rack); setSlot(tour.stop.slot); setTour(null); goStage('fine')
+              }}>{tr('{0} nachstellen', stopName(tour.stop))}</button>
+            )}
+          </div>
+        </div>
         <div className="space-y-2">
           <p className="section-label">{tr('Ganze Bewegung fahren')}</p>
           <p className="text-[13px] text-surface-400">{tr('Daneben stehen bleiben, der Notaus ist oben in der Kopfzeile. Die Farm-Buchhaltung ändert sich dabei nicht.')}</p>

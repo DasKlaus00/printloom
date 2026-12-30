@@ -239,6 +239,15 @@ export const systemService = {
                       : api.get('/system/backup'),
   importBackup:     (data, password) => api.post('/system/backup/restore',
                       password ? { backup: data, password } : data),
+  // Tägliche Sicherung auf diesem Rechner, Morgenbericht, Wartungszähler
+  getNightly:       () => api.get('/system/nightly'),
+  saveNightly:      (body) => api.put('/system/nightly', body),
+  backupNow:        () => api.post('/system/nightly/backup'),
+  restoreSaved:     (name) => api.post(`/system/nightly/backups/${encodeURIComponent(name)}/restore`),
+  savedBackupUrl:   (name) => withBase(`/api/system/nightly/backups/${encodeURIComponent(name)}`),
+  getMaintenance:   () => api.get('/system/maintenance'),
+  saveMaintenance:  (items) => api.put('/system/maintenance', { items }),
+  maintenanceDone:  (id) => api.post(`/system/maintenance/${id}/done`),
   getLangInstalled: () => api.get('/system/lang/installed'),
   // Sprache der Oberfläche für die ganze Installation + aktivierte Pakete (seit v1.1.91)
   getUiLanguage:    () => api.get('/system/ui-language'),

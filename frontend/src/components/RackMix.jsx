@@ -5,7 +5,7 @@ import { controlService, rackManagerService } from '../services/api'
 import { apiError } from '../services/apiError'
 import { rackSaveError } from '../services/rackForm'
 import { compactReach } from '../services/rackUtils'
-import { asksPlates, mixBody, mixProblems, mixRows, resizeRows, withKind } from '../services/rackMix'
+import { mixBody, mixProblems, mixRows, platePlan, resizeRows, withKind } from '../services/rackMix'
 import { useLanguage } from '../services/i18n'
 import { ReachText } from './CompactRack'
 import BusyButton from './BusyButton'
@@ -77,8 +77,7 @@ function Row({ row, onChange, error, geo, tr }) {
 export default function RackMix({ rackData, onSaved, onBack, onSame }) {
   const { tr } = useLanguage()
   const [rows, setRows] = useState(() => mixRows(rackData))
-  const marked = (rackData.empty_plates ?? []).length
-  const [plates, setPlates] = useState(marked)
+  const [typed, setTyped] = useState(null)      // null = noch nichts eingegeben
   const [geo, setGeo] = useState(null)
   const [err, setErr] = useState('')
   const [saving, setSaving] = useState(false)
@@ -89,7 +88,8 @@ export default function RackMix({ rackData, onSaved, onBack, onSame }) {
   const { body, errors } = mixBody(rows, rackData.limits)
   const problems = mixProblems(rows)
   const magnet = geo && (geo.gripper === 'magnet' || geo.gripper_motion === 'magnet')
-  const needsPlates = asksPlates(rows)
+  const { ask: needsPlates, known, fresh } = platePlan(rows, rackData)
+  const plates = typed ?? (fresh ? '' : known)
   const badPlates = needsPlates && !/^\d+$/.test(String(plates).trim())
   const blocked = !magnet || badPlates || problems.length > 0 || Object.keys(errors).length > 0
 
@@ -104,7 +104,7 @@ export default function RackMix({ rackData, onSaved, onBack, onSame }) {
   const save = () => send(async () => {
     await rackManagerService.updateRacks(body)
     // Danach: Scheitert der Umbau, bleiben die Marken, wo die Platten liegen.
-    if (needsPlates && +plates !== marked) await rackManagerService.compactEmptyPlates(+plates)
+    if (needsPlates && (fresh || +plates !== known)) await rackManagerService.compactEmptyPlates(+plates)
   }, onSaved)
 
   return (
@@ -124,8 +124,10 @@ export default function RackMix({ rackData, onSaved, onBack, onSame }) {
       {needsPlates && (
         <label className="block space-y-1">
           <span className="block text-sm text-surface-300">{tr('Wie viele leere Platten hast du ins Kompakt-Regal gelegt?')}</span>
-          <input type="number" min="0" inputMode="numeric" className="!w-24 text-sm" value={plates} onChange={e => setPlates(e.target.value)} />
+          <input type="number" min="0" inputMode="numeric" className="!w-24 text-sm" value={plates} onChange={e => setTyped(e.target.value)}
+            aria-invalid={badPlates} />
           <span className="block text-xs text-surface-500">{tr('Ab Fach 1 (oben), ohne Lücke. Die Farm holt immer die oberste.')}</span>
+          {badPlates && <span className="block text-xs text-amber-300">{tr('Bitte die Zahl eintragen, auch wenn es 0 ist.')}</span>}
         </label>
       )}
       <p className="text-xs text-surface-400">{tr('Ein umgebautes Regal muss leer sein und wird danach neu eingemessen. Die übrigen behalten ihre Werte. Bevor die Farm startet, muss jedes Regal einmal in der Kalibrierung bestätigt sein.')}</p>

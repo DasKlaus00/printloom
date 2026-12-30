@@ -49,6 +49,12 @@ one unattended, with live status, cameras and ETA in a clean web UI.
 - **AI access (MCP)** — connect Claude Code or another AI program: read status, queue, rack
   and camera, upload and queue prints, start and stop the farm. Off by default (see
   [AI access](#ai-access-mcp)).
+- **Preview before the start** — which job goes into which slot, where its plate
+  comes from and roughly when everything is done.
+- **Daily backup, morning report, maintenance counter** — one backup a day on the same
+  machine (without credentials) that you can restore, an optional push message about the
+  last 24 hours, and a reminder after as many plate moves or print hours as you choose.
+- **Photo of every fault** — taken with the printer camera when the farm stops.
 - **Backup / restore** — credentials (access codes, tokens) only on request and
   optionally password-encrypted; multi-language UI, downloadable language packs.
 

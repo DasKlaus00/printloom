@@ -315,3 +315,22 @@ def test_drucker_uebersicht_nennt_nur_regale_die_dastehen(farm):
     original(farm)
     assert ruf("PUT", "/racks", json={"racks": {"2": {"content": "none"}, "3": KOMPAKT}}).status_code == 200
     assert [p["racks"] for p in af._printer_pool()] == [[1, 3]]
+
+
+def test_anderer_abstand_am_kompakt_regal_verlangt_neues_einmessen(farm):
+    aufbau(farm, marken=0)
+    vorher = ruf("GET", "/").json()["racks"]
+    racks = {str(r["nr"]): {"rack_type": r["rack_type"], "content": r["content"], "slots_per_rack": r["slots"],
+                            "slot_height_mm": r["slot_height_mm"], "magazine_slot": r["magazine_slot"]} for r in vorher}
+    assert ruf("PUT", "/racks", json={"racks": racks}).status_code == 200
+    assert control._load_geometry()["remeasure"] == [2]        # an Platz 2 steht keines
+    racks["3"]["slot_height_mm"] = 17
+    assert ruf("PUT", "/racks", json={"racks": racks}).status_code == 200
+    assert control._load_geometry()["remeasure"] == [2, 3]
+
+
+def test_layout_kennt_kein_magazin_im_kompakt_regal_und_kein_leeres_regal(farm):
+    from app.services import farm_layout
+    aufbau(farm)
+    lay = farm_layout.from_geometry(control._load_geometry(), rack_store.load())
+    assert {m["legacy_rack"]: m["magazine_slot"] for m in lay["modules"] if m["type"] == "rack"} == {1: 7, 3: 0}

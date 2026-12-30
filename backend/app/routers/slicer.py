@@ -191,6 +191,9 @@ def info():
     finally:
         db.close()
     rack = rack_store.load()
+    # Verschieden gebaut: die Werte des ersten Regals, in das Drucke kommen.
+    first = next((r for r in rack_logic.rack_numbers(rack) if rack_logic.takes_prints(rack, r)), 1)
+    shape = rack_logic.rack_cfg(rack, first)
     return {
         "api": API_VERSION,
         "version": _get_current_version(),
@@ -198,9 +201,9 @@ def info():
         "limits": {
             "crash": crash_check.limits(x_max),
             "end_z_mm": _end_limit(),
-            "rack": {"slot_height_mm": rack.get("slot_height_mm"),
+            "rack": {"slot_height_mm": shape.get("slot_height_mm"),
                      "slot_tolerance_mm": rack_logic.tolerance_of(rack),
-                     "slots_per_rack": rack.get("slots_per_rack"),
+                     "slots_per_rack": shape.get("slots_per_rack"),
                      "num_racks": rack.get("num_racks"),
                      "max_height_mm": rack_logic.storable(0, rack)["max_height_mm"]},
         },

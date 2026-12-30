@@ -44,6 +44,8 @@ backend/                 FastAPI (Python 3.11), SQLite + JSON-Dateien unter db/
     rack_logic.py        Belegung, Plattenquelle, Ablagefach; Bauart und Inhalt je Regal
     rack_setup.py        Umbau: Regale je Bauart neu berechnen (auch gemischt)
     forecast.py          Vorhersage: welcher Auftrag kommt in welches Fach (nur lesen)
+    nightly.py           Tägliche Sicherung auf diesem Rechner, Morgenbericht
+    maintenance.py       Wartungszähler: Plattenfahrten und Druckstunden
     mcp_tools.py         Werkzeuge für KI-Programme (rufen die eigenen Endpunkte auf)
     mcp_access.py        Betriebsart und Schlüssel (nur als Hash gespeichert)
     bed_check.py         Druckbett-Prüfung: Fahrt berechnen, Druckhöhe, Referenzbild, Protokoll
@@ -294,6 +296,9 @@ oder Zusagen bricht**, nicht die Menge an Code:
 | `test_rack_config_guard.py` | Regal-Eingaben löschen keine belegten Fächer, kein Magazin-Fach als Ablage, Sollzahl setzt den Bestand nicht zurück |
 | `test_regal_golden.py` / `test_regal_gemischt.py` | Einheitliche Anlagen rechnen genau wie vor der Mischung; gemischt gelten Bauart, Abstand und Inhalt je Regal |
 | `test_farm_gemischt.py`  | Ganzer Farm-Zyklus mit Original- und Kompakt-Regal, Umbau nur bei ruhender Farm |
+| `test_abnahme_gemischt.py` | Unabhängige Abnahme: Vorhersage gegen zufällige Anlagen und die echte Farm, Umbau, Unsinn als Eingabe |
+| `test_nightly.py` / `test_maintenance.py` | Sicherung einmal am Tag, Zurückholen, Bericht; Zähler überstehen Neustart und Backup |
+| `test_farm_foto_wartung.py` | Foto bei jedem Fehler, Wartungszähler zählt nur echte Fahrten |
 | `test_forecast.py`       | Vorhersage nennt dasselbe Fach und dieselbe Plattenquelle, die die Farm danach wählt |
 | `test_echtes_fach.py`    | Höhe nie geraten, nur echte Fächer (nie „1-0“, nie Magazin), keine geratene Plattenquelle, eindeutige Job-IDs |
 | `test_broken_files.py`   | Kaputte Datendatei: nichts wird überschrieben, Start verweigert, Meldung und bewusstes Zurücksetzen |

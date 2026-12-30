@@ -22,7 +22,10 @@ def covers(data: dict, slot: str, height_mm) -> list:
     """Fächer über `slot`, in die ein Druck dieser Höhe hineinragt."""
     rack, s = (int(x) for x in str(slot).split("-"))
     view = rack_logic.rack_cfg(data, rack)
-    if not height_mm or height_mm <= 0:
+    if height_mm is None:       # unlesbar: Wie weit er reicht, weiß niemand
+        above = range(1, s) if rack_logic.is_compact(view) else range(s + 1, rack_logic.slots_of(data, rack) + 1)
+        return [k for k in (f"{rack}-{i}" for i in above) if k in (data.get("slots") or {})]
+    if height_mm <= 0:
         return []
     if rack_logic.is_compact(view):
         keys = [f"{rack}-{s - i}" for i in range(1, rack_logic.compact_span(height_mm, view))]
@@ -37,7 +40,7 @@ def covered(data: dict) -> dict:
     """{Fach: Fach des Drucks, der hineinragt} für alles, was im Regal liegt oder gedruckt wird."""
     out = {}
     for key, s in (data.get("slots") or {}).items():
-        if s.get("status") in ("printing", "done"):
+        if isinstance(s, dict) and s.get("status") in ("printing", "done"):
             for k in covers(data, key, rack_logic.stored_height(s.get("object_height_mm"))):
                 out.setdefault(k, key)
     return out
@@ -59,7 +62,7 @@ def _take_plate(data: dict) -> dict:
 
 def plan(data: dict, jobs: list, *, plate_ready: bool = False, limit_mm: float = None,
          full: str = "wait", height_of=None) -> dict:
-    """→ {"jobs": [{id, slot, covers, plate, source, magazine, reason}], "missing_plates", "no_slot"}
+    """→ {"jobs": [{id, slot, covers, plate, source, magazine, reason}], "missing_plates", "no_slot", "full"}
 
     `plate_ready`: Für den ersten Job liegt schon eine leere Platte im Greifer oder Drucker.
     `full`: was die Farm bei vollem Regal tut (Strategie). „defer" und „skip" machen mit dem
@@ -72,9 +75,10 @@ def plan(data: dict, jobs: list, *, plate_ready: bool = False, limit_mm: float =
         slot = str(job.get("slot") or "")
         if status not in (*ACTIVE, "pending"):
             continue
-        if status in ACTIVE and (data["slots"].get(slot) or {}).get("status") == "printing":
+        # „done“: schon eingelagert, der Job wird erst nach den restlichen Schritten fertig gemeldet.
+        if status in ACTIVE and (data["slots"].get(slot) or {}).get("status") in ("printing", "done"):
             plate_ready = False
-            out.append({"id": job.get("id"), "slot": slot, "covers": covers(data, slot, job.get("object_height_mm")),
+            out.append({"id": job.get("id"), "slot": slot, "covers": covers(data, slot, rack_logic.stored_height(job.get("object_height_mm"))),
                         "plate": True, "source": None, "magazine": False, "reason": None})
             continue
         height = float(job.get("object_height_mm") or 0)
@@ -88,13 +92,16 @@ def plan(data: dict, jobs: list, *, plate_ready: bool = False, limit_mm: float =
         if height > 0 and not by_hand and not rack_logic.storable(height, data)["ok"]:
             row["reason"] = TOO_TALL           # die Farm lässt ihn aus, bevor sie etwas holt
             continue
+        if height <= 0 and not by_hand:
+            row["reason"] = NO_HEIGHT          # ebenso
+            continue
         before = (copy.deepcopy(data), plate_ready) if full == "defer" else None
         if plate_ready:
             plate_ready = False
         else:
             row.update(_take_plate(data))
-        if by_hand or height <= 0:
-            row["reason"] = BY_HAND if by_hand else NO_HEIGHT
+        if by_hand:
+            row["reason"] = BY_HAND
             continue
         target = rack_logic.store_slot(data, height)
         if target is None:
@@ -107,4 +114,4 @@ def plan(data: dict, jobs: list, *, plate_ready: bool = False, limit_mm: float =
         row.update(slot=target, covers=covers(data, target, height))
         data["slots"][target].update(status="done", object_height_mm=height)
     return {"jobs": out, "missing_plates": sum(not r["plate"] for r in out),
-            "no_slot": sum(r["reason"] in (FULL, LATER) for r in out)}
+            "no_slot": sum(r["reason"] in (FULL, LATER) for r in out), "full": full}

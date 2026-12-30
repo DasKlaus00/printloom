@@ -149,3 +149,15 @@ def test_ueberragte_faecher_je_bauart():
 
 def test_ohne_regal_datei_leer(farm):
     assert af.get_forecast()["jobs"] == []
+
+
+def test_unlesbare_hoehe_sperrt_alles_darueber_und_leeres_fach_stuerzt_nicht_ab():
+    d = original()
+    d["slots"]["1-2"].update(status="done", object_height_mm="kaputt")
+    d["slots"]["1-1"] = None
+    assert set(forecast.covered(d)) == {"1-3", "1-4", "1-5", "1-6"}
+    assert forecast.covers(d, "1-2", 0.0) == []
+
+
+def test_die_antwort_nennt_die_strategie():
+    assert forecast.plan(original(), [job(1)], full="stop")["full"] == "stop"

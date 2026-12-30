@@ -106,6 +106,21 @@ export function farSlot(data, rack) {
   return ref > slots / 2 ? 1 : slots
 }
 
+/** Halte des Schnelltests: vor dem ersten und letzten Fach jedes Regals, vor dem Magazin und
+ *  auf Höhe des Druckers. Der Arm bleibt überall draußen. Ein Regal, dessen Höhe nur geschätzt
+ *  ist, bleibt weg: Dort gibt es noch nichts zu prüfen. */
+export function quickStops(data, printerId) {
+  const out = []
+  for (const r of realRacks(data)) {
+    if (r.estimated) continue
+    const { slots, magazine } = rackSlots(data, r.nr)
+    for (const slot of new Set([1, slots, magazine].filter(s => s > 0))) out.push({ key: 'rack', rack: r.nr, slot })
+  }
+  const p = printerOf(data, printerId)
+  if (p) out.push({ key: 'move', printer: p.id })
+  return out
+}
+
 /** „+0,4“ — Zahl mit Vorzeichen für die Feinjustierung. */
 export const signed = (v) => (v > 0 ? `+${v}` : `${v}`).replace('-', '−')
 

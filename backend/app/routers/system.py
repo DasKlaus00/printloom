@@ -1268,7 +1268,7 @@ def _assert_standstill() -> None:
     kann der Arm noch im Bauraum stehen). Bis v1.1.60 ging beides mitten im Lauf:
     Die Farm fuhr danach mit halb ersetzten Sequenzen oder wurde vom Update abgewürgt."""
     from app.routers import autofarm
-    owner = autofarm.motion_owner(include_paused=True)
+    owner = autofarm.rebuild_owner()
     if owner:
         raise HTTPException(409, owner)
 
@@ -1479,7 +1479,7 @@ def _saved_backup(name: str) -> dict:
     except KeyError:
         raise HTTPException(404, "Diese Sicherung gibt es nicht mehr")
     except storage.BrokenFile as e:
-        raise HTTPException(409, f"Die Sicherung ist unlesbar: {e.reason}")
+        raise HTTPException(409, "Die Sicherung ist unlesbar: {0}".format(e.reason))
 
 
 @router.get("/nightly/backups/{name}")

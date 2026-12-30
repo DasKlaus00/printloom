@@ -3840,7 +3840,7 @@ def _assert_drivable(bambu_id, seq_data: dict) -> Optional[str]:
         geom = _load_farm_geometry()
         printer = _farm_printer_of(_motion.printer_list(geom), bambu_id)
         ops = start_checks.driven_ops(steps_new + steps_next, geom, printer, _macro_kind)
-        problems = start_checks.mixed_problems(geom, rack_store.load())
+        problems = start_checks.rack_problems(geom, rack_store.load())
         if ops and not problems:
             # Erst die echten Fahrten: Sie benennen auch eine Bewegung, die sich gar
             # nicht erzeugen lässt; die Strukturprüfung ergänzt, was keine Achse zeigt.
@@ -5991,6 +5991,7 @@ async def _assert_printer_idle_for_start(bambu_id) -> None:
 
 
 _start_pending = False
+START_PENDING = "Ein Start wird gerade geprüft — einen Moment warten"
 
 
 @contextmanager
@@ -6000,7 +6001,7 @@ def _exclusive_start():
     Ein Merker statt asyncio.Lock: zwischen Prüfen und Setzen liegt kein await."""
     global _start_pending
     if _start_pending:
-        raise HTTPException(409, "Ein Start wird gerade geprüft — einen Moment warten")
+        raise HTTPException(409, START_PENDING)
     from app.services import compact_dry_run
     if compact_dry_run.active():
         raise HTTPException(409, compact_dry_run.OWNER)
@@ -6564,10 +6565,16 @@ def _stress_busy() -> bool:
     return bool(_stress.get("running") or (_stress_task is not None and not _stress_task.done()))
 
 
+def rebuild_owner() -> Optional[str]:
+    """Wie motion_owner, dazu ein Start, der gerade geprüft wird: Er rechnet schon mit den
+    Regalen, wie sie jetzt sind. Nicht in motion_owner, weil Starts sie selbst fragen."""
+    return motion_owner(include_paused=True) or (START_PENDING if _start_pending else None)
+
+
 def ensure_idle(message: str) -> None:
     """409, solange etwas den Arm belegt (Farm auch in Pause, Stresstest, Trockenlauf,
     Zurücklegen, Handfahrt): Es bucht in das Regal, wie es beim Start war."""
-    owner = motion_owner(include_paused=True)
+    owner = rebuild_owner()
     if owner:
         raise HTTPException(409, message if _farm.get("running") or _stress_busy() else owner)
 
@@ -6757,13 +6764,16 @@ def get_forecast():
     """Voraussichtliches Fach je Job der Warteschlange (services/forecast.py). Liest nur."""
     data = storage.read_json_checked(rack_store.SLOTS_PATH, None, expect=dict)
     if not isinstance(data, dict):
-        return {"jobs": [], "missing_plates": 0, "no_slot": 0}
+        return {"jobs": [], "missing_plates": 0, "no_slot": 0, "full": None}
     rack_store._normalize(data)
     # Steht die Farm, gilt beim nächsten Start die gespeicherte Strategie, nicht die des letzten Laufs.
     saved = _dict_setting({**_DEFAULT_SETTINGS, **farm_settings.read()}, "error_strategy")
     full = _estrat("no_slot") if _farm.get("running") else saved.get("no_slot") or _ERROR_DEFAULTS["no_slot"]
-    ready = bool(_farm.get("_plate_ready") or (_farm.get("arm") or {}).get("holding") == "empty"
-                 or _farm.get("bed") in ("plate", "printing") and _farm.get("running"))
+    held, bed = (_farm.get("arm") or {}).get("holding"), _farm.get("bed")
+    # Ein fertiger Druck, der noch auf sein Fach wartet, hat seine Platte schon.
+    waits = "printed" in (held, bed) and any(j.get("status") in farm_queue.ACTIVE for j in _farm["jobs"])
+    ready = bool(_farm.get("_plate_ready") or held == "empty"
+                 or _farm.get("running") and (bed in ("plate", "printing") or waits))
     return forecast.plan(data, _farm["jobs"], plate_ready=ready, limit_mm=end_limit_mm(_farm.get("_cycle")),
                          full=full, height_of=_print_height)
 
@@ -7227,7 +7237,7 @@ async def _start_stress_test(body: Optional[StressStartBody]):
     try:
         geom = _stress_geometry()
         printer = _farm_printer(geom)
-        problems = start_checks.motion_problems(
+        problems = start_checks.rack_problems(geom, _rack_data()) or start_checks.motion_problems(
             geom, start_checks.stress_calls(geom, printer, plan["moves"], body.include_printer), printer)
     except storage.BrokenFile:
         raise

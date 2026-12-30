@@ -88,8 +88,11 @@ def from_geometry(geometry: dict, rack_cfg: dict = None, devices: list = None) -
     modules = [{"id": "home", "type": "home", "name": "Home", "x_ref": 0.0}]
 
     for r in range(1, racks + 1):
-        rb = motion.rack_block(g, r)
         cfg = rack_logic.rack_cfg(rack_cfg or {}, r) or {}
+        if rack_logic.content_of(rack_cfg or {}, r) == rack_logic.CONTENT_NONE:
+            continue
+        rb = motion.rack_block(g, r)
+        magazine = cfg.get("magazine_slot")      # 0 heißt „keins“, nicht „keine Angabe“
         modules.append({
             "id": f"rack-{r}",
             "type": "rack",
@@ -99,7 +102,7 @@ def from_geometry(geometry: dict, rack_cfg: dict = None, devices: list = None) -
             "slot_height_mm": _num(cfg.get("slot_height_mm"), 50),
             "first_z": round(rb["first_z"], 3),
             "slot_gap": round(rb["slot_gap"], 3),
-            "magazine_slot": max(0, _int(cfg.get("magazine_slot") or g.get("magazine_slot"), 0)),
+            "magazine_slot": max(0, _int(g.get("magazine_slot") if magazine is None else magazine, 0)),
             # Zuordnung steht seit v1.1.9 in der Geometrie (Drucker-Tab). Ohne
             # Angabe gehört das Regal dem ersten Drucker.
             "printer": rb["printer"] or first,

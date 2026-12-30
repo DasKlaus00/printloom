@@ -255,11 +255,11 @@ async def _check(run: Optional[dry.Run], device_id: Optional[int]) -> tuple:
     if motion.compact_entry(geom) is None and (target is None or rack_logic.is_compact(
             rack_logic.rack_cfg(data, int(target.split("-")[0])))):
         reasons.append(reason("entry_missing", motion.COMPACT_ENTRY_MISSING))
-    reasons += [reason("rack_not_ready", p) for p in start_checks.mixed_problems(geom, data)]
+    reasons += [reason("rack_not_ready", p) for p in start_checks.rack_problems(geom, data)]
     if source is None:
         reasons.append(reason("no_plate", "Keine leere Platte im Regal markiert"))
     elif target is None:
-        reasons.append(reason("no_target", "Kein freies Fach in Regal 1"))
+        reasons.append(reason("no_target", "Kein freies Fach für die Platte"))
     if run and (source, target) != (run.source, run.target):
         reasons.append(reason("plan_changed", "Der Regal-Bestand oder die Positionen haben sich "
                                               "geändert — Trockenlauf beenden und neu starten"))

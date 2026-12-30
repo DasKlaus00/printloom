@@ -14,6 +14,7 @@ eine Sperre (`edit()`), und alle sehen dieselbe, normalisierte Fassung.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import threading
 from contextlib import contextmanager
@@ -259,13 +260,23 @@ def _number(body: dict, key: str, cast=float):
     if isinstance(v, str):
         v = v.strip().replace(",", ".")
     try:
-        n = cast(float(v))
-    except (TypeError, ValueError):
+        n = float(v)
+        if not math.isfinite(n):
+            raise ValueError(v)
+        n = cast(n)
+    except (TypeError, ValueError, OverflowError):
         raise ValueError(f"{key}: keine Zahl ({body.get(key)!r})")
     lo, hi = LIMITS.get(key, (None, None))
     if lo is not None:
         n = max(cast(lo), min(cast(hi), n))
     return n
+
+
+def _flag(value, key: str) -> bool:
+    """Ja oder Nein. bool("false") wäre Ja und hieße hier: oben ist Platz."""
+    if not isinstance(value, bool):
+        raise ValueError(f"{key}: weder ja noch nein ({value!r})")
+    return value
 
 
 def _counts(values: list, key: str) -> list:
@@ -324,7 +335,7 @@ def _own_shape(base: dict, raw) -> dict:
         v.setdefault("compact_clearance_mm", rack_logic.DEFAULT_COMPACT_CLEARANCE_MM)
         out["compact_clearance_mm"] = _number(v, "compact_clearance_mm")
         # Ohne Angabe zu: unbekannt ist nicht offen.
-        out["compact_top_open"] = bool(v.get("compact_top_open", False))
+        out["compact_top_open"] = _flag(v.get("compact_top_open", False), "compact_top_open")
     elif 0 < out["magazine_slot"] <= out["slots_per_rack"]:
         raise ValueError(f"magazine_slot: Das Magazin-Fach ({out['magazine_slot']}) muss über den "
                          f"Lagerfächern liegen (> {out['slots_per_rack']}) oder 0 sein (kein Magazin)")
@@ -443,7 +454,7 @@ def apply_config(data: dict, body: dict) -> dict:
     if "compact_clearance_mm" in body:
         data["compact_clearance_mm"] = _number(body, "compact_clearance_mm")
     if "compact_top_open" in body:
-        data["compact_top_open"] = bool(body.get("compact_top_open"))
+        data["compact_top_open"] = _flag(body.get("compact_top_open"), "compact_top_open")
     if "magazine_slot" in body:
         # 0 = KEIN Magazin (alle Fächer lagern; leere Platten werden manuell eingelegt).
         data["magazine_slot"] = max(0, _number(body, "magazine_slot", int))
@@ -489,6 +500,12 @@ def apply_config(data: dict, body: dict) -> dict:
                    if rack_logic.content_of(data, r) == rack_logic.CONTENT_NONE
                    or before.get(r, False) != rack_logic.is_compact(rack_logic.rack_cfg(data, r))}
         weg |= {k for k, s in existing.items() if _slot_in_use(s) and int(k.split("-")[0]) in changed}
+        # Unter einem neuen Magazin zählt der Stapel, nicht das Fach: Die Marke fiele weg,
+        # die Platte läge aber noch da, und der Arm legte darauf ab.
+        with_magazine = {r for r in rack_logic.rack_numbers(data)
+                         if rack_logic.magazine_slot_of(rack_logic.rack_cfg(data, r))}
+        weg |= {k for k, s in existing.items()
+                if isinstance(s, dict) and s.get("empty_plate") and int(k.split("-")[0]) in with_magazine}
     if weg:
         raise RackShrinkConflict(sorted(weg))
     data["slots"] = {f"{r}-{s}": existing.get(f"{r}-{s}", default_slot())
