@@ -72,6 +72,7 @@ import ThemeToggle from './components/ThemeToggle'
 import { learnFromAms } from './services/amsLearn'
 import { useLanguage } from './services/i18n'
 import { useFarmStatusStream } from './services/useFarmStatusStream'
+import { useTodo } from './services/useTodo'
 import { tabTitle, farmTitleState } from './services/tabTitle'
 import { navCompact, NAV_KEY, NAV_AUTO_MAX } from './services/navState'
 import { VERSION } from './version'
@@ -187,6 +188,8 @@ function App() {
 
   /* ── Geteilter Farm-Status (Singleton-WS) — nur für den Header-Countdown ── */
   useFarmStatusStream(setFarmStatus)
+  // „Zu tun“: eine Quelle für die Liste in Auto Farm und die Zahl im Menü.
+  const { todo, publishRack } = useTodo(farmStatus)
   const startCountdown = farmStatus?.running ? (farmStatus?.start_countdown ?? 0) : 0
 
   /* ── Uhr in der Kopfleiste (lokale Zeit, minütlich) ───────── */
@@ -378,7 +381,7 @@ function App() {
   // Seiten pausieren ihr Polling (usePageActive/useAutoRefresh).
   // Seiten mit eigenen Props; alle anderen bekommen keine.
   const pageProps = {
-    autofarm: { setCurrentPage },
+    autofarm: { setCurrentPage, todo, publishRack },
     rack:     { setCurrentPage },
     configuration: { setCurrentPage },
     dashboard: { setCurrentPage },
@@ -493,6 +496,7 @@ function App() {
           currentPage={currentPage}
           setCurrentPage={setCurrentPage}
           updateAvailable={updateAvailable}
+          todoCount={todo.count}
           collapsed={navCollapsed}
           onToggleCollapsed={toggleNav}
           mobileOpen={navOpenMobile}

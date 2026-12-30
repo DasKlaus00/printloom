@@ -7,7 +7,7 @@
    es ungefragt, auch über die Anordnung, die ein anderes Gerät gerade gespeichert
    hatte. Und ein kaputter gespeicherter Wert (w: null, h: 'abc') kam ungeprüft an.
 
-   NEUES PANEL in der Auto Farm (z. B. „Schrittdauer“, „Zu tun“, „Nachtplan“):
+   NEUES PANEL in der Auto Farm (z. B. „Schrittdauer“, „Nachtplan“):
      1. ein Eintrag in PANELS (id, label, minW, minH),
      2. je eine Zeile [x, y, w, h] in STANDARD und IPAD für uw/xl, lg, md, xs,
      3. in AutoFarm.jsx das Element mit key = id ins Raster.
@@ -15,7 +15,7 @@
    dazu; seine Anordnung bleibt stehen. Mehr ist nirgends nachzutragen (FARM_LAYOUTS
    ist der eingefrorene Altstand und wird NICHT ergänzt). dashboardLayout.test.js prüft,
    dass sich in keiner fertigen Anordnung zwei Panels überdecken.
-   Für „Zu tun“ in der iPad-Ansicht: rechts direkt unter „step“, die Warteschlange darunter. */
+   „Zu tun“ steht überall direkt unter „step“, die Warteschlange darunter. */
 
 // Feineres Raster (doppelte Auflösung) → kleinere, aber rastende Schritte. Layouts
 // der Version 1 (12 Spalten / 30 px) werden einmal ×2 skaliert (migrateLayout).
@@ -33,6 +33,7 @@ export const PANELS = [
   { id: 'phases',   label: 'Ablauf-Phasen',     minW: 4, minH: 8 },
   { id: 'queue',    label: 'Warteschlange',     minW: 6, minH: 12 },
   { id: 'step',     label: 'Aktueller Schritt', minW: 4, minH: 4 },
+  { id: 'todo',     label: 'Zu tun',            minW: 4, minH: 6 },
   { id: 'rack',     label: 'Regal',             minW: 4, minH: 10 },
   { id: 'activity', label: 'Aktivität',         minW: 4, minH: 8 },
 ]
@@ -252,10 +253,11 @@ const STANDARD_XL = arrange({       // 16:9 — Kamera, Regal, Warteschlange neb
   camera:   [0,  0,  7, 27],
   rack:     [7,  0,  8, 27],
   step:     [15, 0,  9, 4],
-  queue:    [15, 4,  9, 23],
+  todo:     [15, 4,  9, 9],
+  queue:    [15, 13, 9, 23],
   phases:   [0,  27, 7, 10],
   printers: [7,  27, 8, 6],
-  activity: [15, 27, 9, 14],
+  activity: [15, 36, 9, 14],
 })
 
 export const STANDARD_LAYOUTS = {
@@ -263,7 +265,8 @@ export const STANDARD_LAYOUTS = {
     camera:   [0,  0,  6, 28],
     rack:     [6,  0,  6, 28],
     step:     [12, 0,  6, 4],
-    queue:    [12, 4,  6, 24],
+    todo:     [12, 4,  6, 9],
+    queue:    [12, 13, 6, 24],
     printers: [18, 0,  6, 6],
     activity: [18, 6,  6, 13],
     phases:   [18, 19, 6, 9],
@@ -273,28 +276,31 @@ export const STANDARD_LAYOUTS = {
     camera:   [0,  0,  7, 22],
     rack:     [7,  0,  8, 22],
     step:     [15, 0,  9, 4],
-    queue:    [15, 4,  9, 18],
+    todo:     [15, 4,  9, 9],
+    queue:    [15, 13, 9, 18],
     phases:   [0,  22, 7, 10],
     printers: [7,  22, 8, 6],
-    activity: [15, 22, 9, 14],
+    activity: [15, 31, 9, 14],
   }),
   md: arrange({
     step:     [0, 0,  12, 4],
-    camera:   [0, 4,  6, 24],
-    rack:     [6, 4,  6, 24],
-    queue:    [0, 28, 12, 32],
-    printers: [0, 60, 12, 5],
-    phases:   [0, 65, 6, 11],
-    activity: [6, 65, 6, 11],
+    todo:     [0, 4,  12, 8],
+    camera:   [0, 12, 6, 24],
+    rack:     [6, 12, 6, 24],
+    queue:    [0, 36, 12, 32],
+    printers: [0, 68, 12, 5],
+    phases:   [0, 73, 6, 11],
+    activity: [6, 73, 6, 11],
   }),
   xs: arrange({
     step:     [0, 0,   1, 4],
-    camera:   [0, 4,   1, 24],
-    queue:    [0, 28,  1, 40],
-    rack:     [0, 68,  1, 26],
-    printers: [0, 94,  1, 8],
-    activity: [0, 102, 1, 16],
-    phases:   [0, 118, 1, 11],
+    todo:     [0, 4,   1, 10],
+    camera:   [0, 14,  1, 24],
+    queue:    [0, 38,  1, 40],
+    rack:     [0, 78,  1, 26],
+    printers: [0, 104, 1, 8],
+    activity: [0, 112, 1, 16],
+    phases:   [0, 128, 1, 11],
   }),
 }
 
@@ -302,11 +308,12 @@ export const STANDARD_LAYOUTS = {
 const IPAD_QUER = arrange({
   rack:     [0,  0,  14, 26],
   step:     [14, 0,  10, 4],
-  queue:    [14, 4,  10, 22],
+  todo:     [14, 4,  10, 10],
+  queue:    [14, 14, 10, 22],
   camera:   [0,  26, 14, 20],
-  printers: [14, 26, 10, 6],
-  activity: [14, 32, 10, 12],
-  phases:   [14, 44, 10, 10],
+  printers: [14, 36, 10, 6],
+  activity: [14, 42, 10, 12],
+  phases:   [14, 54, 10, 10],
 })
 
 export const IPAD_LAYOUTS = {
@@ -316,20 +323,22 @@ export const IPAD_LAYOUTS = {
   md: arrange({                     // hochkant und kleine iPads quer
     rack:     [0, 0,  6, 30],
     step:     [6, 0,  6, 4],
-    queue:    [6, 4,  6, 26],
+    todo:     [6, 4,  6, 10],
+    queue:    [6, 14, 6, 26],
     camera:   [0, 30, 6, 20],
-    printers: [6, 30, 6, 8],
-    activity: [6, 38, 6, 12],
-    phases:   [6, 50, 6, 10],
+    printers: [6, 40, 6, 8],
+    activity: [6, 48, 6, 12],
+    phases:   [6, 60, 6, 10],
   }),
   xs: arrange({
     step:     [0, 0,   1, 4],
-    rack:     [0, 4,   1, 28],
-    queue:    [0, 32,  1, 36],
-    camera:   [0, 68,  1, 20],
-    printers: [0, 88,  1, 8],
-    activity: [0, 96,  1, 16],
-    phases:   [0, 112, 1, 11],
+    todo:     [0, 4,   1, 10],
+    rack:     [0, 14,  1, 28],
+    queue:    [0, 42,  1, 36],
+    camera:   [0, 78,  1, 20],
+    printers: [0, 98,  1, 8],
+    activity: [0, 106, 1, 16],
+    phases:   [0, 122, 1, 11],
   }),
 }
 export const IPAD_HIDDEN = ['phases', 'activity']
@@ -374,7 +383,9 @@ function complete(items, defaults, cols) {
     bottom += item.h
     return item
   })
-  return [...above, ...moved, ...below]
+  // In der Reihenfolge der Panels: Nach dem Speichern liest sich derselbe Stand wieder genauso.
+  const byId = new Map([...above, ...moved, ...below].map(l => [l.i, l]))
+  return defaults.map(d => byId.get(d.i))
 }
 
 const completeAll = (saved, defaults) => Object.fromEntries(
@@ -386,8 +397,10 @@ function ownLayouts(data) {
   const v3 = (data.grid_v ?? 1) >= FARM_GRID_VERSION ? data.layouts : null
   const raw = {}
   for (const bp of Object.keys(old)) raw[bp] = v3?.[bp]?.length ? v3[bp] : old[bp]
-  raw.uw = v3?.uw?.length ? v3.uw : raw.xl      // bis v1.1.106 galt xl auch auf breiten Schirmen
-  return completeAll(raw, STANDARD_LAYOUTS)
+  raw.uw = v3?.uw?.length ? v3.uw : raw.xl
+  const out = completeAll(raw, STANDARD_LAYOUTS)
+  // Bis v1.1.106 galt xl auch auf breiten Schirmen: dann auch ein neues Panel an derselben Stelle.
+  return v3?.uw?.length ? out : { ...out, uw: out.xl }
 }
 
 /* Was die gewählte Ansicht zeigt: { layouts, hidden, breakpoints }. */
