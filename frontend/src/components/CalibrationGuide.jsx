@@ -322,7 +322,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
       if (index > 0 && !stepPoint(data, op, def.id)) { setAt(a => ({ ...a, [op]: index })); setStep(10); return }
       const ok = await act(() => calibrationService.step({ op, index, rack, slot }), def.key
         ? tr('Steht. Passt es? Sonst mit den Pfeilen nachstellen und übernehmen.') : tr('✓ Schritt gefahren'))
-      if (ok) setAt(a => ({ ...a, [op]: index }))
+      if (ok) { setAt(a => ({ ...a, [op]: index })); load() }
     }
     const def = FLOW[op][i]
     const pending = def && i > 0 && !stepPoint(data, op, def.id)
@@ -395,10 +395,11 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
       if (r?.data?.running) await untilStill(controlService.getKlipperPosition, () => alive.current)
     }
     return controlService.runOp({ op, rack, slot, printer: pid })
-  }, tr('✓ Bewegung fertig'))
+  }, tr('✓ Bewegung fertig')).then(r => { load(); return r })
   /* Schnelltest: Der leere Arm fährt alle Punkte ab und bleibt davor stehen. Jede Fahrt ist
      eine eigene Anfrage. Wird die Seite verlassen, fährt danach nichts mehr. `empty`: Der
-     Server lehnt ab, sobald eine Platte am Greifer hängt oder hängen könnte. */
+     Server lehnt ab, wenn eine Platte am Greifer gebucht ist oder zuletzt von Hand gegriffen
+     wurde. Eine mit den Tasten aufgenommene kennt er nicht. */
   const stopName = (s) => (s.key === 'move' ? tr('auf Höhe des Druckers')
     : s.slot === rackSlots(data, s.rack).magazine ? tr('Regal {0}, Magazin', s.rack) : tr('Regal {0}, Fach {1}', s.rack, s.slot))
   const quickTest = async () => {
@@ -483,6 +484,13 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
               <span className="block text-[13px] font-normal text-surface-400">
                 {tour.ended ? tr('Hier endete der Schnelltest.') : tour.moving ? tr('Der Arm fährt…') : tr('Steht er richtig davor?')}</span>
             </p>
+          )}
+          {data.hand_plate && !busy && (
+            <div role="status" className="rounded border border-amber-700 bg-amber-950 px-3 py-2 flex flex-wrap items-center gap-3">
+              <p className="flex-1 min-w-[14rem] text-[13px] text-amber-300">{tr('Zuletzt wurde eine Platte gegriffen. Mit Platte am Greifer fährt der Schnelltest nicht: erst ablegen oder abnehmen.')}</p>
+              <button type="button" className="btn btn-secondary btn-sm min-h-[44px]"
+                onClick={async () => { if (await act(() => calibrationService.gripperEmpty(), tr('✓ Gespeichert'))) load() }}>{tr('Greifer ist leer')}</button>
+            </div>
           )}
           <div className="flex flex-wrap gap-2">
             {busy && tour && !tour.ended ? (

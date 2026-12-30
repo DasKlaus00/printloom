@@ -63,7 +63,7 @@ export function suggestOrder(items, { startAt, night, settings }) {
 
 const NEEDS_SPOOL = new Set(['short', 'no_material'])
 /* Die Farm lässt diese Dateien aus: Sie kosten keine Zeit und brauchen niemanden. */
-const SKIPPED = new Set(['too_tall', 'height_unknown'])
+export const SKIPPED = new Set(['too_tall', 'height_unknown'])
 
 /** Drucke, die selbst einen Menschen brauchen. Fehlende Platten und ein volles Regal zählen
     nicht: Die treffen in jeder Reihenfolge jemanden. */
@@ -71,34 +71,44 @@ export const needsHands = (forecast) => new Set((forecast?.jobs ?? [])
   .filter(f => f.reason === 'by_hand' || (!SKIPPED.has(f.reason) && NEEDS_SPOOL.has(forecast.spools?.[f.id]?.state)))
   .map(f => f.id))
 
-/** Was braucht einen Menschen, und wann? 'before' = vor dem Start, 'after' = nach dem Druck. */
+/** Was braucht einen Menschen, und wann? 'before' = vor dem Start, 'after' = nach dem Druck,
+    'during' = irgendwann mittendrin: Ob die Spule reicht, prüft vor dem Start niemand. */
 export function needsPerson(plan, spool, full) {
   if (!plan || SKIPPED.has(plan.reason) || plan.reason === 'after_full') return null
-  if (plan.plate === false || NEEDS_SPOOL.has(spool?.state)) return 'before'
+  if (plan.plate === false || spool?.state === 'no_material') return 'before'
+  if (spool?.state === 'short') return 'during'
   if (plan.reason === 'by_hand' || (plan.reason === 'rack_full' && full !== 'defer' && full !== 'skip')) return 'after'
   return null
 }
 
 /** Eine Reihenfolge bewerten: Plattenwechsel in der Nacht, Halte in der Nacht, Ende.
-    rows: Zeilen aus queueTimeline (nur wartende), forecast: Antwort von /autofarm/forecast. */
+    rows: Zeilen aus queueTimeline (nur wartende), forecast: Antwort von /autofarm/forecast.
+    `open`: Drucke, deren Uhrzeit nicht feststeht. Sie zählen nirgends mit, Halte und Wechsel
+    sind dann Mindestwerte, und ein Ende gibt es nicht. */
 export function rate(rows, forecast, night) {
   const plan = Object.fromEntries((forecast?.jobs ?? []).map(f => [f.id, f]))
-  let swaps = 0, stops = 0, finishAt = null
+  let swaps = 0, stops = 0, open = 0, finishAt = null
   const out = rows.map(r => {
     const f = plan[r.id], when = needsPerson(f, forecast?.spools?.[r.id], forecast?.full)
     const skipped = SKIPPED.has(f?.reason)
+    if (r.unsure && !skipped) {
+      open++
+      return { ...r, night: false, stop: false, person: when, skipped }
+    }
     const dark = !skipped && isNight(r.startAt, night)
-    const stop = !!when && isNight(when === 'before' ? r.startAt : r.endAt, night)
+    const stop = !!when && (when === 'before' ? dark : when === 'after' ? isNight(r.endAt, night)
+      : dark || nightfall(r.startAt, night) < r.endAt)
     if (dark) swaps++
     if (stop) stops++
     if (!skipped) finishAt = r.endAt
     return { ...r, night: dark, stop, person: when, skipped }
   })
-  return { rows: out, swaps, stops, finishAt }
+  return { rows: out, swaps, stops, open, finishAt: open ? null : finishAt }
 }
 
-/** Ist b besser als a? Erst weniger Halte in der Nacht, dann weniger Wechsel, dann früher fertig. */
+/** Ist b besser als a? Mit verschieden vielen offenen Zeiten lässt sich das nicht sagen. Sonst erst weniger Halte in der Nacht, dann weniger Wechsel, dann früher fertig. */
 export function better(b, a) {
+  if ((a.open ?? 0) !== (b.open ?? 0)) return false
   if (b.stops !== a.stops) return b.stops < a.stops
   if (b.swaps !== a.swaps) return b.swaps < a.swaps
   return (a.finishAt ?? 0) - (b.finishAt ?? 0) > 5 * 60000

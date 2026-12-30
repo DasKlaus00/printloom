@@ -645,10 +645,11 @@ const ERROR_CATALOG = [
   // Seit v1.1.60: Die Farm druckt eine Datei mit Crash-Risiko nicht mehr unbeaufsichtigt.
   { key: 'crash_risk',      label: 'Kollisionsgefahr für den Arm',  desc: 'Datei ragt in die Bahn des OTTOeject oder lässt sich nicht prüfen — Vorgabe: nicht drucken', actions: ['skip', 'pause', 'stop', 'ignore'] },
   { key: 'move_timeout',    label: 'Bewegung hängt',               desc: 'OTTOeject meldet die Bewegung nicht als beendet — Arm steht an unbekannter Stelle', actions: ['pause', 'skip', 'stop'] },
+  { key: 'camera_warning',  label: 'Möglicher Fehldruck (Versuch)', desc: 'Die Kamera des Druckers vermutet Spaghetti oder eine schlechte erste Schicht', actions: ['ignore', 'warn', 'pause'] },
 ]
 // Die Vorgaben kommen vom Backend (farm_settings.ERROR_DEFAULTS, eine Quelle). Bis
 // v1.1.44 stand hier eine eigene Kopie, die mit der Zeit auseinanderlief.
-const ACTION_LABEL = { pause: 'Pausieren', skip: 'Job überspringen', stop: 'Farm stoppen', ignore: 'Ignorieren', eject: 'Platte auswerfen & weiter', defer: 'Job zurückstellen' }
+const ACTION_LABEL = { pause: 'Pausieren', skip: 'Job überspringen', stop: 'Farm stoppen', ignore: 'Ignorieren', eject: 'Platte auswerfen & weiter', defer: 'Job zurückstellen', warn: 'Nur warnen' }
 
 function ErrorStrategy() {
   const { tr } = useLanguage()
@@ -730,6 +731,11 @@ function ErrorStrategy() {
               {err.actions.includes('defer') && (
                 <p className="text-[10px] text-surface-400 mt-1 leading-snug">
                   {tr('„Job zurückstellen": Der Job rückt ans Ende der Warteschlange und die Farm druckt den nächsten, der jetzt geht — entschieden wird, bevor sich etwas bewegt.')}
+                </p>
+              )}
+              {err.key === 'camera_warning' && (
+                <p className="text-[11px] text-surface-400 mt-1 leading-snug">
+                  {tr('Das Bild wertet der Drucker selbst aus, nicht Printloom. Nur für Bambu-Drucker, die das melden; am Drucker muss die Spaghetti-Erkennung an sein (Seite Drucker). Fehlalarme sind möglich, vor allem bei lockerem Infill.')}
                 </p>
               )}
               {err.key === 'move_timeout' && (

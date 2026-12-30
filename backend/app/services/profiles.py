@@ -220,6 +220,12 @@ def rack_body(incoming: dict, current: dict, *, from_backup: bool = False) -> di
     # Das Backup enthält die Regal-Datei selbst: Ohne Bauart ist es ein Standard-Regal.
     body.setdefault("rack_type", "standard")
     compact_new = rack_logic.is_compact(body)
+    marks = rack_logic.marked_empty_plates(current)
+    if marks and not compact_new and rack_store._number(
+            {"magazine_slot": 0, **body}, "magazine_slot", int) > 0:
+        # Mit Magazin zählt der Stapel, die Marken fielen weg. Im Assistenten ist das eine
+        # bewusste Umstellung; hier lägen die Platten noch da, und der Arm legte darauf ab.
+        raise rack_store.RackShrinkConflict([f"{r}-{s}" for r, s in marks])
     if compact_new != compact_now:
         belegt = sorted(k for k, s in (current.get("slots") or {}).items() if rack_store._slot_in_use(s))
         if belegt:

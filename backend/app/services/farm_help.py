@@ -22,6 +22,11 @@ CLASSES = {
         "Drucker meldet einen Fehler",
         "Die Meldung am Drucker beheben, dann fortsetzen.",
         _RESUME_STOP),
+    "camera_warning": (
+        "Möglicher Fehldruck",
+        "Im Drucker nachsehen. Sieht der Druck gut aus, fortsetzen. Sonst die Farm stoppen: Das "
+        "bricht auch den Druck ab.",
+        ("open_drucker",) + _RESUME_STOP),
     "print_failed": (
         "Druck fehlgeschlagen",
         "Drucker und Platte prüfen, dann wählen: auf derselben Platte neu drucken oder die Platte "

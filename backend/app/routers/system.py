@@ -788,6 +788,9 @@ def _file_state(path: str, key: str) -> dict:
     if os.path.exists(path):
         try:
             storage.read_json_checked(path, None, expect=expect)
+            if key == "maintenance":
+                from app.services import maintenance
+                maintenance.view()          # prüft auch, ob die Zähler Zahlen sind
         except storage.BrokenFile as e:
             broken, reason = True, e.reason
     backups = sorted(glob.glob(glob.escape(path) + ".broken-*"))
@@ -1069,7 +1072,7 @@ def _build_backup(include_secrets: bool, password: Optional[str]) -> dict:
         out["secrets"] = (credentials.encrypt(secrets, password) if password
                           else {"encrypted": False, **secrets})
     rules = _data_file_rules()
-    broken, skipped = [], []
+    broken, skipped, absent = [], [], []
     for path, key in _backup_files():
         try:
             data = storage.read_json_checked(path, None, expect=rules.get(key, (None,))[0])
@@ -1079,12 +1082,16 @@ def _build_backup(include_secrets: bool, password: Optional[str]) -> dict:
             continue
         if data is not None:
             out[key] = data
+        elif not os.path.exists(path):
+            absent.append(key)
     if broken:
         # Lieber kein Backup als eines, dem still etwas fehlt: Auffallen würde das erst
         # beim Wiederherstellen.
         raise HTTPException(409, "Backup nicht erstellt — unlesbare Datei(en): "
                                  + ", ".join(name for _, name in broken)
                                  + ". Erst unter System → Datenspeicher zurücksetzen oder reparieren.")
+    # Noch nie gespeichert heißt: Es galten die Vorgaben. Die eigene Sicherung holt das so zurück.
+    out["default_sections"] = absent
     if skipped:
         out["skipped_sections"] = [key for key, _ in skipped]
     return out
@@ -1406,6 +1413,9 @@ async def _import_backup(body: dict, exact: bool = False):
             # Nur, wo leer der normale Anfang ist. Eingemessene Positionen fallen nie weg.
             if key != "geometry" and default() == backup[key] and os.path.exists(path):
                 prepared[key] = (path, backup[key])
+        elif exact and key in rules and key not in ("geometry", "rack_slots", "maintenance") \
+                and key in (backup.get("default_sections") or ()) and os.path.exists(path):
+            prepared[key] = (path, rules[key][1]())
     restored = []
     unmapped = []
     dropped: dict = {}

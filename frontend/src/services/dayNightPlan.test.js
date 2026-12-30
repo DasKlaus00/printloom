@@ -46,7 +46,8 @@ describe('Bewertung', () => {
   it('wer braucht wann einen Menschen', () => {
     expect(needsPerson(f(1), { state: 'ok' })).toBe(null)
     expect(needsPerson(f(1), { state: 'unknown' })).toBe(null)
-    expect(needsPerson(f(1), { state: 'short' })).toBe('before')
+    expect(needsPerson(f(1), { state: 'short' })).toBe('during')
+    expect(needsPerson(f(1), { state: 'no_material' })).toBe('before')
     expect(needsPerson(f(1, { plate: false }))).toBe('before')
     expect(needsPerson(f(1, { reason: 'by_hand' }))).toBe('after')
     expect(needsPerson(f(1, { reason: 'rack_full' }), null, 'pause')).toBe('after')
@@ -58,6 +59,17 @@ describe('Bewertung', () => {
     const r = rate(rows, { jobs: [f(1, { reason: 'by_hand' }), f(2)], full: 'pause' }, night)
     expect([r.swaps, r.stops, r.finishAt]).toEqual([1, 1, at(8, 0, 6)])
     expect(r.rows.map(x => [x.night, x.stop])).toEqual([[false, true], [true, false]])
+  })
+  it('reicht die Spule nicht, hält jeder Druck, der in die Nacht läuft', () => {
+    const forecast = { jobs: [f(1), f(2)], spools: { 1: { state: 'short' }, 2: { state: 'short' } } }
+    const r = rate([{ id: 1, startAt: at(9), endAt: at(19) }, { id: 2, startAt: at(20), endAt: at(6, 0, 6) }], forecast, night)
+    expect(r.rows.map(x => x.stop)).toEqual([false, true])
+  })
+  it('unbekannte Zeiten zählen nicht als 0', () => {
+    const r = rate([{ id: 1, startAt: at(23), endAt: at(23), unsure: true }, { id: 2, startAt: at(23, 3), endAt: at(23, 9), unsure: true }],
+      { jobs: [f(1), f(2)] }, night)
+    expect([r.swaps, r.stops, r.open, r.finishAt]).toEqual([0, 0, 2, null])
+    expect(better({ stops: 0, swaps: 0, open: 1 }, { stops: 1, swaps: 1, open: 2 })).toBe(false)
   })
   it('besser heißt: weniger Halte, dann weniger Wechsel, dann deutlich früher fertig', () => {
     const v = (stops, swaps, finishAt = at(9)) => ({ stops, swaps, finishAt })

@@ -135,6 +135,7 @@ export const calibrationService = {
   goto:  (body)   => api.post(`${CAL}/goto`, body),
   step:  (body)   => api.post(`${CAL}/step`, body),
   retract: ()     => api.post(`${CAL}/retract`),
+  gripperEmpty: () => api.post(`${CAL}/gripper-empty`),
   teach: (body)   => api.post(`${CAL}/teach`, body),
   nudge: (body)   => api.post(`${CAL}/nudge`, body),
   path:  (on)     => api.post(`${CAL}/path`, { on }),

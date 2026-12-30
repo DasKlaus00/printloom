@@ -327,10 +327,13 @@ export function CompactRackMeasure() {
   // ④ Die übrigen Regale: nur X.
   const applyX = (r) => (pos) => patch(g => {
     const rg = { ...(g.rack_geo || {}) }
-    rg[r] = { ...(rg[r] || {}), x: pos.x }
+    // Ein umgebautes Regal hat noch die Vorgabe als Höhe: die vom Mess-Regal nehmen.
+    const from = rg[m] || {}
+    const rebuilt = (g.remeasure || []).includes(r) && r !== m
+    rg[r] = { ...(rg[r] || {}), ...(rebuilt && from.first_z != null ? { first_z: from.first_z, y_engage: from.y_engage ?? rg[r]?.y_engage } : {}), x: pos.x }
     // Höhe und Y kommen vom Mess-Regal: Erst wenn das gemessen ist, ist es auch dieses.
     const next = { ...g, rack_geo: rg }
-    return (g.remeasure || []).includes(m) ? next : rackMeasured(next, r)
+    return (g.remeasure || []).includes(m) || (rebuilt && from.first_z == null) ? next : rackMeasured(next, r)
   }, `x${r}`, tr('✓ Regal {0}: X {1}', r, pos.x))
 
   const home = async () => {

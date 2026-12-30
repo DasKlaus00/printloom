@@ -135,12 +135,16 @@ def _at(now: datetime, hhmm: str) -> datetime:
     return now.replace(hour=int(hhmm[:2]), minute=int(hhmm[3:]), second=0, microsecond=0)
 
 
-def backup_due(now: datetime, conf: dict) -> bool:
-    """War Printloom zur eingestellten Zeit aus, wird sie nachgeholt, auch am nächsten Morgen."""
+def backup_due(now: datetime, conf: dict) -> datetime | None:
+    """Welcher Tag noch gesichert werden muss. War Printloom zur eingestellten Zeit aus, wird
+    nachgeholt; am nächsten Morgen als Sicherung von gestern, damit die von heute Abend bleibt."""
     if not conf["backup_enabled"]:
-        return False
-    days = [now] if now >= _at(now, conf["backup_time"]) else [now - timedelta(days=1), now]
-    return not any(os.path.exists(os.path.join(BACKUP_DIR, f"printloom-{d:%Y-%m-%d}.json")) for d in days)
+        return None
+    late = now < _at(now, conf["backup_time"])
+    day = now - timedelta(days=1) if late else now
+    days = [day, now] if late else [day]
+    done = any(os.path.exists(os.path.join(BACKUP_DIR, f"printloom-{d:%Y-%m-%d}.json")) for d in days)
+    return None if done else day
 
 
 # ── Morgenbericht ────────────────────────────────────────────────────────────
@@ -210,9 +214,10 @@ async def tick(now: datetime, now_utc: datetime) -> None:
     """Einmal je Minute. `now` ist die Ortszeit des Nutzers (naiv)."""
     global _failed_on
     conf, today = settings(), f"{now:%Y-%m-%d}"
-    if backup_due(now, conf):
+    day = backup_due(now, conf)
+    if day:
         try:
-            name = await asyncio.to_thread(write_backup, now)
+            name = await asyncio.to_thread(write_backup, day)
             _failed_on = ""
             logger.info(f"Automatic backup written: {name}")
         except Exception as e:

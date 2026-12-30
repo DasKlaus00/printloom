@@ -31,6 +31,9 @@ ERROR_DEFAULTS = {
     # Datei ragt in die Bahn des OTTOeject (oder ist nicht prüfbar): unbeaufsichtigt
     # nicht drucken. Bis v1.1.59 gab es nur das „!" in der Bibliothek.
     "crash_risk":      "skip",
+    # Die eigene Kamera-Erkennung des Druckers (hms.CAMERA_CODES). Versuch, ab Werk aus:
+    # Sie hält auch lockeres Infill für einen Fehldruck.
+    "camera_warning":  "ignore",
 }
 
 # Nur hier darf „defer" (zurückstellen) gewählt werden: Beides steht fest, bevor sich
@@ -90,6 +93,9 @@ ERROR_ACTIONS = {
     "ams_unmatched":   ("pause", "defer", "skip", "stop"),
     "crash_risk":      ("skip", "pause", "stop", "ignore"),
     "move_timeout":    ("pause", "skip", "stop"),
+    # Nur warnen oder anhalten: Auf einen bloßen Verdacht hin wird nie abgebrochen,
+    # ausgeworfen oder der nächste Job begonnen.
+    "camera_warning":  ("ignore", "warn", "pause"),
 }
 
 # Zahlenfelder mit (kleinster, größter) Wert

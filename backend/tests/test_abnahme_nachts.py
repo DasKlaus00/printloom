@@ -80,6 +80,8 @@ def stand(**kw):
 @pytest.mark.parametrize("tag", [datetime(2026, 3, 29), datetime(2026, 10, 25)])
 def test_zeitumstellung_genau_eine_sicherung(monkeypatch, push, tag, zeit):
     nightly.save_settings({"backup_time": zeit})
+    tick(tag - timedelta(hours=1))                   # gestern Abend gesichert
+    assert namen() == [f"printloom-{tag - timedelta(days=1):%Y-%m-%d}.json"]
     geschrieben = []
     monkeypatch.setattr(system, "_build_backup", lambda *a: geschrieben.append(1) or {"schema": "x"})
     utc = (tag - timedelta(hours=2)).replace(tzinfo=timezone.utc)
@@ -200,6 +202,16 @@ def test_leere_liste_in_der_sicherung_wird_auch_zurueckgeholt(anlage):
     storage.write_json(filaments.CUSTOM_PATH, [{"id": "f1", "material": "PLA", "color": "FF0000"}])
     assert zurueck(alt).status_code == 200
     assert storage.read_json(filaments.CUSTOM_PATH, None) == []
+
+
+def test_damals_noch_nie_gespeichert_heisst_vorgabe(anlage):
+    """Wer heute erstmals etwas verstellt und gestern zurückholt, bekommt die Vorgaben wieder."""
+    if os.path.exists(farm_settings.PATH):
+        os.remove(farm_settings.PATH)
+    alt = sichern()
+    stand(failed_retries=7)
+    assert zurueck(alt).status_code == 200
+    assert storage.read_json(farm_settings.PATH, {}) == farm_settings.DEFAULTS
 
 
 @pytest.mark.parametrize("lage", ["running", "paused", "startet"])
@@ -334,6 +346,8 @@ def test_falscher_werttyp_wird_nicht_still_zu_null():
         json.dump({"moves": "5000", "hours": 800, "items": []}, f)
     maintenance.count(moves=1)
     assert storage.read_json(maintenance.PATH, {})["moves"] != 1, "5000 Fahrten still durch 1 ersetzt"
+    # Unter Datenspeicher steht sie dann auch als kaputt, sonst ließe sie sich nicht zurücksetzen.
+    assert system._file_state(maintenance.PATH, "maintenance")["broken"]
 
 
 ITEM = '{"items": [{"name": "A", "unit": "moves", "every": %s}]}'

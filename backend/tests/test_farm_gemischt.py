@@ -326,6 +326,25 @@ def test_sicherung_loescht_keine_marken_leerer_platten(farm):
     assert rack_store.load() == vorher
 
 
+def test_sicherung_mit_magazin_loescht_keine_marken_bei_gleichen_regalen(farm):
+    """Heute „alle Fächer lagern“ mit markierten Platten, gestern noch mit Magazin."""
+    heute = rack_store.default_data(3, 6)
+    rack_store.apply_config(heute, {"magazine_slot": 0})
+    heute["slots"]["1-2"]["empty_plate"] = True
+    rack_store.save(heute)
+    vorher, gestern = copy.deepcopy(rack_store.load()), rack_store.default_data(3, 6)
+    assert gestern["magazine_slot"]
+    with pytest.raises(HTTPException) as e:
+        system._dry_run_rack(gestern)
+    assert e.value.status_code == 409 and "1-2" in e.value.detail and rack_store.load() == vorher
+    # Ohne Marken geht es, und im Assistenten bleibt es eine bewusste Umstellung.
+    ohne = copy.deepcopy(vorher)
+    ohne["slots"]["1-2"]["empty_plate"] = False
+    rack_store.apply_config(ohne, profiles.rack_body(gestern, ohne, from_backup=True))
+    assert ohne["magazine_slot"] == gestern["magazine_slot"]
+    rack_store.apply_config(vorher, {"magazine_slot": 7})
+
+
 def test_drucker_uebersicht_nennt_nur_regale_die_dastehen(farm):
     original(farm)
     assert ruf("PUT", "/racks", json={"racks": {"2": {"content": "none"}, "3": KOMPAKT}}).status_code == 200

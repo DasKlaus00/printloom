@@ -541,6 +541,8 @@ def _set_arm(holding: str, from_slot: str = "", job_id=None):
         holding = "unknown"
     _farm["arm"] = {"holding": holding, "from": from_slot or "", "job_id": job_id}
     _farm.pop("_moving_plate", None)
+    if holding == "none":
+        _farm.pop("_hand_plate", None)
     _persist_state()
 
 
@@ -3150,6 +3152,53 @@ async def _handle_hms(hms_list: list):
                       + _handgriff("hms"))
 
 
+CAMERA_REARM_S = 600      # so lange muss eine Kamera-Meldung weg sein, bevor sie neu zählt
+
+
+async def _handle_camera_warning(hms_list: list, state: str) -> None:
+    """Der Drucker vermutet mit seiner Kamera einen Fehldruck: je nach Einstellung nichts,
+    warnen oder Farm und Drucker anhalten. Bewegt nie etwas und gibt nichts frei."""
+    if state not in ("RUNNING", "PAUSE") or _farm["paused"] or _farm["stopping"]:
+        return                  # nach dem Druck kann die Meldung noch stehen
+    action = _estrat("camera_warning")
+    if action not in ("warn", "pause"):
+        return
+    now = asyncio.get_running_loop().time()
+    # Code → None (steht noch an) oder seit wann er weg ist. Ein Fehlalarm soll sich nicht
+    # wiederholen, ein späterer echter Fehldruck aber wieder auffallen.
+    seen = _farm.setdefault("_camera_seen", {})
+    present = dict(hms.camera_entries(hms_list))
+    for cs in seen:
+        if cs not in present and seen[cs] is None:
+            seen[cs] = now
+    ignored = _farm.get("hms_ignore") or ()
+    new = []
+    for cs, text in present.items():
+        fresh = cs not in seen or (seen[cs] is not None and now - seen[cs] >= CAMERA_REARM_S)
+        seen[cs] = None
+        if fresh and hms.normalize_code(cs) not in ignored:
+            new.append((cs, text))
+    if not new:
+        return
+    cs, text = new[-1]
+    for code, what in new:
+        _record_hms(code, "common", what, action)
+    name = _farm.get("_current_job_name") or ""
+    if action == "warn":
+        _log(f"📷 Möglicher Fehldruck: {text} ({cs}) — der Druck läuft weiter",
+             en=f"📷 Possible failed print: camera message {cs} — the print goes on")
+        await _notify(f"📷 Printloom — Möglicher Fehldruck\n{name}\n{text}\nDer Druck läuft weiter.")
+        return
+    _log(f"📷 Möglicher Fehldruck: {text} ({cs}) — Farm und Drucker halten an",
+         en=f"📷 Possible failed print: camera message {cs} — farm and printer pause")
+    _record_event("error", name, f"HMS {cs}")
+    _halt("camera_warning", text, pause=True)
+    if state != "PAUSE":        # der Drucker hält je nach Einstellung schon selbst an
+        await _send_print_cmd("pause")
+    await _notify(f"📷 Printloom — Möglicher Fehldruck, angehalten\n{name}\n{text}"
+                  + _handgriff("camera_warning"))
+
+
 async def _sleep_while_paused() -> None:
     """Nur warten: anders als _wait_while_paused bleibt ein Hinweis-Banner stehen."""
     while _farm["paused"] and not _farm["stopping"]:
@@ -3322,6 +3371,7 @@ async def _wait_print(job: dict, device: Device, poll_sec: int, min_min: int,
     _record_event("print_start", job.get("fileName", ""), f"Fach {job.get('slot', '')}")
     _log(f"Warte auf Druckende (Poll alle {poll_sec}s)…", en=f"Waiting for the print to finish (poll every {poll_sec}s)…")
     _farm["_hms_seen"] = set()  # reset HMS dedupe per print
+    _farm["_camera_seen"] = {}
 
     loop = asyncio.get_running_loop()
     prep_started = False
@@ -3415,6 +3465,7 @@ async def _wait_print(job: dict, device: Device, poll_sec: int, min_min: int,
                 reconn_fails = 0
                 conn_alarmed = False
                 await _handle_hms(p.get("hms", []) or [])
+                await _handle_camera_warning(p.get("hms", []) or [], state)
 
                 # Am U1 heißt PREPARE nur „Klipper arbeitet G-code ab", auch ohne Druck
                 # (farm_print_status) — das beweist keinen Start.
@@ -4010,6 +4061,17 @@ def _assert_klipper_gcode_ok(script: str) -> None:
               if p.get("severity") == "error"]
     if errors:
         raise _geometry_check.GeometryError(errors)
+
+
+def hand_plate(kinds, done: bool = False) -> None:
+    """Handfahrten buchen keine Platte, aber wer gerade von Hand gegriffen hat, hat wohl eine
+    am Arm. Vor der Fahrt (`done=False`) zählt Greifen, danach Ablegen. Was mit einzelnen
+    Schritten der Tasten geschieht, weiß Printloom nicht."""
+    kinds = set(kinds)
+    if not done and kinds & {"grab", "grab_magazine", "eject"}:
+        _farm["_hand_plate"] = True
+    elif done and kinds & {"store", "place"}:
+        _farm.pop("_hand_plate", None)
 
 
 def _macro_kind(val: str) -> Optional[str]:

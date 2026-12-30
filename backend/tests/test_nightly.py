@@ -160,7 +160,10 @@ def test_spaete_uhrzeit_wird_am_naechsten_morgen_nachgeholt():
     nightly.save_settings({"backup_time": "22:00"})
     tick(NACHT.replace(hour=8))
     tick(NACHT.replace(hour=8, minute=1))
-    assert [b["date"] for b in nightly.backups()] == [f"{NACHT:%Y-%m-%d}"]
+    gestern = f"{NACHT - timedelta(days=1):%Y-%m-%d}"
+    assert [b["date"] for b in nightly.backups()] == [gestern]
+    tick(NACHT.replace(hour=22, minute=1))           # die von heute Abend entfällt deshalb nicht
+    assert sorted(b["date"] for b in nightly.backups()) == [gestern, f"{NACHT:%Y-%m-%d}"]
 
 
 def test_von_hand_ersetzt_die_sicherung_der_nacht_nicht():

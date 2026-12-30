@@ -437,7 +437,7 @@ def anlage(tmp_path, monkeypatch):
         return {"toolhead": {"position": st["pos"], "homed_axes": st["homed"]},
                 "idle_timeout": {"state": st["state"]}}
 
-    async def send(_db, script):
+    async def send(_db, script, _kind=None):
         st["sent"].append(script)
         return script, False
 
@@ -538,6 +538,63 @@ async def test_schnelltest_nur_mit_leerem_greifer(anlage, monkeypatch, lage):
     monkeypatch.setitem(af._farm, "arm", {"holding": "none"})
     await api.goto({"key": "rack", "empty": True}, None)
     assert len(anlage["sent"]) == 1
+
+
+@pytest.fixture
+def moonraker(monkeypatch):
+    """Handfahrten bis zum HTTP-Aufruf: echtes _send_script, nur die Leitung ist ersetzt."""
+    class Arm:
+        ip_address, port, is_active = "arm.invalid", 7125, True
+
+    async def feuer(url, script):
+        return False
+    monkeypatch.setattr(control, "_klipper", lambda db, **kw: Arm())
+    monkeypatch.setattr(control, "_fire_moonraker_script", feuer)
+    monkeypatch.setitem(autofarm._farm, "arm", {"holding": "none"})
+    monkeypatch.setitem(autofarm._farm, "_hand_plate", False)
+
+
+@pytest.mark.parametrize("script, kind, davor, danach", [
+    ("G1 Y10", "grab", False, True), ("G1 Y10", "eject", False, True), ("G1 Y10", "grab_magazine", False, True),
+    ("GRAB_FROM_RACK RACK=1 SLOT=2", None, False, True), ("G1 Y10", "store", True, False),
+    ("STORE_TO_RACK RACK=1 SLOT=2", None, True, False), ("G1 X10", None, True, True), ("G1 X10", None, False, False)])
+@run
+async def test_von_hand_gegriffen_wird_gemerkt(moonraker, script, kind, davor, danach):
+    autofarm._farm["_hand_plate"] = davor
+    await control._send_script(None, script, kind)
+    assert bool(autofarm._farm.get("_hand_plate")) is danach
+
+
+@run
+async def test_schnelltest_nach_griff_von_hand_erst_nach_bestaetigung(anlage, monkeypatch):
+    monkeypatch.setitem(autofarm._farm, "arm", {"holding": "none"})
+    monkeypatch.setitem(autofarm._farm, "_hand_plate", True)
+    assert (await api.get_calibration())["hand_plate"] is True
+    with pytest.raises(HTTPException) as e:
+        await api.goto({"key": "rack", "empty": True}, None)
+    assert e.value.status_code == 409 and not anlage["sent"]
+    await api.goto({"key": "rack"}, None)            # gewöhnliches Anfahren bleibt möglich
+    await api.gripper_empty()
+    await api.goto({"key": "rack", "empty": True}, None)
+    assert len(anlage["sent"]) == 2
+
+
+@run
+async def test_ablegen_in_schritten_gilt_erst_nach_dem_letzten(anlage, monkeypatch):
+    g, kinds = control._load_geometry(), []
+    if not motion.is_compact(g):
+        pytest.skip("nur Kompakt-Regal")
+    monkeypatch.setattr(cal, "step_script", lambda *a: ("G1 Y10", {"id": "x"}))
+
+    async def senden(db, script, kind=None):
+        kinds.append(kind)
+        return script, False
+    monkeypatch.setattr(control, "_send_script", senden)
+    monkeypatch.setattr(motion, "compact_waypoints", lambda *a: [1, 2, 3])
+    for i in range(3):
+        await api.step({"op": "store", "index": i, "rack": 1, "slot": 1}, None)
+    await api.step({"op": "grab", "index": 0, "rack": 1, "slot": 1}, None)
+    assert kinds == [None, None, "store", "grab"]
 
 
 @run

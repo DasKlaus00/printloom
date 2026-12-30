@@ -43,7 +43,9 @@ def _where(request: dict) -> dict:
 
 
 def _overview(rack: int = 1, slot: int = 1) -> dict:
-    return {"success": True, "revision": geometry_store.revision(geometry_store.load_raw(control.GEOMETRY_PATH)),
+    from app.routers import autofarm
+    return {"success": True, "hand_plate": bool(autofarm._farm.get("_hand_plate")),
+            "revision": geometry_store.revision(geometry_store.load_raw(control.GEOMETRY_PATH)),
             **cal.overview(control._load_geometry(), rack, slot)}
 
 
@@ -109,10 +111,13 @@ def _assert_gripper_empty() -> None:
     if (autofarm._farm.get("arm") or {}).get("holding", "none") != "none":
         raise HTTPException(409, "Am Greifer hängt eine Platte oder es ist unklar, ob er leer ist. "
                                  "Erst auf der Auto-Farm-Seite klären, dann testen.")
+    if autofarm._farm.get("_hand_plate"):
+        raise HTTPException(409, "Zuletzt wurde von Hand eine Platte gegriffen. Erst ablegen oder abnehmen "
+                                 "und „Greifer ist leer“ tippen.")
 
 
-async def _run(db: Session, script: str) -> bool:
-    _script, running = await control._send_script(db, script)
+async def _run(db: Session, script: str, kind: str | None = None) -> bool:
+    _script, running = await control._send_script(db, script, kind)
     return running
 
 
@@ -178,8 +183,19 @@ async def step(request: dict, db: Session = Depends(get_db)):
     except ValueError as e:
         raise HTTPException(400, str(e))
     _check_script(g, script, op, w)
-    running = await _run(db, script)
+    # Beim Ablegen ist die Platte erst nach dem letzten Schritt vom Greifer.
+    last = index == len(motion.compact_waypoints(g, op, w["rack"], w["slot"])) - 1
+    running = await _run(db, script, op if op == "grab" or last else None)
     return {"success": True, "script": script, "running": running, "step": point["id"]}
+
+
+@router.post("/gripper-empty")
+async def gripper_empty():
+    """Jemand hat nachgesehen: Von der Handfahrt hängt nichts mehr am Greifer. Ändert nichts
+    an dem, was die Farm über Greifer und Bett weiß."""
+    from app.routers import autofarm
+    autofarm._farm.pop("_hand_plate", None)
+    return {"success": True}
 
 
 @router.post("/teach")

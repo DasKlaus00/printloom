@@ -5,48 +5,14 @@
 import React, { useEffect, useState } from 'react'
 import Sheet from '../Sheet'
 import BusyButton from '../BusyButton'
-import { autofarmService } from '../../services/api'
 import { apiError } from '../../services/apiError'
-import { better, loadNight, needsHands, rate, saveNight, suggestOrder, validNight } from '../../services/dayNightPlan'
+import { computePlan } from '../../services/dayNightCompute'
+import { loadNight, saveNight, validNight } from '../../services/dayNightPlan'
 import { locale, useLanguage } from '../../services/i18n'
-import { jobTitle, previewRows } from '../../services/startPreview'
-import { ensureMeta, fmtDur, getCachedMeta, jobPrintSec, queueTimeline } from '../../services/useQueueEta'
+import { jobTitle } from '../../services/startPreview'
+import { fmtDur } from '../../services/useQueueEta'
 
-const ROUNDS = 3        // Andere Reihenfolge, andere Spulenlage: so oft nachrechnen
 const clock = (t) => new Date(t).toLocaleString(locale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' })
-
-async function compute(jobs, night) {
-  const [hist, settings] = (await Promise.all([autofarmService.getHistory(), autofarmService.getSettings()])).map(r => r.data)
-  await Promise.all([...new Set(jobs.map(j => j.fileId))].map(ensureMeta))
-  const now = Date.now()
-  const active = jobs.filter(j => j.status !== 'pending'), waiting = jobs.filter(j => j.status === 'pending')
-  const byId = Object.fromEntries(waiting.map(j => [j.id, j]))
-  const startAt = queueTimeline(active, getCachedMeta, hist, settings, now).finishAt?.getTime() ?? now
-
-  const judge = async (ids) => {
-    const forecast = (await autofarmService.forecast(ids, true)).data
-    const skipped = new Set(forecast.jobs.filter(f => ['too_tall', 'height_unknown'].includes(f.reason)).map(f => f.id))
-    const line = queueTimeline([...active, ...ids.map(i => byId[i]).filter(j => !skipped.has(j.id))], getCachedMeta, hist, settings, now)
-    const times = Object.fromEntries(line.rows.map(r => [r.id, r]))
-    const issues = Object.fromEntries(previewRows(ids.map(i => byId[i]), forecast, line).map(r => [r.id, r.issues]))
-    const rated = rate(ids.map(id => times[id] ?? { id, sec: 0, startAt: null, endAt: null }), forecast, night)
-    return { ids, forecast, skipped, ...rated,
-      rows: rated.rows.map(r => ({ ...r, job: byId[r.id], issues: issues[r.id] ?? [], spool: forecast.spools?.[r.id] })) }
-  }
-
-  const current = await judge(waiting.map(j => j.id))
-  const hands = needsHands(current.forecast)
-  let plan = current
-  for (let n = 0; n < ROUNDS; n++) {
-    const items = waiting.map(j => ({ id: j.id, hand: hands.has(j.id),
-      sec: current.skipped.has(j.id) ? 0 : jobPrintSec(j, getCachedMeta(j.fileId), hist).sec }))
-    plan = await judge(suggestOrder(items, { startAt, night, settings }))
-    const more = [...needsHands(plan.forecast)].filter(id => !hands.has(id))
-    if (!more.length) break
-    more.forEach(id => hands.add(id))
-  }
-  return { current, plan, helps: better(plan, current), unknown: current.rows.filter(r => !r.skipped && !(r.sec > 0)).length }
-}
 
 export default function DayNightPlan({ jobs, onApply, onClose }) {
   const { tr } = useLanguage()
@@ -62,7 +28,7 @@ export default function DayNightPlan({ jobs, onApply, onClose }) {
     if (waiting < 2 || !validNight(night)) { setData(null); return undefined }
     let gone = false
     setData(null); setError('')
-    compute(list, night).then(d => { if (!gone) setData(d) }).catch(e => { if (!gone) setError(apiError(e)) })
+    computePlan(list, night).then(d => { if (!gone) setData(d) }).catch(e => { if (!gone) setError(apiError(e)) })
     return () => { gone = true }
   }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -79,8 +45,9 @@ export default function DayNightPlan({ jobs, onApply, onClose }) {
   const spoolText = (s) => (s?.state === 'short' ? tr('Filament reicht wohl nicht (AMS-Fach {0}).', s.trays.join(', '))
     : s?.state === 'no_material' ? tr('Passendes Filament ist nicht eingelegt.') : null)
   const shown = data && (data.helps ? data.plan : data.current)
+  const least = (v, p) => (p.open ? tr('mindestens {0}', v) : v)
   const facts = data && [
-    [tr('Halte in der Nacht'), 'stops', v => v], [tr('Plattenwechsel in der Nacht'), 'swaps', v => v],
+    [tr('Halte in der Nacht'), 'stops', least], [tr('Plattenwechsel in der Nacht'), 'swaps', least],
     [tr('Fertig etwa'), 'finishAt', v => (v ? clock(v) : '?')]]
 
   return (
@@ -108,13 +75,16 @@ export default function DayNightPlan({ jobs, onApply, onClose }) {
                 <tbody className="divide-y divide-line border-y border-line">
                   {facts.map(([label, k, show]) => (
                     <tr key={k}><th scope="row" className="py-2 pr-2 text-left font-normal text-surface-300">{label}</th>
-                      <td className="py-2 pr-2 font-mono text-surface-300">{show(data.current[k])}</td>
-                      <td className="py-2 font-mono text-surface-100">{show(data.plan[k])}</td></tr>
+                      <td className="py-2 pr-2 font-mono text-surface-300">{show(data.current[k], data.current)}</td>
+                      <td className="py-2 font-mono text-surface-100">{show(data.plan[k], data.plan)}</td></tr>
                   ))}
                 </tbody>
               </table>
-            ) : <p role="status" className="text-sm text-surface-100">{tr('Deine Reihenfolge passt schon. Umsortieren brächte nichts.')}</p>}
-            {data.unknown > 0 && <p className="text-xs text-surface-400">{tr('Bei {0} ist die Druckzeit unbekannt. Diese Drucke stehen am Ende.', data.unknown)}</p>}
+            ) : <p role="status" className="text-sm text-surface-100">{data.runningUnknown
+              ? tr('Wie lange der laufende Druck noch braucht, ist unbekannt. Ohne diese Zeit gibt es keinen Vorschlag.')
+              : data.current.open ? tr('Kein Vorschlag: Mindestens eine Druckzeit ist unbekannt, damit lässt sich nicht vergleichen.')
+              : tr('Kein besserer Vorschlag gefunden. Deine Reihenfolge kann so bleiben.')}</p>}
+            {data.unknown > 0 && <p className="text-xs text-surface-400">{tr('Unbekannte Druckzeit: {0}', data.unknown)}</p>}
             <ol className="divide-y divide-line border-y border-line">
               {shown.rows.map((r, i) => (
                 <li key={r.id} className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] gap-x-2 py-2 text-sm">
