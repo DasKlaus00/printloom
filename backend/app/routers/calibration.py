@@ -244,8 +244,9 @@ async def step(request: dict, db: Session = Depends(get_db)):
     if op == "grab" and not down and point["id"] in ("travel", "front", "in") \
             and (index == 0 or empty or point["y"] > pos["y"] + cal.STEP_TOL_MM):
         autofarm.refuse_forward_with_plate()
-    if op == "grab" and point["id"] == "lift":
-        text = start_checks.grab_problem(g, control._rack_config(), op, w["rack"], w["slot"])
+    # Schon vor dem Vorfahren: Unter der Platte steckt der Greifer bereits bei „front“ und „in“.
+    if op == "grab" and point["id"] in ("front", "in", "lift"):
+        text = start_checks.grab_problem(g, control._rack_config(), op, w["rack"], w["slot"], removable=set())
         if text:
             raise HTTPException(409, text)
     # Beim Ablegen ist die Platte erst nach dem Herausfahren vom Greifer. Der letzte Schritt

@@ -2912,4 +2912,5 @@ export default {
   "Arm übernommen. Greifer, Druckbett und Regal prüfen und oben bestätigen.": "Arm overgenomen. Controleer grijper, printbed en rek en bevestig bovenaan.",
   "Danach darf nur dieses Printloom den Arm bewegen. Das gilt erst, wenn beide Printloom diese Version haben. Vorher nachsehen: Der Arm steht still.": "Daarna mag alleen deze Printloom de arm bewegen. Dit geldt pas als beide Printlooms deze versie hebben. Kijk eerst: de arm staat stil.",
   "Ein anderes Printloom hat den Arm bewegt": "Een andere Printloom heeft de arm bewogen",
+  "Das genannte Fach räumen und im Regal auf leer stellen, dann fortsetzen. Oder den Druck herausnehmen und bestätigen.": "Maak het genoemde vak leeg en zet het in het rek op leeg, hervat dan. Of haal de print eruit en bevestig.",
 }

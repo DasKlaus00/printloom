@@ -2912,4 +2912,5 @@ export default {
   "Arm übernommen. Greifer, Druckbett und Regal prüfen und oben bestätigen.": "已接管机械臂。请检查夹爪、打印床和料架，并在顶部确认。",
   "Danach darf nur dieses Printloom den Arm bewegen. Das gilt erst, wenn beide Printloom diese Version haben. Vorher nachsehen: Der Arm steht still.": "之后只有本 Printloom 可以移动机械臂。只有当两个 Printloom 都升级到此版本后才生效。请先确认：机械臂已静止。",
   "Ein anderes Printloom hat den Arm bewegt": "另一个 Printloom 移动过机械臂",
+  "Das genannte Fach räumen und im Regal auf leer stellen, dann fortsetzen. Oder den Druck herausnehmen und bestätigen.": "请清空所示格位并在货架中将其设为空，然后继续。或者取出打印件并确认。",
 }

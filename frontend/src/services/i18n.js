@@ -3275,6 +3275,7 @@ const EN_STRINGS = {
   "Arm übernommen. Greifer, Druckbett und Regal prüfen und oben bestätigen.": "Arm taken over. Check the gripper, print bed and rack and confirm at the top.",
   "Danach darf nur dieses Printloom den Arm bewegen. Das gilt erst, wenn beide Printloom diese Version haben. Vorher nachsehen: Der Arm steht still.": "Afterwards only this Printloom may move the arm. This only holds once both Printlooms run this version. Check first: the arm is standing still.",
   "Ein anderes Printloom hat den Arm bewegt": "Another Printloom has moved the arm",
+  "Das genannte Fach räumen und im Regal auf leer stellen, dann fortsetzen. Oder den Druck herausnehmen und bestätigen.": "Clear the slot named here and set it to empty in the rack, then resume. Or take the print out and confirm.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

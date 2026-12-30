@@ -1282,6 +1282,7 @@ def _refuse_ai(what: str, magazin: bool = True, bett_offen: bool = False) -> Non
     cls = help_["class"] if help_ else _farm.get("error_class")
     if magazin and cls == "magazine_empty" and _magazine_count() <= 0:
         raise HTTPException(409, f"{what} abgelehnt: " + (
+            _tight_top() or
             "Die übrigen leeren Platten liegen dicht über einem Druck oder belegten Fach, der Arm kommt nicht heran"
             if _rack_logic.compact_tight(_planned(_rack_data())) else "Es sind noch keine leeren Platten eingetragen"))
     if cls == "bed_unknown" and bett_offen and not _farm.get("running"):
@@ -2824,6 +2825,17 @@ async def _require_plate(op: Optional[str]) -> None:
     _check_restart()
 
 
+def _tight_top() -> Optional[str]:
+    """Kommt der Arm an die restlichen leeren Platten nur deshalb nicht, weil sie angehoben oben
+    anstießen? → Meldung dazu, sonst None (dann ist etwas darunter im Weg)."""
+    data = _planned(_rack_data())
+    tight = _rack_logic.compact_tight(data)
+    if not tight or any(_rack_logic.compact_grip_problem(_rack_logic.rack_cfg(data, r), r, s, set()) != "top"
+                        for r, s in tight):
+        return None
+    return store_room.grip_text("{}-{}".format(*max(tight)), "top")
+
+
 def _note_plates_removed(holding_before, bed_before) -> None:
     """Der Nutzer hat während der Pause Platten als entnommen bestätigt. War der Job
     noch nicht gedruckt, beginnt er neu statt mit dem nächsten Schritt weiterzumachen."""
@@ -2844,6 +2856,7 @@ def _note_plates_removed(holding_before, bed_before) -> None:
 async def _wait_for_plates(with_mag: bool) -> None:
     """Farm pausieren, bis jemand fortsetzt. Ob jetzt Platten da sind, prüft der Aufrufer."""
     _halt("magazine_empty",
+          _tight_top() or
           "Die übrigen leeren Platten liegen dicht über einem Druck oder einem belegten Fach, der Greifer "
           "passt nicht darunter — das Fach räumen oder leere Platten nachlegen, dann fortsetzen"
           if _rack_logic.compact_tight(_planned(_rack_data())) else
@@ -2894,12 +2907,17 @@ async def _magazine_gate() -> tuple:
             waited = True
             continue
         was_empty = True
-        _log("📦 Die übrigen leeren Platten liegen dicht über einem Druck oder belegten Fach — OTTOeject parkt."
+        oben = _tight_top() if tight else None
+        _log(f"📦 {oben} — OTTOeject parkt." if oben else
+             "📦 Die übrigen leeren Platten liegen dicht über einem Druck oder belegten Fach — OTTOeject parkt."
              if tight else
              "📦 Magazin leer — OTTOeject parkt. Platten auffüllen, Magazin-Zähler setzen, dann fortsetzen."
              if with_mag else
              "📦 Keine leeren Platten mehr in den Fächern — OTTOeject parkt. Platten einlegen, "
-             "die Fächer im Regal-Panel mit ▭ als bestückt markieren, dann fortsetzen.", en="📦 The remaining empty plates sit right above a print or an occupied slot — OTTOeject parks."
+             "die Fächer im Regal-Panel mit ▭ als bestückt markieren, dann fortsetzen.",
+             en="📦 Not enough room above slot 1 to lift the remaining empty plates — OTTOeject parks."
+             if oben else
+             "📦 The remaining empty plates sit right above a print or an occupied slot — OTTOeject parks."
              if tight else
              "📦 Magazine empty — OTTOeject parks. Refill plates, set the magazine counter, then resume."
              if with_mag else
@@ -4946,20 +4964,33 @@ def _move_reservation(job: dict, why: str) -> bool:
     return True
 
 
+def _slot_changed_by_hand(job: dict) -> bool:
+    """Steht im reservierten Fach inzwischen ein Eintrag, den die Farm nicht gemacht hat? Dann
+    kann dort ein von Hand eingelagerter Druck liegen, und erst muss jemand nachsehen."""
+    entry = ((_rack_data() or {}).get("slots") or {}).get(str(job.get("slot") or ""))
+    return bool(entry) and entry.get("status", "free") not in ("free", "ready", "printing")
+
+
 async def _eject_room_gate(job: dict, device) -> None:
     """Vor dem Auswerfen auch schon die Prüfungen fürs Einlagern: Solange die Platte im Drucker
-    liegt, steht der Arm nicht mit ihr da, und die Farm kann noch ein anderes Fach nehmen."""
-    moved = False
+    liegt, steht der Arm nicht mit ihr da, und die Farm kann noch ein anderes Fach nehmen. Von
+    selbst bucht sie nur um, wenn das eigene Fach noch reserviert oder leer ist, sonst erst nach
+    „Fortsetzen“: Ein von Hand eingelagerter Druck bliebe sonst unbemerkt."""
+    moved = looked = False
     while True:
         await _eject_gates(device)
         problem = _reservation_lost(job) or _store_problem(job)
         if not problem:
             return
-        if not moved and _move_reservation(job, problem[0]):
-            moved = True            # einmal je Halt: Die neue Wahl wird gleich noch geprüft
+        if rack_store.holding():        # wie beim Einlager-Tor: erst die Frist abwarten
+            await _await_release()
+            continue
+        if not moved and (looked or not _slot_changed_by_hand(job)) and _move_reservation(job, problem[0]):
+            moved, looked = True, False      # einmal je Halt: Die neue Wahl wird gleich noch geprüft
+            await _saved_gate()
             continue
         await _hold_until_resumed(problem[0], problem[1], cls="slot_blocked")
-        moved = False
+        moved, looked = False, True
         if (_farm.get("bed") or "empty") == "empty":
             raise _TakenByHand("Druck von Hand entnommen — nicht eingelagert")
 
