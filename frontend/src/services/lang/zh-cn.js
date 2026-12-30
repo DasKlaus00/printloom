@@ -2738,4 +2738,10 @@ export default {
   "Ab etwa 140 mm kann ein Druck oben im Drucker anstoßen, wenn der Arm die Platte anhebt. Der Wert ist für den X1C berechnet, nicht gemessen. Miss vorher den freien Platz: leere Platte vom Arm anheben lassen, an der höchsten Stelle von der Platte bis zum tiefsten Teil darüber messen, 10 mm abziehen und hier eintragen. Bleib beim ersten hohen Druck daneben.": "高度约 140 mm 以上的打印件，在机械臂抬起打印板时可能会碰到打印机内部顶部。该数值是针对 X1C 计算得出的，并非实测。请先测量可用空间：让机械臂抬起一块空打印板，在最高位置测量从打印板到其上方最低部件的距离，减去 10 mm 后填入此处。第一次打印较高的模型时请守在旁边。",
   "Schritt {0} referenziert das Druckbett (G28), während der fertige Druck noch darauf steht. So startet die Farm nicht, der Druck würde gegen die Düse fahren. Schieb den Schritt hinter „Auswerfen“ oder lösche ihn.": "步骤 {0} 会在打印完成的模型仍在热床上时让热床回零（G28）。这样农场不会启动，因为模型会撞上喷嘴。请将该步骤移到“弹出”之后或将其删除。",
   "Zyklus, Schritt {0} („{1}“) referenziert das Druckbett (G28), während der fertige Druck noch darauf steht. Der Druck würde gegen die Düse fahren. Im Sequenz-Editor hinter „Auswerfen“ schieben oder löschen": "循环，步骤 {0}（“{1}”）会在打印完成的模型仍在热床上时让热床回零（G28）。模型会撞上喷嘴。请在流程编辑器中将其移到“弹出”之后或删除",
+  "Inzwischen läuft ein Direktdruck, oder im Greifer oder Drucker liegt eine Platte — nachsehen, dann neu starten": "此时有直接打印正在运行，或夹爪或打印机中有打印板——请检查后重新启动",
+  "Fortsetzen abgelehnt: Der Drucker stand schon vor dieser Pause — am Drucker nachsehen und dort oder in Printloom fortsetzen": "拒绝继续：打印机在此次暂停之前就已停止——请检查打印机，并在打印机上或在 Printloom 中继续",
+  "geometry: falsche Form": "geometry：格式错误",
+  "Drucker kennt die Lage des Betts nicht": "打印机不知道热床的位置",
+  "Der Drucker war aus, während der Druck auf dem Bett stand. Es fährt nichts. Den Druck von Hand herausnehmen, dann bestätigen und fortsetzen.": "打印件仍在热床上时打印机曾断电。不会有任何移动。请手动取出打印件，然后确认并继续。",
+  "Der Drucker war aus und weiß nicht mehr, wo sein Bett steht — den Druck von Hand herausnehmen": "打印机曾断电，已不知道热床的位置——请手动取出打印件",
 }

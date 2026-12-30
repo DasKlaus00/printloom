@@ -25,7 +25,7 @@ export const visibleActions = (help) => (help?.actions || []).filter(a => Object
 
 /* Hier ist Fortsetzen selbst die Bestätigung: „trotzdem drucken“ bzw. „nachgesehen,
    die Platte ist weg“ (die Farm bucht danach leer). */
-const RESUME_CONFIRMS = ['crash_risk', 'gripper_unknown', 'gripper_full', 'gripper_empty', 'bed_unknown', 'move_timeout', 'eject_failed', 'too_tall', 'too_tall_end', 'door_shut']
+const RESUME_CONFIRMS = ['crash_risk', 'gripper_unknown', 'gripper_full', 'gripper_empty', 'bed_unknown', 'move_timeout', 'eject_failed', 'too_tall', 'too_tall_end', 'bed_lost', 'door_shut']
 export const needsHold = (action, cls) =>
   !!FAULT_ACTIONS[action]?.hold || (action === 'resume' && RESUME_CONFIRMS.includes(cls))
 

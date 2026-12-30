@@ -643,9 +643,12 @@ def _book_direct_print(device, name: str = "", height_mm: Optional[float] = None
     if farm.get("running") and farm.get("bambu_id") not in (None, device.id):
         return lambda: None
     vorher, hinweis = autofarm.bed_marks(), farm.get("recovery")
+    anderer = autofarm.adoptable_elsewhere(device.id)      # vor der Buchung: sie löscht den Vermerk
     autofarm.note_bed_print(device, name, height_mm, direct=True)
     autofarm._set_bed("printing")
     farm["recovery"] = autofarm._load_recovery()
+    if anderer:
+        farm["_adopt_marks"], farm["recovery"] = anderer, hinweis
     if not autofarm._persist_state():
         # Nach einem Neustart wüsste niemand mehr vom Druck auf dem Bett.
         autofarm.restore_bed(vorher)
@@ -658,7 +661,7 @@ def _book_direct_print(device, name: str = "", height_mm: Optional[float] = None
         if autofarm.bed_changes() != stand:
             return          # inzwischen neu gebucht, z. B. ein Druck auf dem anderen Drucker
         autofarm.restore_bed(vorher)
-        farm["recovery"] = autofarm._load_recovery()
+        farm["recovery"] = hinweis if anderer else autofarm._load_recovery()
     return undo
 
 

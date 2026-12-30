@@ -35,7 +35,7 @@ def _job(**kw):
 @pytest.fixture
 def druck(monkeypatch, tmp_path):
     """_wait_print gegen eine Folge von Reports; Senden und Druckerbefehle mitgeschrieben."""
-    lage = {"reports": [], "gesendet": [], "befehle": []}
+    lage = {"reports": [], "gesendet": [], "befehle": [], "filament": 0}
 
     def last_status(device):
         if len(lage["reports"]) > 1:
@@ -44,6 +44,9 @@ def druck(monkeypatch, tmp_path):
 
     async def do_send(job, device, use_ams):
         lage["gesendet"].append(job["id"])
+
+    async def filament(*a):
+        lage["filament"] += 1
 
     async def print_cmd(cmd):
         lage["befehle"].append(cmd)
@@ -59,6 +62,7 @@ def druck(monkeypatch, tmp_path):
     monkeypatch.setattr(af.bambu_manager, "request_pushall", lambda d: True)
     monkeypatch.setattr(af.bambu_manager, "last_status", last_status)
     monkeypatch.setattr(af, "_do_send_file", do_send)
+    monkeypatch.setattr(af, "_ensure_ams_ready", filament)
     monkeypatch.setattr(af, "_send_print_cmd", print_cmd)
     monkeypatch.setattr(af, "capture_snapshot", nichts)
     monkeypatch.setattr(af, "_handle_hms", nichts)
@@ -93,10 +97,10 @@ def test_failed_nach_druckbeginn_wird_nicht_wiederholt(druck):
 
 def test_failed_vor_druckbeginn_wird_einmal_wiederholt(druck):
     # PREPARE gehört dazu: Ohne gesehenen Start kann FAILED noch vom Druck davor stammen.
-    druck["reports"] = [_report("PREPARE"), _report("FAILED"), _report("FAILED"), _report("RUNNING", 50, 10),
-                        _report("FINISH", 100)]
+    druck["reports"] = [_report("PREPARE"), _report("FAILED"), _report("FAILED"), _report("PREPARE"),
+                        _report("RUNNING", 50, 10), _report("FINISH", 100)]
     _warte(druck)
-    assert druck["gesendet"] == [7]
+    assert druck["gesendet"] == [7] and druck["filament"] == 1
     assert af._farm["bed"] == "printed"
 
 

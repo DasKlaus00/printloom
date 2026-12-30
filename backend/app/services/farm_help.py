@@ -96,6 +96,11 @@ CLASSES = {
         "nehmen, dann bestätigen und fortsetzen.",
         # Kein „Fortsetzen“: Solange der Druck auf dem Bett steht, hielte die Farm nur wieder an.
         ("confirm_bed_empty", "stop")),
+    "bed_lost": (
+        "Drucker kennt die Lage des Betts nicht",
+        "Der Drucker war aus, während der Druck auf dem Bett stand. Es fährt nichts. Den Druck von Hand "
+        "herausnehmen, dann bestätigen und fortsetzen.",
+        ("confirm_bed_empty", "stop")),
     "door_shut": (
         "Tür des Druckers ist zu",
         "Die Tür von Hand öffnen und offen lassen, dann fortsetzen: Der Arm legt gleich eine Platte ein.",
@@ -150,7 +155,7 @@ NOTE_MANUAL = ("Zurücklegen ist hier nicht möglich: Die leere Platte von Hand 
 # Nimmt jemand den Druck von Hand heraus, entfällt der Teil des Zyklus, der die Tür öffnet.
 NOTE_DOOR_OPEN = "Nimmst du den Druck heraus, die Tür des Druckers offen lassen: Der Arm legt dort die nächste Platte ein."
 NOTE_DOOR_CLOSE = "Nimmst du den Druck heraus, die Tür des Druckers wieder schließen: Der Arm öffnet sie selbst."
-BY_HAND = frozenset({"too_tall_end", "print_failed"})
+BY_HAND = frozenset({"too_tall_end", "bed_lost", "print_failed"})
 
 _MOVES = ("confirm_gripper_empty", "confirm_bed_empty", "confirm_both_empty", "return_plate")
 
@@ -159,7 +164,7 @@ def after_confirm(cls: Optional[str], holding: str, bed: str) -> Optional[str]:
     """Ist der Handgriff bestätigt, darf die Karte ihn nicht weiter verlangen."""
     if cls in ("gripper_unknown", "gripper_full") and holding == "none":
         return "confirmed"
-    if cls in ("bed_unknown", "too_tall", "too_tall_end", "print_failed") and bed == "empty":
+    if cls in ("bed_unknown", "too_tall", "too_tall_end", "bed_lost", "print_failed") and bed == "empty":
         return "confirmed"
     return cls
 
