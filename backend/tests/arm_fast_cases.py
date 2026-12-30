@@ -22,7 +22,10 @@ GEOMETRIES = {
 CALLS = [("grab", {"rack": 1, "slot": 1}), ("grab", {"rack": 2, "slot": 3}),
          ("grab_magazine", {"rack": 1}), ("store", {"rack": 2, "slot": 3}),
          ("open_door", {}), ("close_door", {}), ("eject", {}), ("place", {}),
-         ("move_to_printer", {}), ("approach", {"rack": 1, "slot": 2})]
+         ("move_to_printer", {}), ("approach", {"rack": 1, "slot": 2}),
+         # Mit bekanntem Y des leeren Arms (kürzeres Zurückziehen)
+         ("move_to_printer", {"empty_y": 100}), ("approach", {"rack": 1, "slot": 2, "empty_y": 100}),
+         ("approach", {"rack": 1, "slot": 2, "empty_y": 300})]
 
 
 def scripts(extra=None) -> dict:
@@ -32,5 +35,7 @@ def scripts(extra=None) -> dict:
             if op == "grab_magazine" and geom.get("rack_type") == "compact":
                 continue
             key = f"{name} {op} {kw.get('rack', '')}-{kw.get('slot', '')}"
+            if "empty_y" in kw:
+                key += f" y{kw['empty_y']}"
             out[key] = m.build_op({**geom, **(extra or {})}, op, check=False, **kw).split("\n")
     return out

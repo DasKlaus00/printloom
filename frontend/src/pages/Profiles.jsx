@@ -4,6 +4,7 @@ import { apiError } from '../services/apiError'
 import { safeHref } from '../services/safeUrl'
 import { profileService } from '../services/api'
 import { useLanguage } from '../services/i18n'
+import { trNote } from '../services/restoreNotes'
 import { useAutoRefresh } from '../services/useAutoRefresh'
 import HoldButton from '../components/HoldButton'
 
@@ -254,7 +255,8 @@ function Profiles() {
       const applied = Object.entries(r.data.applied).filter(([, v]) => v).map(([k]) => tr(SECTION_LABELS[k] || k))
       const errs = Object.entries(r.data.errors || {}).map(([k, v]) => `${tr(SECTION_LABELS[k] || k)}: ${v}`)
       setMsg(tr('„{0}" angewendet: {1}. Sequenzen werden erst beim nächsten Auto-Farm-Start ausgeführt.', profile.name, applied.join(', ') || '—')
-             + (errs.length ? ' ' + tr('Nicht übernommen: {0}', errs.join('; ')) : ''))
+             + (errs.length ? ' ' + tr('Nicht übernommen: {0}', errs.join('; ')) : '')
+             + (r.data.notes || []).map(n => ` ${trNote(n)}.`).join(''))
       setPreview(null)
     } catch (e) {
       setErr(apiError(e))

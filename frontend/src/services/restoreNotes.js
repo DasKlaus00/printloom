@@ -2,6 +2,14 @@
    Backup aus einer Datei (System) und die tägliche Sicherung (Nightly). */
 import { tr } from './i18n'
 
+/* Hinweise kommen als deutscher Text vom Server, mehrere mit „ · “ verbunden. */
+export function trNote(note) {
+  return String(note).split(' · ').map(part => {
+    const m = part.match(/^Geometrie: (\d+) Fehler laut Prüfung — im Drucker-Tab ansehen$/)
+    return m ? tr('Geometrie: {0} Fehler laut Prüfung — im Drucker-Tab ansehen', m[1]) : tr(part)
+  }).join(' · ')
+}
+
 export function restoreNotes(data) {
   const unmapped = data?.unmapped_printers || []
   // Hinweise des Servers (z. B. „Regal neu angelegt", übersprungene Schritte).
@@ -11,7 +19,7 @@ export function restoreNotes(data) {
   const dropped = Object.entries(data?.secrets_dropped || {}).map(([dev, keys]) => `${dev}: ${keys.join(', ')}`)
   return [
     unmapped.length && tr('Ohne passendes Gerät (Positionen im Drucker-Tab zuordnen): {0}.', unmapped.join(', ')),
-    notes.length && `${notes.join(' · ')}.`,
+    notes.length && `${notes.map(trNote).join(' · ')}.`,
     dropped.length && tr('Zugangsdaten verworfen, weil sich die Adresse geändert hat (neu eingeben): {0}.', dropped.join('; ')),
   ].filter(Boolean)
 }

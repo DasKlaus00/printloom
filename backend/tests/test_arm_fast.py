@@ -758,3 +758,10 @@ def test_fortsetzen_loescht_den_merker_nur_nach_bestaetigtem_neustart(monkeypatc
         assert arm_accel.pending() is not geloescht and arm.is_active
     finally:
         Path(arm_accel.PATH).unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize("fast,gewarnt", [({}, False), ({"door": True}, False), ({"fetch": True}, True)])
+def test_trockenlauf_sagt_wenn_gefahren_anders_werden_kann(monkeypatch, fast, gewarnt):
+    monkeypatch.setattr(af, "_load_farm_geometry", lambda: m.merge_defaults(magnet(**fast)))
+    out = asyncio.run(af.dry_run({"which": "both"}))
+    assert any(w["code"] == "fast_path" for w in out["warnings"]) is gewarnt

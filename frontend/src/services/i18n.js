@@ -3168,10 +3168,8 @@ const EN_STRINGS = {
   "Leere Platte in einem Zug holen": "Fetch an empty plate in one move",
   "Der leere Arm fährt X, Y und Z gemeinsam vor das Fach statt nacheinander; neben einer Druckertür zieht er sich erst von ihr weg. Nicht bei Druckern ohne Gehäuse.": "The empty arm moves X, Y and Z together in front of the slot instead of one after another; next to a printer door it first moves away from it. Not with printers without an enclosure.",
   "Leeren Arm stärker beschleunigen": "Accelerate the empty arm harder",
-  "Nur auf der Fahrt vor das Fach und nur mit sicher leerem Greifer; danach gilt wieder der Wert vom Gerät.": "Only on the way to the slot and only with a gripper that is certainly empty; afterwards the device value applies again.",
   "Beschleunigung in mm/s² (50 bis 1000, Vorschlag 400)": "Acceleration in mm/s² (50 to 1000, suggested 400)",
   "Tür schneller anfahren": "Approach the door faster",
-  "Die Anfahrt zur Tür und das Wegfahren danach laufen mit höherem Vorschub; der Weg an der Tür selbst bleibt gleich.": "The approach to the door and the retreat afterwards use a higher feed rate; the path at the door itself stays the same.",
   "Beschleunigung: nur Werte von 50 bis 1000 mm/s²": "Acceleration: only values from 50 to 1000 mm/s²",
   "Die Beschleunigung des OTTOeject ist noch erhöht und ließ sich nicht zurücksetzen. Keine Fahrt, bis das gelingt: OTTOeject prüfen": "The OTTOeject acceleration is still raised and could not be reset. No move until that works: check the OTTOeject",
   "Der Arm wurde inzwischen von Hand bewegt — es wurde nichts gesendet, bitte noch einmal": "The arm was moved by hand in the meantime — nothing was sent, please try again",
@@ -3190,7 +3188,16 @@ const EN_STRINGS = {
   "zuletzt {0}": "last {0}",
   "Schnitt —": "average —",
   "Schnitt {0} (aus {1})": "average {0} (of {1})",
-  "Nach dem Druckende laufen „Tür öffnen“ und die Bettfahrt auf mindestens Z200 gleichzeitig, wenn zwischen beiden kein Schritt mehr ansteht (mit ⏱ vorgezogene zählen nicht); im Standard-Zyklus liegen Abkühlen und Homen dazwischen. Noch nicht an deiner Anlage getestet.": "After the print ends, \"Open door\" and the bed move to at least Z200 run at the same time if no step is left to run between them (steps moved ahead with ⏱ do not count); in the default cycle, cooling and homing sit in between. Not yet tested on your machine.",
+  "„Bett senken, während die Tür aufgeht“ ist ausgeschaltet — in der Konfiguration einschalten": "“Lower the bed while the door opens” is switched off — switch it on under Configuration",
+  "Schnellere Armfahrten sind ausgeschaltet — auf der Seite Kalibrierung einschalten": "Faster arm moves are switched off — switch them on on the Calibration page",
+  "Geometrie: {0} Fehler laut Prüfung — im Drucker-Tab ansehen": "Geometry: {0} errors according to the check — see the Printer tab",
+  "Nach dem Druckende laufen „Tür öffnen“ und der Schritt „Bambu Position Z“ auf mindestens Z200 gleichzeitig, wenn zwischen beiden kein Schritt mehr ansteht (mit ⏱ vorgezogene zählen nicht); im Standard-Zyklus liegen Abkühlen und Homen dazwischen. Eine Bettfahrt als G-code läuft weiter nacheinander. Noch nicht an deiner Anlage getestet.": "After the print ends, \"Open door\" and the step \"Bambu position Z\" to at least Z200 run at the same time if no step is left to run between them (steps moved ahead with ⏱ do not count); in the default cycle, cooling and homing sit in between. A bed move written as G-code still runs one after the other. Not yet tested on your machine.",
+  "Nur auf der Fahrt vor das Fach und nur mit sicher leerem Greifer; danach gilt wieder der Wert vom Gerät. Wirkt praktisch nur zusammen mit „Leere Platte in einem Zug holen“ und nur mit einem Wert über der Beschleunigung, die am Gerät eingestellt ist.": "Only on the way to the slot and only with a gripper that is certainly empty; afterwards the device value applies again. In practice it only works together with \"Fetch an empty plate in one move\" and only with a value above the acceleration set on the device.",
+  "Schneller sind nur die Fahrt zur Tür beim Öffnen und Schließen und das Wegfahren nach dem Schließen. Die Fahrt auf Türhöhe und alles an der eingehakten Tür bleiben unverändert.": "Only the move to the door when opening and closing and the retreat after closing are faster. The move to door height and everything while hooked into the door stay unchanged.",
+  "Ohne Wert bleibt der Schalter wirkungslos.": "Without a value the switch has no effect.",
+  "Schnellere Armfahrten sind an: Diese Vorschau zeigt den gemessenen Weg. Beim Fahren kann er je nach Lage des Arms abweichen.": "Faster arm moves are on: this preview shows the calibrated path. When driving, it can differ depending on where the arm is.",
+  "Der Merker zur erhöhten Beschleunigung des OTTOeject ist unlesbar. Keine Fahrt: Notaus auslösen und dann „Fortsetzen“, Klipper nimmt beim Neustart wieder den Wert aus seiner Konfiguration": "The note about the raised OTTOeject acceleration is unreadable. No move: trigger the emergency stop and then \"Resume\"; on restart Klipper takes the value from its configuration again",
+  "Der Arm fährt noch — gleich noch einmal. Die neue Fahrt wurde nicht gesendet": "The arm is still moving — try again in a moment. The new move was not sent",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

@@ -26,9 +26,9 @@ const SWITCHES = [
   { key: 'fetch', title: 'Leere Platte in einem Zug holen',
     text: 'Der leere Arm fährt X, Y und Z gemeinsam vor das Fach statt nacheinander; neben einer Druckertür zieht er sich erst von ihr weg. Nicht bei Druckern ohne Gehäuse.' },
   { key: 'accel', title: 'Leeren Arm stärker beschleunigen',
-    text: 'Nur auf der Fahrt vor das Fach und nur mit sicher leerem Greifer; danach gilt wieder der Wert vom Gerät.' },
+    text: 'Nur auf der Fahrt vor das Fach und nur mit sicher leerem Greifer; danach gilt wieder der Wert vom Gerät. Wirkt praktisch nur zusammen mit „Leere Platte in einem Zug holen“ und nur mit einem Wert über der Beschleunigung, die am Gerät eingestellt ist.' },
   { key: 'door', title: 'Tür schneller anfahren',
-    text: 'Die Anfahrt zur Tür und das Wegfahren danach laufen mit höherem Vorschub; der Weg an der Tür selbst bleibt gleich.' },
+    text: 'Schneller sind nur die Fahrt zur Tür beim Öffnen und Schließen und das Wegfahren nach dem Schließen. Die Fahrt auf Türhöhe und alles an der eingehakten Tür bleiben unverändert.' },
 ]
 
 export default function FastArm() {
@@ -101,6 +101,9 @@ export default function FastArm() {
                   disabled={busy} onChange={e => setValue(e.target.value)} onBlur={saveValue}
                   onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} />
               </label>
+            )}
+            {s.key === 'accel' && on && geom.fast?.accel_value == null && (
+              <p className="text-[13px] text-amber-300" role="status">{tr('Ohne Wert bleibt der Schalter wirkungslos.')}</p>
             )}
           </div>
         )

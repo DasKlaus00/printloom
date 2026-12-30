@@ -1231,7 +1231,8 @@ async def preview_ottoeject_op(request: dict):
                                   printer=printer)
     except ValueError as e:
         raise HTTPException(400, str(e))
-    # Vorschau zeigt exakt das, was gesendet würde (inkl. gespiegelter RACK=-Nummern).
+    # Mit gespiegelten RACK=-Nummern wie beim Senden. Die Lage des Arms fließt hier nicht ein:
+    # Mit schnelleren Armfahrten kann die gesendete Anfahrt von dieser abweichen.
     # Geprüft wird der eben gebaute G-code (das Spiegeln ändert nur RACK=-Nummern,
     # keine Koordinaten) — kein zweiter Aufbau nötig.
     return {"success": True, "op": op, "script": _mirror_for_device(script),

@@ -8745,6 +8745,12 @@ async def dry_run(payload: Optional[dict] = None):
             "no_plates", "warning",
             "Keine leeren Platten gemeldet — der Griff würde ins Magazin-Gate laufen "
             "(parken + pausieren)."))
+    # Die Vorschau kennt die Lage des Arms nicht und baut darum immer den gemessenen Weg.
+    if _motion.reads_arm_strictly(geom):
+        warnings.append(_geometry_check.problem(
+            "fast_path", "warning",
+            "Schnellere Armfahrten sind an: Diese Vorschau zeigt den gemessenen Weg. Beim Fahren "
+            "kann er je nach Lage des Arms abweichen."))
     if not steps:
         warnings.append(_geometry_check.problem(
             "no_steps", "warning", "Keine aktiven Schritte in der Sequenz."))
