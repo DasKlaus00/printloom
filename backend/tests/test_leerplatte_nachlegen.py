@@ -94,7 +94,10 @@ def test_original_ohne_magazin_zaehlt_statt_zu_markieren():
     lege(druck(original(0), "1-1", 30.0))
     a = entnommen("1-1").json()
     assert not fach("1-1")["empty_plate"]
-    assert (a["plates_open"], a["plate_target"]) == (1, "1-1")
+    # Bis zum Ende der Frist ist 1-1 für die Farm noch belegt, das Zielfach deshalb ein anderes.
+    assert (a["plates_open"], a["plate_target"]) == (1, "1-2")
+    rm._undo.clear()
+    assert regal_get()["plate_target"] == "1-1"
 
 
 def test_alte_daten_haben_keine_offenen_platten():

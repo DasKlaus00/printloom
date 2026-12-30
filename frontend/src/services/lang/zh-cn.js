@@ -2806,8 +2806,6 @@ export default {
   "Fach {0}: Entnahme rückgängig machen": "格位 {0}：撤销取出",
   "Fach {0}: Dort liegt kein fertiger Druck — nichts zu entnehmen": "格位 {0}：里面没有已完成的打印件，无可取出",
   "Der Arm lagert gerade in Fach {0} ein — erst danach entnehmen": "机械臂正在向格位 {0} 入库，请在完成后再取出",
-  "Rückgängig geht nur kurz nach der Entnahme. Liegt der Druck noch im Fach, markiere das Fach als belegt.": "撤销只能在取出后的短时间内进行。如果打印件仍在格位中，请将该格位标记为占用。",
-  "Fach {0} oder ein Fach daneben hat sich inzwischen geändert — nichts zurückgenommen. Nachsehen und bei Bedarf als belegt markieren.": "格位 {0} 或相邻格位已发生变化，未撤销任何内容。请检查，如有需要请标记为占用。",
   "Liegt drin": "已放入",
   "Nicht einlegen": "不放入",
   "Leere Platten nachlegen": "补放空板",
@@ -2883,4 +2881,6 @@ export default {
   "So tief kann der Arm beim Lösen nicht absenken (Fach {0})": "机械臂无法下降到释放所需的深度（格位 {0}）",
   "Fach {0} darunter reicht zu weit herauf, der Greifer käme beim Lösen in Fach {1} dagegen": "下方格位 {0} 的物体过高，夹爪在格位 {1} 释放时会碰到它",
   "Was in Fach {0} liegt, hat keine bekannte Höhe — nicht in Fach {1} gelegt": "格位 {0} 中的物体高度未知——未放入格位 {1}",
+  "Rückgängig geht nur kurz nach der Entnahme. Liegt der Druck noch im Fach: Zeigt das Regal es als frei, markiere es als belegt, sonst pausiere die Farm und nimm ihn heraus.": "撤销只能在取出后的短时间内进行。如果打印件仍在格位中：若料架显示该格位为空，请将其标记为占用；否则请暂停农场并取出打印件。",
+  "Der Regal-Aufbau wurde inzwischen geändert, nichts zurückgenommen. Liegt der Druck noch im Regal, markiere nach Ablauf das Fach als belegt, in dem er jetzt liegt.": "料架结构已在此期间更改，未撤销任何内容。如果打印件仍在料架中，请在时限结束后将它现在所在的格位标记为占用。",
 }

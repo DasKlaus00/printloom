@@ -13,10 +13,12 @@ eine Sperre (`edit()`), und alle sehen dieselbe, normalisierte Fassung.
 """
 from __future__ import annotations
 
+import copy
 import logging
 import math
 import os
 import threading
+import time
 from contextlib import contextmanager
 
 from app.paths import db_path
@@ -42,6 +44,110 @@ _lock = threading.RLock()
 
 
 EMPTY = ("free", "ready", rack_logic.OFF)        # hier liegt nichts
+
+
+PLATE_PRESENT = ("done", "printing", "occupied")   # hier liegt physisch eine Platte
+
+# ── Frist nach „Entnommen“ ───────────────────────────────────────────────────
+# Solange „Rückgängig“ gilt, bleibt der Eintrag des Fachs unverändert und trägt nur die Marke
+# TAKEN. So sehen ALLE, die eine Fahrt planen, das Fach samt Druckhöhe weiter als belegt, ohne
+# selbst danach zu fragen. War das Halten ein Versehen, ist noch nichts dorthin unterwegs.
+TAKEN = "taken"
+# Kennung → Ablauf (time.monotonic). Nur im Speicher: Nach einem Neustart gilt die Entnahme,
+# und es gibt kein Rückgängig mehr.
+HOLDS: dict = {}
+
+
+def holding() -> bool:
+    """Läuft noch eine Frist? Die Farm wartet sie ab, statt deswegen anzuhalten."""
+    now = time.monotonic()
+    return any(until > now for until in list(HOLDS.values()))
+
+
+def refill_one(data: dict, slot_id: str):
+    """Eine aus dem Regal genommene Platte wandert oben ins Magazin ihres Regals.
+    AUFRUFEN, NACHDEM das Fach auf frei steht. Gedeckelt auf den Sollwert dieses
+    Magazins minus der noch im Regal liegenden Platten — der Bestand kann nie über
+    die „Ursprungszahl" steigen."""
+    try:
+        rack = int(str(slot_id).split("-")[0])
+    except ValueError:
+        rack = 1
+    counts = data.get("magazine_counts") or []
+    idx = rack - 1
+    if not (0 <= idx < len(counts)):
+        return
+    defs = data.get("magazine_defaults") or []
+    default = int(defs[idx]) if idx < len(defs) else DEFAULT_MAGAZINE_DEFAULT
+    occupied = sum(1 for k, s in (data.get("slots") or {}).items()
+                   if k.split("-")[0] == str(rack) and s.get("status") in PLATE_PRESENT)
+    counts[idx] = min(max(0, default - occupied), int(counts[idx]) + 1)
+
+
+def shape(data: dict, rack: int) -> list:
+    """Woran die Fach-Nummern und das Magazin eines Regals hängen. Ändert sich das, meint
+    dieselbe Nummer nicht mehr denselben Platz (Kompakt zählt von oben, Original von unten)."""
+    view = rack_logic.rack_cfg(data, rack)
+    return [int(data["num_racks"]), rack_logic.is_compact(view), rack_logic.slots_of(data, rack),
+            float(rack_logic.slot_height_of(data, rack)), rack_logic.magazine_slot_of(view)]
+
+
+def same_shape(data: dict, key: str, mark: dict) -> bool:
+    return mark.get("shape") == shape(data, int(key.split("-")[0]))
+
+
+def _finish_taken(data: dict, key: str) -> None:
+    """Die vorgemerkte Entnahme buchen: Fach leer, mit Magazin die Platte gutschreiben."""
+    slot = data["slots"][key]
+    mark = slot.pop(TAKEN, None)
+    slot.update(status="free", file_id=None, file_name=None, object_height_mm=None, note="",
+                empty_plate=False)
+    # Nach einem Umbau zählt niemand mehr mit: lieber eine Platte zu wenig als eine erfundene.
+    if isinstance(mark, dict) and mark.get("magazine") and same_shape(data, key, mark):
+        refill_one(data, key)
+
+
+def _marked(data: dict) -> list:
+    return [k for k, s in (data.get("slots") or {}).items() if isinstance(s, dict) and TAKEN in s]
+
+
+def release_expired(data: dict) -> None:
+    """Abgelaufene Fristen buchen. Die EINE Stelle, die über Ablauf entscheidet: Freigabe für
+    die Farm und „zu spät für Rückgängig“ fallen so immer zusammen."""
+    now = time.monotonic()
+    for key in _marked(data):
+        mark = data["slots"][key][TAKEN]
+        token = mark.get("token") if isinstance(mark, dict) else None
+        if HOLDS.get(token, now) <= now:
+            _finish_taken(data, key)
+
+
+def settle(data: dict, key: str) -> None:
+    """Jemand bucht dieses Fach neu: Die Entnahme gilt ab sofort, kein Rückgängig mehr."""
+    slot = (data.get("slots") or {}).get(key)
+    if isinstance(slot, dict) and TAKEN in slot:
+        mark = slot[TAKEN]
+        _finish_taken(data, key)
+        if isinstance(mark, dict):
+            HOLDS.pop(mark.get("token"), None)
+
+
+def booked(data: dict) -> dict:
+    """Das Regal, wie der Mensch es sieht: Entnommenes ist schon frei. Nur zum Anzeigen,
+    nie für eine Fahrt und nie zum Speichern."""
+    shown = copy.deepcopy(data)
+    for key in _marked(shown):
+        _finish_taken(shown, key)
+    return shown
+
+
+def forget_magazine_credit(data: dict, rack: int = None) -> None:
+    """Der Magazin-Bestand wird von Hand gezählt: Die entnommene Platte ist darin schon
+    enthalten, sonst zählte sie nach der Frist doppelt."""
+    for key in _marked(data):
+        mark = data["slots"][key][TAKEN]
+        if isinstance(mark, dict) and (rack is None or key.split("-")[0] == str(rack)):
+            mark["magazine"] = False
 
 
 def default_slot() -> dict:
@@ -164,6 +270,9 @@ def _normalize(data: dict, ghosts: list = None) -> bool:
     no_plates_without_magazine(data)
     if _migrate_empty_plates(data):
         changed = True
+    # Kein `changed`: Lesen schreibt nicht. Die Marke bleibt in der Datei, bis ohnehin
+    # gespeichert wird, und wird bis dahin bei jedem Lesen gleich gebucht.
+    release_expired(data)
     return changed
 
 
@@ -442,6 +551,7 @@ def set_magazine_count(data: dict, rack: int, count) -> list:
     except (ValueError, OverflowError):
         raise ValueError(f"count: keine Zahl ({count!r})")
     data["magazine_counts"][rack - 1] = n
+    forget_magazine_credit(data, rack)
     return data["magazine_counts"]
 
 
@@ -545,6 +655,8 @@ def apply_config(data: dict, body: dict) -> dict:
         data["magazine_counts"] = _counts(body["magazine_counts"], "magazine_counts")
     if body.get("reset_counts") is True:
         data["magazine_counts"] = list(data.get("magazine_defaults") or [])
+    if isinstance(body.get("magazine_counts"), list) or body.get("reset_counts") is True:
+        forget_magazine_credit(data)
 
     nr = int(data.get("num_racks", DEFAULT_NUM_RACKS))
     spr = int(data.get("slots_per_rack", DEFAULT_SLOTS_PER_RACK))
@@ -660,6 +772,7 @@ def update_slot(slot: str, status: str, file_name: str = None,
         s = data["slots"].get(str(slot))
         if s is None:
             return False
+        settle(data, str(slot))
         s["status"] = status
         if file_name is not None:
             s["file_name"] = file_name

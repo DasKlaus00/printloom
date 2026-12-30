@@ -65,6 +65,7 @@ const Library         = React.lazy(() => import('./pages/Library'))
 import { healthService, systemService, deviceService, printerService } from './services/api'
 import { PageActiveContext } from './services/useAutoRefresh'
 import Toaster from './components/Toaster'
+import { TakenUndoList } from './components/Taken'
 import WhatsNew from './components/WhatsNew'
 import PowerToggle from './components/PowerToggle'
 import EmergencyStop from './components/EmergencyStop'
@@ -502,6 +503,9 @@ function App() {
           {/* Eine Breitenregel für alle Seiten (seit v1.1.69): volle Breite bis 1600 px. */}
           <div className="px-3 py-4 sm:px-6 sm:pt-5 pb-[calc(3.5rem+env(safe-area-inset-bottom))] max-w-[1600px]">
 {PAGES.map(p => page(p.id, PAGE_COMPONENTS[p.id], pageProps[p.id]))}
+            {/* „Entnommen“ gibt es am Regal und auf der Fehlerkarte: Das Rückgängig steht deshalb
+                hier, einmal für jede Seite. */}
+            <TakenUndoList />
           </div>
         </main>
       </div>

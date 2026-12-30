@@ -5,7 +5,7 @@
    Regal nur Anzeige. */
 import React, { useState } from 'react'
 import HoldButton from './HoldButton'
-import { TakenControl, TakenUndoList } from './Taken'
+import { TakenControl } from './Taken'
 import PlateTarget from './PlateTarget'
 import Icon from './Icon'
 import { useLanguage } from '../services/i18n'
@@ -229,7 +229,6 @@ export default function RackBoard({ rackData, jobs, forecast, running, numbers, 
       </div>
       {block && <Details key={sel} block={block} rack={rack} slots={rackData.slots} picked={sel} onClose={() => setSel(null)}
         onClear={onClear} onLock={onLock} onPlate={onPlate} tr={tr} />}
-      {!readOnly && <TakenUndoList />}
       {forecast?.no_slot > 0 && (
         <p className="mt-2 px-2 py-1.5 rounded bg-amber-950 border border-amber-800 text-xs text-amber-300">
           {tr('Für {0} Aufträge ist noch kein Fach frei.', forecast.no_slot)} {tr(whenFull(forecast))}

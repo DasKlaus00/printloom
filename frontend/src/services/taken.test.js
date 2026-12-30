@@ -23,6 +23,9 @@ describe('taken', () => {
     vi.advanceTimersByTime(1)
     expect(events).toEqual(['taken', 'final'])
     expect(takenList()).toEqual([])
+    // Der Server bucht erst nach seiner Netz-Zugabe: dann noch einmal laden.
+    vi.advanceTimersByTime(3500)
+    expect(events).toEqual(['taken', 'final', 'released'])
   })
 
   it('zurückgenommen: kein „final“', async () => {

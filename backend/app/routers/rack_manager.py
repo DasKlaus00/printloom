@@ -8,6 +8,7 @@ import math
 import os
 import secrets
 import time
+from contextlib import contextmanager
 
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -43,8 +44,7 @@ STATUSES = {
     rack_logic.OFF: {"label": "Gesperrt", "color": "gray"},
 }
 
-# In diesen Zuständen liegt physisch eine Platte im Fach.
-_PLATE_PRESENT = ("done", "printing", "occupied")
+_PLATE_PRESENT = rack_store.PLATE_PRESENT
 # „Druckt" ist erst eine Reservierung, die Platte liegt noch im Drucker: Wird das Fach
 # geleert, kommt keine leere Platte zurück. Bis v1.1.97 griff der Arm später ins Leere.
 _PLATE_BACK = ("done", "occupied")
@@ -81,7 +81,11 @@ def _next_plate(data: dict) -> list | None:
 
 @router.get("/")
 def get_all():
-    data = rack_store.load()
+    real = rack_store.load()
+    # Entnommenes zeigt das Regal sofort frei. Was die Farm als Nächstes täte (next_plate,
+    # Zielfach), rechnet dagegen mit dem echten Stand: Dort ist das Fach bis zum Ende der
+    # Frist noch belegt.
+    data = rack_store.booked(real)
     nr, spr = data["num_racks"], data["slots_per_rack"]
     mag_counts, mag_defs = data["magazine_counts"], data["magazine_defaults"]
     # Ohne Magazin zählen die MARKIERTEN Fächer als Bestand (nicht die Zähler) —
@@ -119,9 +123,9 @@ def get_all():
         # Ohne Magazin: welche Fächer halten eine leere Platte (Markierung des Nutzers).
         "empty_plates":       empty_plates,
         # Aus welchem Fach der Arm die nächste holt (None: keine einzeln liegende da)
-        "next_plate":         _next_plate(data),
+        "next_plate":         _next_plate(real),
         # Nach „Entnommen“: wie viele leere Platten noch fehlen und wohin die nächste gehört.
-        **plate_target.view(data),
+        **plate_target.view(real),
         "max_plates":         data.get("max_plates", 4),
         # Bauart (seit v1.1.80) und die Kompakt-Werte; siehe rack_logic „Kompakt-Regal".
         "rack_type":          data.get("rack_type") or "standard",
@@ -261,6 +265,7 @@ def refill_magazine(body: Optional[dict] = None):
         else:
             counts = list(data["magazine_defaults"])
         data["magazine_counts"] = counts
+        rack_store.forget_magazine_credit(data)
         rack_store.no_plates_without_magazine(data)
         counts = data["magazine_counts"]
     return {"success": True, "magazine_counts": counts, "magazine_count": sum(counts)}
@@ -302,26 +307,6 @@ def set_magazine(rack: int, body: dict):
         raise HTTPException(400, str(e))
     return {"success": True, "rack": rack, "magazine_counts": counts,
             "magazine_count": sum(counts)}
-
-
-def _refill_one(data: dict, slot_id: str):
-    """Eine aus dem Regal genommene Platte wandert oben ins Magazin ihres Regals.
-    AUFRUFEN, NACHDEM das Fach auf frei steht. Gedeckelt auf den Sollwert dieses
-    Magazins minus der noch im Regal liegenden Platten — der Bestand kann nie über
-    die „Ursprungszahl" steigen."""
-    try:
-        rack = int(str(slot_id).split("-")[0])
-    except ValueError:
-        rack = 1
-    counts = data.get("magazine_counts") or []
-    idx = rack - 1
-    if not (0 <= idx < len(counts)):
-        return
-    defs = data.get("magazine_defaults") or []
-    default = int(defs[idx]) if idx < len(defs) else rack_store.DEFAULT_MAGAZINE_DEFAULT
-    occupied = sum(1 for k, s in (data.get("slots") or {}).items()
-                   if k.split("-")[0] == str(rack) and s.get("status") in _PLATE_PRESENT)
-    counts[idx] = min(max(0, default - occupied), int(counts[idx]) + 1)
 
 
 # Weit über dem Fahrweg des Arms; alles darüber ist ein Tippfehler.
@@ -369,6 +354,7 @@ def update_slot(slot_id: str, body: dict):
         rack = int(slot_id.split("-")[0])
         if rack_logic.content_of(data, rack) == rack_logic.CONTENT_NONE and body.get("status", "free") != "free":
             raise HTTPException(400, f"An Platz {rack} steht kein Regal")
+        rack_store.settle(data, slot_id)
         slot = data["slots"][slot_id]
         old_status = slot.get("status")
         if body.get("status") == rack_logic.OFF:
@@ -408,6 +394,12 @@ def update_slot(slot_id: str, body: dict):
                          "object_height_mm": None, "note": ""})
             if old_status not in _PLATE_BACK:
                 pass
+            elif no_mag and rack_logic.is_compact(view):
+                # Kompakt-Regal: Druck samt Platte ist heraus. Eine Leerplatte trüge hier
+                # niemand ein, der Arm griffe ins Leere.
+                if "empty_plate" not in body:
+                    slot["empty_plate"] = False
+                    _count_open(data)
             elif no_mag:
                 # Ohne Magazin bleibt die Platte im Regal: Druck abnehmen, dieselbe
                 # Platte zurücklegen — das Fach hält wieder eine LEERE Platte.
@@ -416,7 +408,7 @@ def update_slot(slot_id: str, body: dict):
             elif not mixed:
                 # Bei verschieden gebauten Regalen kann die Platte aus einem anderen Regal
                 # stammen: Den Bestand trägt der Mensch ein, sonst griffe der Arm ins Leere.
-                _refill_one(data, slot_id)
+                rack_store.refill_one(data, slot_id)
         # Leer heißt leer: Bis v1.1.104 blieb beim Entsperren die Druckhöhe stehen und sperrte die
         # leeren Platten darüber.
         if slot.get("status") in rack_store.EMPTY:
@@ -453,7 +445,9 @@ def clear_slots(body: Optional[dict] = None):
         touched_racks = set()
         mixed = rack_logic.is_mixed(data)
         for k in ids:
-            if k not in slots:
+            # Gerade Entnommenes ist für den Menschen schon frei: hier nichts anfassen,
+            # sonst ginge sein Rückgängig verloren.
+            if k not in slots or rack_store.TAKEN in slots[k]:
                 continue
             prev = slots[k].get("status")
             if only is not None and prev != only:
@@ -464,16 +458,13 @@ def clear_slots(body: Optional[dict] = None):
             if prev in _PLATE_BACK:
                 rack = int(k.split("-")[0])
                 view = rack_logic.rack_cfg(data, rack)
-                if rack_logic.magazine_slot_of(view) <= 0 and rack_logic.is_compact(view):
-                    # Kompakt-Regal: Druck samt Platte ist heraus. Eine Leerplatte trüge hier
-                    # niemand ein, der Arm griffe ins Leere.
+                if rack_logic.magazine_slot_of(view) <= 0:
+                    # Wie „Entnommen“: Die Platten sind laut Hinweis wirklich heraus. Eine
+                    # Marke hier schickte den Arm nach einer Platte, die niemand einlegte.
                     slots[k]["empty_plate"] = False
                     _count_open(data)
-                elif rack_logic.magazine_slot_of(view) <= 0:
-                    # Platte bleibt im Fach, jetzt leer
-                    slots[k]["empty_plate"] = rack_logic.holds_empty_plates(data, rack)
                 elif not mixed:              # sonst wie in update_slot: keine Gutschrift
-                    _refill_one(data, k)
+                    rack_store.refill_one(data, k)
                     touched_racks.add(k.split("-")[0])
         # Ist ein Regal nach dem Entnehmen KOMPLETT leer, steht sein Magazin exakt auf
         # der Sollzahl — „alle entnehmen" landet so verlässlich wieder dort.
@@ -491,9 +482,20 @@ def clear_slots(body: Optional[dict] = None):
 # ── Entnommen, Rückgängig, leere Platte nachlegen ────────────────────────────
 TAKEN_UNDO_S = 10
 _UNDO_GRACE_S = 3               # Netzweg und Uhr der Oberfläche
-_undo: dict = {}                # Kennung → Stand vor der Entnahme; nach einem Neustart verfallen
+_undo = rack_store.HOLDS        # Kennung → Ablauf der Frist
 _ARM_MOVING = "Der OTTOeject fährt gerade — einen Moment warten"
-_UNDO_TOO_LATE = "Rückgängig geht nur kurz nach der Entnahme. Liegt der Druck noch im Fach, markiere das Fach als belegt."
+_UNDO_TOO_LATE = "Rückgängig geht nur kurz nach der Entnahme. Liegt der Druck noch im Fach: Zeigt das Regal es als frei, markiere es als belegt, sonst pausiere die Farm und nimm ihn heraus."
+_UNDO_REBUILT = "Der Regal-Aufbau wurde inzwischen geändert, nichts zurückgenommen. Liegt der Druck noch im Regal, markiere nach Ablauf das Fach als belegt, in dem er jetzt liegt."
+
+
+@contextmanager
+def _saved_or_507():
+    """Wie rack_store.edit(), aber ein voller Datenträger wird als solcher gemeldet."""
+    try:
+        with rack_store.edit() as data:
+            yield data
+    except OSError as e:
+        raise HTTPException(507, f"Regal konnte nicht gespeichert werden ({e})")
 
 
 def _count_open(data: dict) -> int:
@@ -503,78 +505,58 @@ def _count_open(data: dict) -> int:
     return data["plates_open"] - before
 
 
-def _around(data: dict, slot_id: str, height_mm) -> list:
-    """Das Fach und seine Nachbarn: alles, wohin der Druck ragt, dazu je eins darüber und darunter."""
-    rack = slot_id.split("-")[0]
-    nums = [int(k.split("-")[1]) for k in (slot_id, *forecast.covers(data, slot_id, height_mm))]
-    keys = (f"{rack}-{n}" for n in range(min(nums) - 1, max(nums) + 2))
-    return [k for k in keys if k in data["slots"]]
-
-
-def _reserved_in(data: dict, rack: str) -> list:
-    return sorted(k for k, s in data["slots"].items()
-                  if k.split("-")[0] == rack and s.get("status") == "printing")
-
-
 @router.post("/slots/{slot_id}/taken")
 def slot_taken(slot_id: str):
     """„Entnommen“: Der fertige Druck ist samt Platte aus dem Fach. Ohne Magazin wird KEINE leere
-    Platte eingetragen, nur gezählt, dass eine fehlt (POST /plates/placed). Die Antwort trägt
-    die Kennung zum Zurücknehmen."""
+    Platte eingetragen, nur gezählt, dass eine fehlt (POST /plates/placed). Für die Farm bleibt
+    das Fach bis zum Ende der Frist belegt (rack_store.TAKEN). Die Antwort trägt die Kennung
+    zum Zurücknehmen."""
     from app.routers import autofarm
     _assert_drivable([slot_id])
-    with rack_store.edit() as data:
-        slot = data["slots"].get(slot_id)
-        if slot is None:
-            raise HTTPException(404, f"Slot {slot_id} nicht gefunden")
-        if autofarm._farm.get("_storing") == slot_id:
-            raise HTTPException(409, f"Der Arm lagert gerade in Fach {slot_id} ein — erst danach entnehmen")
-        if slot.get("status") not in _PLATE_BACK:
-            raise HTTPException(409, f"Fach {slot_id}: Dort liegt kein fertiger Druck — nichts zu entnehmen")
-        before = dict(slot)
-        rack = slot_id.split("-")[0]
-        slot.update(status="free", file_id=None, file_name=None, object_height_mm=None, note="",
-                    empty_plate=False)
-        counted, magazine = 0, 0
-        if rack_logic.magazine_slot_of(rack_logic.rack_cfg(data, int(rack))) <= 0:
-            counted = _count_open(data)
-        elif not rack_logic.is_mixed(data):
-            was = list(data["magazine_counts"])
-            _refill_one(data, slot_id)
-            magazine = sum(data["magazine_counts"]) - sum(was)
-        near = _around(data, slot_id, rack_logic.stored_height(before.get("object_height_mm")))
-        entry = {"slot": slot_id, "before": before, "counted": counted, "magazine": magazine,
-                 "near": {k: dict(data["slots"][k]) for k in near}, "reserved": _reserved_in(data, rack),
-                 "until": time.monotonic() + TAKEN_UNDO_S + _UNDO_GRACE_S}
-        rest = plate_target.view(data)
-    for old in [k for k, e in _undo.items() if e["until"] < time.monotonic()]:
-        _undo.pop(old, None)
     token = secrets.token_hex(8)
-    _undo[token] = entry
+    try:
+        with _saved_or_507() as data:
+            slot = data["slots"].get(slot_id)
+            if slot is None:
+                raise HTTPException(404, f"Slot {slot_id} nicht gefunden")
+            if autofarm._farm.get("_storing") == slot_id:
+                raise HTTPException(409, f"Der Arm lagert gerade in Fach {slot_id} ein — erst danach entnehmen")
+            if slot.get("status") not in _PLATE_BACK or rack_store.TAKEN in slot:
+                raise HTTPException(409, f"Fach {slot_id}: Dort liegt kein fertiger Druck — nichts zu entnehmen")
+            view = rack_logic.rack_cfg(data, int(slot_id.split("-")[0]))
+            no_mag = rack_logic.magazine_slot_of(view) <= 0
+            counted = _count_open(data) if no_mag else 0
+            now = time.monotonic()
+            for old in [k for k, until in _undo.items() if until <= now]:
+                _undo.pop(old, None)
+            # Vor dem Speichern: Wer danach liest, muss die Frist schon kennen.
+            _undo[token] = now + TAKEN_UNDO_S + _UNDO_GRACE_S
+            slot[rack_store.TAKEN] = {"token": token, "counted": counted,
+                                      "magazine": not no_mag and not rack_logic.is_mixed(data),
+                                      "shape": rack_store.shape(data, int(slot_id.split("-")[0]))}
+            rest = plate_target.view(data)
+    except HTTPException:
+        _undo.pop(token, None)       # nicht gespeichert heißt: nichts entnommen, keine Frist
+        raise
     return {"success": True, "slot": slot_id, "undo": {"token": token, "seconds": TAKEN_UNDO_S}, **rest}
 
 
 @router.post("/slots/{slot_id}/taken/undo")
 def slot_taken_undo(slot_id: str, body: dict):
-    """Entnahme zurücknehmen, solange sich am Fach und seinen Nachbarn nichts geändert hat."""
+    """Entnahme zurücknehmen, solange die Frist läuft. Bis dahin hat niemand mit einem freien
+    Fach gerechnet, es ist also nur die Marke zu entfernen."""
     token = str((body or {}).get("token") or "")
-    entry = _undo.get(token)
-    if not entry or entry["slot"] != slot_id or entry["until"] < time.monotonic():
-        raise HTTPException(409, _UNDO_TOO_LATE)
-    with rack_store.edit() as data:
-        slots = data["slots"]
-        # Auch eine neue Reservierung anderswo im Regal: Sie rechnete mit diesem Fach als frei.
-        if (any(slots.get(k) != v for k, v in entry["near"].items())
-                or _reserved_in(data, slot_id.split("-")[0]) != entry["reserved"]):
-            raise HTTPException(409, f"Fach {slot_id} oder ein Fach daneben hat sich inzwischen geändert — "
-                                     "nichts zurückgenommen. Nachsehen und bei Bedarf als belegt markieren.")
-        slots[slot_id] = entry["before"]
-        if entry["counted"]:
-            data["plates_open"] = max(0, plate_target.open_count(data) - entry["counted"])
-        if entry["magazine"]:
-            # Im Zweifel zu wenig: Dann fragt die Farm nach, statt ins Leere zu greifen.
-            idx = int(slot_id.split("-")[0]) - 1
-            data["magazine_counts"][idx] = max(0, data["magazine_counts"][idx] - entry["magazine"])
+    with _saved_or_507() as data:
+        slot = data["slots"].get(slot_id) or {}
+        mark = slot.get(rack_store.TAKEN)
+        # Abgelaufene Fristen hat das Laden eben gebucht, dann fehlt die Marke.
+        if not mark or mark.get("token") != token or slot.get("status") not in _PLATE_BACK:
+            raise HTTPException(409, _UNDO_TOO_LATE)
+        if not rack_store.same_shape(data, slot_id, mark):
+            raise HTTPException(409, _UNDO_REBUILT)        # die Frist läuft weiter
+        del slot[rack_store.TAKEN]
+        if mark.get("counted"):
+            data["plates_open"] = max(0, plate_target.open_count(data) - mark["counted"])
     _undo.pop(token, None)
     return {"success": True, "slot": slot_id}
 

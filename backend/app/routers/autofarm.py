@@ -1619,6 +1619,13 @@ async def _bed_to_handover(job: dict, device: Device) -> None:
         await _printer_gate(device, "Platte einlegen", need_bed_empty=True)
 
 
+async def _await_release() -> None:
+    """Gerade entnommen: Die wenigen Sekunden, in denen das noch zurückgenommen werden kann,
+    abwarten, bevor die Farm deswegen anhält oder einen Job zurückstellt."""
+    while rack_store.holding() and not _farm.get("stopping"):
+        await asyncio.sleep(0.5)
+
+
 async def _assign_slot_while_printing(job: dict, height_mm: float) -> bool:
     """Fach schon im Druck reservieren. Ist er zu hoch, wird erst am Druckende angehalten:
     Vorher gibt es nichts, was jemand herausnehmen könnte. → False: noch kein Fach frei,
@@ -1666,6 +1673,12 @@ async def _assign_slot_for_height(job: dict, height_mm: float, wait: bool = True
             _log(f"🛑 {e} — Farm pausiert (Regal im Rack Manager prüfen)", en=f'🛑 "{e}" — farm paused (check the rack in the Rack Manager)')
             _halt("file_broken", f"{e} — Regal prüfen, dann fortsetzen", pause=True)
             await _wait_while_paused()
+            continue
+        if new_slot is None and rack_store.holding():
+            # Das eben Entnommene ist gleich frei: weder Halt noch Strategie.
+            if not wait:
+                return False
+            await _await_release()
             continue
         if new_slot is None:
             # Solange der Druck läuft, entscheidet die Strategie noch nichts: Bis zum Druckende
@@ -2627,6 +2640,7 @@ async def _gripper_gate(what: str) -> None:
 async def _eject_gates(device) -> None:
     """Vor dem Auswerfen. Nimmt jemand den Druck während der Pause heraus und bestätigt das,
     gibt es nichts mehr auszuwerfen: sonst buchte die Farm ein leeres Fach als fertig."""
+    await _await_release()
     before = _farm.get("bed") or "empty"
     await _printer_gate(device, "Auswerfen")
     await _gripper_gate("Auswerfen")
@@ -2709,6 +2723,9 @@ async def _magazine_gate() -> tuple:
                 homed = True
                 continue
             return _stack_vars(data)
+        if rack_store.holding():        # die Platte (oder der Platz darüber) kommt gleich frei
+            await _await_release()
+            continue
         with_mag, tight = _plate_source(data)[2], bool(_rack_logic.compact_tight(data))
         if was_empty:
             # Fortgesetzt, ohne etwas einzutragen: Bis v1.1.102 galt der Job dann als Fehler.
@@ -4723,6 +4740,9 @@ async def _store_gate(job: dict) -> None:
         problem = _store_problem(job)
         if not problem:
             return
+        if rack_store.holding():
+            await _await_release()
+            continue
         await _hold_until_resumed(problem[0], problem[1], cls="slot_blocked")
 
 
@@ -5848,6 +5868,7 @@ async def _defer_reason(job: dict, device: Device, use_ams: bool,
                         return "ams_unmatched", desc
         if _estrat("no_slot") == "defer" and _print_height(job) <= end_limit_mm():
             height = job.get("object_height_mm") or (await _job_height(job))[0]
+            await _await_release()
             data = _rack_data() if height else {}
             if data:
                 if not _rack_logic.storable(height, _planned(data))["ok"]:
@@ -7659,6 +7680,13 @@ def _forecast(jobs: list) -> dict:
     return out
 
 
+def _drop_taken_advice(help_: dict, data: dict) -> None:
+    """Den eben entnommenen Druck nicht noch einmal zum Entnehmen anbieten."""
+    take = help_.get("take")
+    if take and rack_store.TAKEN in (data["slots"].get(take["slot"]) or {}):
+        help_["take"] = None
+
+
 def _forecast_full_help(data: dict, jobs: list, rows: list, limit_mm: float) -> Optional[dict]:
     """Warum der nächste Druck kein Fach bekommt. Nur für den ERSTEN der Warteschlange: Bei
     späteren liegt bis dahin anderes im Regal."""
@@ -7671,6 +7699,7 @@ def _forecast_full_help(data: dict, jobs: list, rows: list, limit_mm: float) -> 
               if job.get("status") == "pending" and j.get("status") == "pending" and not j.get("deferred")
               and _print_height(j) <= limit_mm]
     help_ = store_room.full_help(data, float(job.get("object_height_mm") or 0), set(), others)
+    _drop_taken_advice(help_, data)
     return {**help_, "job": job.get("id")}
 
 
@@ -7685,6 +7714,7 @@ def _full_help() -> Optional[dict]:
             return None
         rack_store._normalize(data)
         help_ = store_room.full_help(_planned(data), wait["height"], _taken_slots(wait["job"]))
+        _drop_taken_advice(help_, data)
     except (storage.BrokenFile, OSError, ValueError, TypeError, KeyError, AttributeError) as e:
         logger.warning(f"Reason for the full rack not readable: {e}")
         return None

@@ -3169,8 +3169,6 @@ const EN_STRINGS = {
   "Fach {0}: Entnahme rückgängig machen": "Slot {0}: undo removal",
   "Fach {0}: Dort liegt kein fertiger Druck — nichts zu entnehmen": "Slot {0}: there is no finished print in it — nothing to remove",
   "Der Arm lagert gerade in Fach {0} ein — erst danach entnehmen": "The arm is storing into slot {0} right now — remove it afterwards",
-  "Rückgängig geht nur kurz nach der Entnahme. Liegt der Druck noch im Fach, markiere das Fach als belegt.": "Undo only works shortly after removing. If the print is still in the slot, mark the slot as occupied.",
-  "Fach {0} oder ein Fach daneben hat sich inzwischen geändert — nichts zurückgenommen. Nachsehen und bei Bedarf als belegt markieren.": "Slot {0} or a slot next to it has changed in the meantime — nothing was undone. Check and mark it as occupied if needed.",
   "Liegt drin": "It is in",
   "Nicht einlegen": "Don't insert",
   "Leere Platten nachlegen": "Refill empty plates",
@@ -3246,6 +3244,8 @@ const EN_STRINGS = {
   "So tief kann der Arm beim Lösen nicht absenken (Fach {0})": "The arm cannot lower that far to release (slot {0})",
   "Fach {0} darunter reicht zu weit herauf, der Greifer käme beim Lösen in Fach {1} dagegen": "Slot {0} below reaches too far up; the gripper would hit it while releasing in slot {1}",
   "Was in Fach {0} liegt, hat keine bekannte Höhe — nicht in Fach {1} gelegt": "What lies in slot {0} has no known height — not put into slot {1}",
+  "Rückgängig geht nur kurz nach der Entnahme. Liegt der Druck noch im Fach: Zeigt das Regal es als frei, markiere es als belegt, sonst pausiere die Farm und nimm ihn heraus.": "Undo only works shortly after removing. If the print is still in the slot: if the rack shows it as empty, mark it as occupied, otherwise pause the farm and take it out.",
+  "Der Regal-Aufbau wurde inzwischen geändert, nichts zurückgenommen. Liegt der Druck noch im Regal, markiere nach Ablauf das Fach als belegt, in dem er jetzt liegt.": "The rack layout has been changed in the meantime, nothing was undone. If the print is still in the rack, then once the countdown has ended mark the slot it is in now as occupied.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

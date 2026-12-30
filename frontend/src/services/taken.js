@@ -14,8 +14,12 @@ export function subscribeTaken(fn) {
   return () => { listeners.delete(fn) }
 }
 
+// Der Server hält das Fach 3 s länger zurück als die Anzeige (Netzweg). Erst danach nennt er
+// Zielfach und nächste Platte ohne die Frist, deshalb wird dann noch einmal geladen.
+const RELEASE_LAG_MS = 3500
+
 /** type: taken | undone | refused (Rückgängig abgelehnt) | final (nicht mehr zurücknehmbar) |
-    placed | skipped (leere Platten).
+    released (der Server hat gebucht) | placed | skipped (leere Platten).
     Die Seiten laden darauf ihr Regal neu. */
 function emit(type, slot) {
   listeners.forEach(fn => fn())
@@ -29,7 +33,11 @@ function drop(entry) {
 }
 
 function arm(entry) {
-  entry.timer = setTimeout(() => { drop(entry); emit('final', entry.slot) }, Math.max(0, entry.until - Date.now()))
+  entry.timer = setTimeout(() => {
+    drop(entry)
+    emit('final', entry.slot)
+    setTimeout(() => emit('released', entry.slot), RELEASE_LAG_MS)
+  }, Math.max(0, entry.until - Date.now()))
 }
 
 export async function takeSlot(slot) {

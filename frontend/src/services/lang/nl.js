@@ -2806,8 +2806,6 @@ export default {
   "Fach {0}: Entnahme rückgängig machen": "Vak {0}: uitname ongedaan maken",
   "Fach {0}: Dort liegt kein fertiger Druck — nichts zu entnehmen": "Vak {0}: er ligt geen voltooide print in — niets uit te nemen",
   "Der Arm lagert gerade in Fach {0} ein — erst danach entnehmen": "De arm legt nu in vak {0} weg — neem het daarna pas uit",
-  "Rückgängig geht nur kurz nach der Entnahme. Liegt der Druck noch im Fach, markiere das Fach als belegt.": "Ongedaan maken kan alleen kort na het uitnemen. Ligt de print nog in het vak, markeer het vak dan als bezet.",
-  "Fach {0} oder ein Fach daneben hat sich inzwischen geändert — nichts zurückgenommen. Nachsehen und bei Bedarf als belegt markieren.": "Vak {0} of een vak ernaast is intussen veranderd — er is niets ongedaan gemaakt. Controleer en markeer het zo nodig als bezet.",
   "Liegt drin": "Ligt erin",
   "Nicht einlegen": "Niet plaatsen",
   "Leere Platten nachlegen": "Lege platen bijleggen",
@@ -2883,4 +2881,6 @@ export default {
   "So tief kann der Arm beim Lösen nicht absenken (Fach {0})": "Zo diep kan de arm niet zakken om los te laten (vak {0})",
   "Fach {0} darunter reicht zu weit herauf, der Greifer käme beim Lösen in Fach {1} dagegen": "Vak {0} eronder komt te ver omhoog, de grijper zou ertegen komen bij het loslaten in vak {1}",
   "Was in Fach {0} liegt, hat keine bekannte Höhe — nicht in Fach {1} gelegt": "Wat in vak {0} ligt, heeft geen bekende hoogte — niet in vak {1} gelegd",
+  "Rückgängig geht nur kurz nach der Entnahme. Liegt der Druck noch im Fach: Zeigt das Regal es als frei, markiere es als belegt, sonst pausiere die Farm und nimm ihn heraus.": "Ongedaan maken kan alleen kort na het uitnemen. Ligt de print nog in het vak: toont het rek het als leeg, markeer het dan als bezet, anders pauzeer de farm en neem de print eruit.",
+  "Der Regal-Aufbau wurde inzwischen geändert, nichts zurückgenommen. Liegt der Druck noch im Regal, markiere nach Ablauf das Fach als belegt, in dem er jetzt liegt.": "De opbouw van het rek is intussen gewijzigd, er is niets ongedaan gemaakt. Ligt de print nog in het rek, markeer dan na afloop het vak waarin hij nu ligt als bezet.",
 }

@@ -161,8 +161,10 @@ def test_alle_entnehmen_ohne_magazin(store):
     rack_store.load()
     rm.clear_slots({"status": "done"})
     data = rack_store.load()
-    assert data["slots"]["1-2"]["empty_plate"] is True
-    assert data["slots"]["2-5"]["empty_plate"] is True
+    # Wie „Entnommen“: keine Platte erfunden, nur gezählt, dass zwei fehlen.
+    assert not data["slots"]["1-2"]["empty_plate"]
+    assert not data["slots"]["2-5"]["empty_plate"]
+    assert data["plates_open"] == 2
 
 
 def test_entnehmen_mit_ausdruecklicher_angabe(store):

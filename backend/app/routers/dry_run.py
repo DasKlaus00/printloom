@@ -47,6 +47,7 @@ def _status() -> dict:
         try:
             # Nur lesen: rack_store.load() würde dabei migrieren und speichern.
             data = storage.read_json_checked(rack_store.SLOTS_PATH, None)
+            rack_store.release_expired(data)        # „Entnommen“, noch nicht zurückgespeichert
             slot = (data.get("slots") or {}).get(run.target) or {}
         except storage.BrokenFile as e:
             logger.warning(f"Dry run: rack not readable: {e}")

@@ -50,8 +50,14 @@ def lege(d):
     return d
 
 
+def gesehen():
+    """Wie der Mensch das Regal sieht. Für die Farm ist Entnommenes bis zum Ende der Frist noch
+    belegt, siehe test_entnommen_frist.py."""
+    return rack_store.booked(rack_store.load())
+
+
 def fach(k):
-    return rack_store.load()["slots"][k]
+    return gesehen()["slots"][k]
 
 
 def entnommen(k):
@@ -94,7 +100,7 @@ def test_mit_magazin_wandert_die_platte_ins_magazin_und_zurueck():
     d["magazine_counts"] = [2]
     lege(druck(d, "1-1", 30.0))
     a = entnommen("1-1").json()
-    assert rack_store.load()["magazine_counts"] == [3]
+    assert gesehen()["magazine_counts"] == [3]
     assert zurueck("1-1", a).status_code == 200
     assert rack_store.load()["magazine_counts"] == [2]
 
@@ -126,20 +132,29 @@ def test_rueckgaengig_nur_kurz(monkeypatch):
     assert fach("1-1")["status"] == "free"
 
 
-@pytest.mark.parametrize("wo, was", [
-    ("1-5", {"status": "printing", "object_height_mm": 24.0}),    # das Fach selbst
-    ("1-4", {"status": "printing", "object_height_mm": 8.0}),     # Nachbar, in den er ragt
-    ("1-6", {"empty_plate": True}),                                # darunter
-    ("1-12", {"status": "printing", "object_height_mm": 24.0}),   # weiter weg: rechnete mit „frei“
-])
-def test_wettlauf_reservierung_zwischen_entnahme_und_rueckgaengig(wo, was):
+def test_neue_buchung_auf_dem_fach_selbst_beendet_das_rueckgaengig():
     lege(druck(kompakt(), "1-5"))
     a = entnommen("1-5").json()
-    with rack_store.edit() as d:
-        d["slots"][wo].update(was)
+    rack_store.update_slot("1-5", "printing", object_height_mm=24.0)
     stand = rack_store.load()["slots"]
     assert zurueck("1-5", a).status_code == 409
     assert rack_store.load()["slots"] == stand
+
+
+@pytest.mark.parametrize("wo, was", [
+    ("1-4", {"status": "locked"}),                                 # Nachbar, in den er ragt
+    ("1-6", {"status": "locked"}),                                 # darunter
+    ("1-12", {"status": "printing", "object_height_mm": 24.0}),   # weiter weg
+])
+def test_buchung_daneben_nimmt_das_rueckgaengig_nicht(wo, was):
+    # Bis zum Ende der Frist rechnet niemand mit einem freien Fach: Es darf immer zurück.
+    lege(druck(kompakt(), "1-5"))
+    vorher = fach("1-5")
+    a = entnommen("1-5").json()
+    with rack_store.edit() as d:
+        d["slots"][wo].update(was)
+    assert zurueck("1-5", a).status_code == 200
+    assert fach("1-5") == vorher and fach(wo)["status"] == was["status"]
 
 
 def test_aenderung_in_einem_anderen_regal_stoert_nicht():

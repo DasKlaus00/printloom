@@ -63,7 +63,7 @@ export function TakenControl({ slot, className = 'btn btn-hold btn-sm min-h-[var
   )
 }
 
-/** Alle noch zurücknehmbaren Entnahmen, unter dem Regal. */
+/** Alle noch zurücknehmbaren Entnahmen, am unteren Rand. Genau einmal eingebaut (App.jsx). */
 export function TakenUndoList() {
   const { tr } = useLanguage()
   const open = useTaken()

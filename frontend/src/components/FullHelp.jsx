@@ -16,7 +16,7 @@ export default function FullHelp({ help, onDone, onSwap, name }) {
   const taken = async () => {
     setBusy(true); setErr('')
     try {
-      await takeSlot(help.take.slot)          // Rückgängig steht danach unter dem Regal
+      await takeSlot(help.take.slot)          // Rückgängig steht danach am unteren Rand (App.jsx)
       await onDone?.()
     } catch (e) { setErr(apiError(e)) } finally { setBusy(false) }
   }
