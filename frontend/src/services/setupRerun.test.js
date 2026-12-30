@@ -2,7 +2,7 @@
    Werte und den Plattenbestand nicht auf die Vorgabe setzen (bis v1.1.93 tat er das). */
 import { describe, it, expect } from 'vitest'
 import { derivedConfig, savedSlotGap, COMPACT_DEFAULT_SLOTS } from './hardware'
-import { compactPlanFrom, compactNeedsRemark, plateRanges, armPitchMatches, COMPACT_PLAN_DEFAULTS } from './rackUtils'
+import { compactPlanFrom, compactNeedsRemark, plateChange, plateRanges, armPitchMatches, COMPACT_PLAN_DEFAULTS } from './rackUtils'
 
 const compactSel = { holder: 'compact', topSlot: 'storage', gripper: 'magnet' }
 const standardSel = { holder: 'standard', topSlot: 'magazine', gripper: 'standard' }
@@ -80,6 +80,29 @@ describe('Schritt „Regal" beim Kompakt-Regal', () => {
     const r = compactRack({ num_racks: 3, empty_plates: von6 })
     expect(compactNeedsRemark(r, 3, 13)).toBe(false)
     expect(compactNeedsRemark(r, 3, 13, 2)).toBe(true)
+  })
+  const f = (von, bis) => Array.from({ length: Math.abs(bis - von) + 1 }, (_, i) => `3-${von + (bis > von ? i : -i)}`)
+  it('Platten nachlegen von oben: keine Rückfrage, solange kein eingetragenes Fach leer wird', () => {
+    expect(plateChange({ old: f(1, 13), next: f(1, 18), counted: true })).toMatchObject({ ask: false, remark: true, blocked: false })
+    expect(plateChange({ old: [], next: f(23, 6), counted: true })).toMatchObject({ ask: false, remark: true, blocked: false })
+  })
+  it('von unten teilweise nachgelegt: erst nach Bestätigung, 3-6 und 3-7 gelten sonst zu Unrecht als leer', () => {
+    const next = f(23, 8)
+    const offen = plateChange({ old: f(18, 6), next, counted: true })
+    expect(offen).toMatchObject({ ask: true, remark: false, blocked: true })
+    expect(offen.gone).toEqual(['3-7', '3-6'])
+    expect(plateChange({ old: f(18, 6), next, counted: true, movedFor: next.join() })).toMatchObject({ moved: true, remark: true, blocked: false })
+    // Bestätigt war eine andere Verteilung.
+    expect(plateChange({ old: f(18, 6), next, counted: true, movedFor: f(23, 7).join() })).toMatchObject({ remark: false, blocked: true })
+  })
+  it('nur umgestellt: Speichern geht, Marken bleiben; umgelegt auch später und nach halbem Speichern', () => {
+    const next = f(23, 19)
+    expect(plateChange({ old: f(1, 5), next, counted: false })).toMatchObject({ ask: true, remark: false, blocked: false })
+    expect(plateChange({ old: f(1, 5), next, counted: false, movedFor: next.join() })).toMatchObject({ remark: true, blocked: false })
+    expect(plateChange({ old: f(19, 23), next, counted: false })).toMatchObject({ ask: false, remark: false, blocked: false })
+  })
+  it('keine Platten mehr: 0 ist eindeutig', () => {
+    expect(plateChange({ old: f(1, 5), next: [], counted: true })).toMatchObject({ ask: false, remark: true, blocked: false })
   })
   it('Abstand gilt nur als eingestellt, wenn der Arm in JEDEM Regal so fährt', () => {
     const g = { storage: { slot_gap: -14 }, rack_geo: { 1: { slot_gap: -13.6 } } }

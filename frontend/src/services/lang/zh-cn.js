@@ -2795,4 +2795,5 @@ export default {
   "Leg die Platten im letzten Regal von oben nach unten ein, ohne Lücke. Die Farm holt immer die unterste. Zwischen einem fertigen Druck und einer leeren Platte lässt sie ein Fach frei.": "将打印板从上往下放入最后一个货架，不留空隙。农场总是取最下面的一块。成品与空打印板之间会留出一个空格位。",
   "Die eingetragenen Platten bleiben, wo sie sind. Die neue Reihenfolge gilt, sobald du neu einlegst.": "已登记的打印板保持原位。新的顺序从下次放入打印板时开始生效。",
   "Ich habe die Platten umgelegt, neu eintragen": "我已移动打印板，重新登记",
+  "Danach gelten als leer: {0}. Nimm dort liegende Platten vorher heraus und leg alle genau in die angezeigten Fächer.": "之后以下位置视为空：{0}。请先取出那里的打印板，并将所有打印板准确放入所示的槽位。",
 }

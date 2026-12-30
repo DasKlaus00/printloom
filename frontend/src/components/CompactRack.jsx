@@ -11,7 +11,7 @@ import { SLOT_Z_EXTRA, COMPACT_DEFAULT_SLOTS } from '../services/hardware'
 import { compactPlateSource, compactPlatesOutOfReach, compactLowestZ, compactBottomZ, compactReach,
          compactPlanFrom, compactNeedsRemark, armPitchMatches, COMPACT_PLAN_DEFAULTS } from '../services/rackUtils'
 import TeachIn from './TeachIn'
-import PlateStart, { usePlatePreview, usePlateText } from './PlateStart'
+import PlateStart, { PlateWhere, usePlatePlan } from './PlateStart'
 import Icon from './Icon'
 import BusyButton from './BusyButton'
 
@@ -70,7 +70,6 @@ export function CompactRackPlan({ onSaved, onBack }) {
   const [clearance, setClearance] = useState(COMPACT_PLAN_DEFAULTS.clearance)
   const [plates, setPlates]   = useState(COMPACT_PLAN_DEFAULTS.plates)
   const [start, setStart]     = useState(COMPACT_PLAN_DEFAULTS.start)
-  const [moved, setMoved]     = useState(false)    // Platten nach dem Umstellen umgelegt
   const [saving, setSaving]   = useState(false)
   // Erst speichern, wenn das gespeicherte Regal gelesen ist: Sonst überschrieben die
   // Vorgaben oben Fachzahl, Abstand und leere Platten einer eingerichteten Anlage.
@@ -93,16 +92,17 @@ export function CompactRackPlan({ onSaved, onBack }) {
   }, [tr])
 
   // Wo die leeren Platten liegen: unverändert dort, wo sie gespeichert sind, sonst neu
-  // eingelegt. Dieselbe Entscheidung trifft save().
-  const counted = compactNeedsRemark(rack, num(nr, 3), num(plates, 0), baseNr)
-  const turned = !counted && num(plates, 0) > 0 && start !== rack?.compact_plates_start
-  const remark = counted || (turned && moved)
-  const preview = usePlatePreview(rack && remark ? {
-    count: Math.max(0, num(plates, 0)), num_racks: num(nr, 3),
-    slots_per_rack: num(spr, COMPACT_DEFAULT_SLOTS), compact_plates_start: start,
-  } : null)
-  const marks = remark ? preview.marks : (rack?.empty_plates ?? [])
-  const where = usePlateText()(marks)
+  // eingelegt. Dieselbe Entscheidung trifft save(). Die Vorschau braucht alles, wovon abhängt,
+  // welche Fächer ein Druck verdeckt.
+  const counted = !!rack && compactNeedsRemark(rack, num(nr, 3), num(plates, 0), baseNr)
+  const plan = usePlatePlan({
+    old: rack?.empty_plates ?? [], counted, turned: !!rack && start !== rack.compact_plates_start,
+    body: rack && {
+      count: Math.max(0, num(plates, 0)), num_racks: num(nr, 3),
+      slots_per_rack: num(spr, COMPACT_DEFAULT_SLOTS), slot_height_mm: num(pitch, 16),
+      compact_clearance_mm: num(clearance, 8), compact_top_open: !!topOpen, compact_plates_start: start,
+    },
+  })
   const tooMany = num(plates, 0) > num(nr, 3) * num(spr, COMPACT_DEFAULT_SLOTS)
   const reach = compactReach(geo, num(pitch, 16), num(spr, COMPACT_DEFAULT_SLOTS))
 
@@ -128,12 +128,12 @@ export function CompactRackPlan({ onSaved, onBack }) {
                  storage: { ...(g.storage || {}), slot_gap: p - SLOT_Z_EXTRA } }
       }, 'setup')
       // Zuletzt: Scheitert vorher etwas, bleiben die Marken, wo die Platten liegen.
-      if (remark) await rackManagerService.compactEmptyPlates(num(plates, 0))
+      if (plan.remark) await rackManagerService.compactEmptyPlates(num(plates, 0))
       window.dispatchEvent(new CustomEvent('printloom:rackConfigSaved'))
       onSaved?.()
     } catch (e) {
       setErr(rackSaveError(e))
-      // Vielleicht ist ein Teil gespeichert: `remark` braucht den echten Stand. Bis er da
+      // Vielleicht ist ein Teil gespeichert: `plan` braucht den echten Stand. Bis er da
       // ist, bleibt Speichern gesperrt.
       setRack(null)
       await rackManagerService.getAll().then(r => setRack(r.data ?? {})).catch(() => {})
@@ -181,21 +181,18 @@ export function CompactRackPlan({ onSaved, onBack }) {
           <label className="col-span-2 space-y-1">
             <span className="text-[11px] text-surface-500">{tr('Wie viele leere Platten hast du eingelegt?')}</span>
             <input type="number" min="0" className={field} value={plates} onChange={e => setPlates(e.target.value)} />
-            <span className={`block text-[11px] ${tooMany || (remark && preview.error) ? 'text-red-400' : 'text-surface-500'}`} aria-live="polite">
-              {tooMany ? tr('Mehr Platten als Fächer') : remark && preview.error ? preview.error
-                : remark && preview.busy ? '…' : (where || tr('keine'))}
-            </span>
+            <PlateWhere plan={plan} error={tooMany ? tr('Mehr Platten als Fächer') : ''} />
           </label>
           <div className="col-span-2">
-            <PlateStart value={start} onChange={v => { setStart(v); setMoved(false) }} ask={turned} moved={moved} onMoved={setMoved} />
+            <PlateStart value={start} onChange={setStart} hint={plan.hint} />
           </div>
         </div>
-        <CompactPicture nr={nr} spr={spr} marks={marks} tr={tr} />
+        <CompactPicture nr={nr} spr={spr} marks={plan.marks} tr={tr} />
       </div>
       {err && <p className="text-xs text-red-400">{err}</p>}
       <div className="flex justify-between pt-2">
         <button onClick={onBack} className="btn-secondary text-sm">{tr('← Zurück')}</button>
-        <BusyButton busy={saving} busyLabel={tr('Speichere…')} onClick={save} disabled={saving || tooMany || !rack || (remark && (preview.busy || !!preview.error))} className="btn-primary text-sm disabled:opacity-50">{tr('Regal speichern →')}</BusyButton>
+        <BusyButton busy={saving} busyLabel={tr('Speichere…')} onClick={save} disabled={saving || tooMany || !rack || plan.blocked} className="btn-primary text-sm disabled:opacity-50">{tr('Regal speichern →')}</BusyButton>
       </div>
     </div>
   )

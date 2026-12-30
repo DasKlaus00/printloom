@@ -414,6 +414,9 @@ def test_geraete_makro_bekommt_das_eingestellte_tempo(monkeypatch):
     asyncio.run(af._do_macro("PARK_OTTOEJECT"))
     asyncio.run(af._do_macro("G90\nM220 S50\nG1 X1"))        # App-G-code behält seins
     assert gesendet == ["G90\nM220 S80\nPARK_OTTOEJECT", "G90\nM220 S50\nG1 X1"]
+    # Klipper trennt nur an \n: gesendet werden die Zeilen, die die Prüfungen sehen.
+    asyncio.run(af._do_macro("G90\u2028M220 S50\rG1 X1"))
+    assert gesendet[-1] == "G90\nM220 S50\nG1 X1"
 
 
 @pytest.mark.parametrize("geometrie, name", [({}, "Werkbank U1"),

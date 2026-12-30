@@ -82,6 +82,7 @@ export default function Setup({ setCurrentPage }) {
   const [spr, setSpr] = useState(6)
   // Gespeicherter Stand für die Komponenten-Vorschau (Schritt 1)
   const [savedRack, setSavedRack] = useState(null)
+  const [rackRead, setRackRead] = useState(0)   // zählt jedes Lesen im Schritt „Regal“
   const [mix, setMix] = useState(false)           // Schritt „Regal“: je Regal einzeln einstellen
   const [savedGeo, setSavedGeo]   = useState(null)
   const nrEdited = useRef(false)              // Regalzahl in Schritt 1 selbst eingetragen?
@@ -197,6 +198,8 @@ export default function Setup({ setCurrentPage }) {
       Promise.all([rackManagerService.getAll(), controlService.getGeometry()]).then(([r, gr]) => {
         const d = r.data ?? {}
         setSavedRack(d); setMix(!!d.mixed)
+        // RackMix übernimmt den Stand nur beim Öffnen: nach „Zurück“ mit dem frischen neu öffnen.
+        setRackRead(n => n + 1)
         const gap = savedSlotGap(gr?.data?.geometry)
         if (gap == null) throw new Error(tr('Geometrie nicht lesbar'))
         if (d.num_racks) setNr(d.num_racks)
@@ -830,7 +833,7 @@ export default function Setup({ setCurrentPage }) {
 
         {/* ── Step 4: Rack ── (Kompakt-Regal: eigene, neue Einrichtung) */}
         {step === 4 && mix && savedRack && (
-          <RackMix key={`${savedRack.mixed}`} rackData={savedRack} onSaved={next} onBack={prev}
+          <RackMix key={`${savedRack.mixed}-${rackRead}`} rackData={savedRack} onSaved={next} onBack={prev}
             onSame={() => {
               setMix(false)
               if (savedRack.mixed) rackManagerService.getAll().then(r => {

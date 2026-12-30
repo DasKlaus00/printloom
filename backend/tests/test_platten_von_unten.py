@@ -156,3 +156,25 @@ def test_verschieden_gebaute_regale(api):
     assert r.status_code == 200 and r.json()["empty_plates"] == ["3-22", "3-21", "3-20"]
     d = rack_store.apply_config(rack_store.load(), {"rack_overrides": racks})
     assert rl.compact_fill_order(d) == [(3, f) for f in range(22, 0, -1)]
+
+
+def test_vorschau_rechnet_mit_dem_geplanten_aufbau(api):
+    """Mehr Zugabe: Der Druck verdeckt mehr Fächer. Vorschau und Speichern nennen dieselben."""
+    with rack_store.edit() as d:
+        d["slots"]["3-20"].update(status="done", object_height_mm=24.0)
+    plan = {"compact_clearance_mm": 30, "slot_height_mm": 16, "num_racks": 3, "slots_per_rack": SPR}
+    heute, geplant = vorschau(6).json()["empty_plates"], vorschau(6, **plan).json()["empty_plates"]
+    assert heute != geplant
+    assert client.put("/api/rack-manager/config", json=plan).status_code == 200
+    assert einlegen(6).json()["empty_plates"] == geplant
+
+
+def test_profil_nimmt_die_wahl_mit(api):
+    from app.services import profiles
+    assert profiles._current_rack_config()["compact_plates_start"] == "bottom"
+    assert profiles._apply_rack_config({"rack_type": "compact", "compact_plates_start": "top"}) is True
+    assert rack_store.load()["compact_plates_start"] == "top"
+    assert profiles._apply_rack_config({"rack_type": "compact", "num_racks": 3}) is True          # altes Profil ohne das Feld
+    assert rack_store.load()["compact_plates_start"] == "top"
+    assert profiles._apply_rack_config({"rack_type": "compact", "compact_plates_start": "mitte"}) is not True
+    assert rack_store.load()["compact_plates_start"] == "top"

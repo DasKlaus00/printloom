@@ -148,13 +148,19 @@ def compact_empty_plates(body: Optional[dict] = None):
     return {"success": True, "empty_plates": marked, "count": len(marked)}
 
 
+_PLAN_KEYS = ("num_racks", "slots_per_rack", "slot_height_mm", "compact_clearance_mm", "compact_top_open",
+              "compact_plates_start")
+
+
 @router.post("/compact/empty-plates/preview")
 def compact_empty_plates_preview(body: Optional[dict] = None):
-    """In welche Fächer kämen N leere Platten? Speichert nichts. Der Assistent sagt damit, wohin die
-    Platten gehören, auch wenn Fächer gesperrt oder belegt sind. Body: {count,
-    compact_plates_start?, num_racks?, slots_per_rack?} oder statt slots_per_rack {racks: …}."""
+    """In welche Fächer kämen N leere Platten? Speichert den Plan nicht (vorgemerkte Buchungen der Farm
+    holt `_catch_up` wie überall vorher nach). Der Assistent sagt damit, wohin die Platten gehören, auch
+    wenn Fächer gesperrt oder belegt sind. Body: {count} und auf Wunsch der geplante Aufbau
+    (_PLAN_KEYS), statt gemeinsamer Werte auch {racks: …}. Abstand und Zugabe gehören dazu: Sie
+    bestimmen, welche Fächer ein Druck verdeckt."""
     body = body or {}
-    plan = {k: body[k] for k in ("num_racks", "slots_per_rack", "compact_plates_start") if k in body}
+    plan = {k: body[k] for k in _PLAN_KEYS if k in body}
     if "racks" in body:
         plan["rack_overrides"] = body["racks"]
     else:

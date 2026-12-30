@@ -8,7 +8,7 @@ import { compactReach } from '../services/rackUtils'
 import { mixBody, mixProblems, mixRows, platePlan, resizeRows, withKind } from '../services/rackMix'
 import { useLanguage } from '../services/i18n'
 import { ReachText } from './CompactRack'
-import PlateStart, { usePlatePreview, usePlateText } from './PlateStart'
+import PlateStart, { PlateWhere, usePlatePlan } from './PlateStart'
 import BusyButton from './BusyButton'
 import GlideTabs from './GlideTabs'
 import HoldButton from './HoldButton'
@@ -94,14 +94,13 @@ export default function RackMix({ rackData, onSaved, onBack, onSame }) {
   const badPlates = needsPlates && !/^\d+$/.test(String(plates).trim())
   const saved = rackData.compact_plates_start ?? 'top'
   const [start, setStart] = useState(saved)
-  const [moved, setMoved] = useState(false)       // Platten nach dem Umstellen umgelegt
   const counted = needsPlates && !badPlates && (fresh || +plates !== known)
-  const turned = needsPlates && !counted && +plates > 0 && start !== saved
-  const remark = counted || (turned && moved)
-  const preview = usePlatePreview(remark && !Object.keys(errors).length
-    ? { ...body, count: +plates, compact_plates_start: start } : null)
-  const where = usePlateText()(preview.marks)
-  const blocked = (remark && (preview.busy || !!preview.error)) || !magnet || badPlates || problems.length > 0 || Object.keys(errors).length > 0
+  const plan = usePlatePlan({
+    old: rackData.empty_plates ?? [], counted, turned: start !== saved,
+    body: needsPlates && !badPlates && !Object.keys(errors).length
+      ? { ...body, count: +plates, compact_plates_start: start } : null,
+  })
+  const blocked = plan.blocked || !magnet || badPlates || problems.length > 0 || Object.keys(errors).length > 0
 
   const send = async (fn, done) => {
     setErr(''); setSaving(true)
@@ -115,7 +114,7 @@ export default function RackMix({ rackData, onSaved, onBack, onSame }) {
     await rackManagerService.updateRacks(body)
     // Danach: Scheitert der Umbau, bleiben die Marken, wo die Platten liegen.
     if (needsPlates && start !== saved) await rackManagerService.updateConfig({ compact_plates_start: start })
-    if (remark) await rackManagerService.compactEmptyPlates(+plates)
+    if (plan.remark) await rackManagerService.compactEmptyPlates(+plates)
   }, onSaved)
 
   return (
@@ -133,13 +132,12 @@ export default function RackMix({ rackData, onSaved, onBack, onSame }) {
           onChange={next => setRows(list => list.map((x, n) => (n === i ? next : x)))} />
       ))}
       {needsPlates && <>
-        <PlateStart value={start} onChange={v => { setStart(v); setMoved(false) }} ask={turned} moved={moved} onMoved={setMoved} />
+        <PlateStart value={start} onChange={setStart} hint={plan.hint} />
         <label className="block space-y-1">
           <span className="block text-sm text-surface-300">{tr('Wie viele leere Platten hast du ins Kompakt-Regal gelegt?')}</span>
           <input type="number" min="0" inputMode="numeric" className="!w-24 text-sm" value={plates} onChange={e => setTyped(e.target.value)}
             aria-invalid={badPlates} />
-          {remark && <span className={`block text-xs ${preview.error ? 'text-red-400' : 'text-surface-400'}`} aria-live="polite">
-            {preview.error || (preview.busy ? '…' : where)}</span>}
+          {!badPlates && <PlateWhere plan={plan} />}
           {badPlates && <span className="block text-xs text-amber-300">{tr('Bitte die Zahl eintragen, auch wenn es 0 ist.')}</span>}
         </label>
       </>}

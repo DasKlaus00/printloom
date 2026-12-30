@@ -93,6 +93,19 @@ export function compactNeedsRemark(rack, nr, plates, baseNr = rack?.num_racks) {
   return +nr !== +baseNr || +plates !== (rack.empty_plates ?? []).length
 }
 
+/** Was geschieht mit den eingetragenen Platten (`old`), wenn `next` (Vorschau des Backends) gilt?
+ *  `counted` = Zahl oder Regalzahl geändert, `movedFor` = Fächer, für die jemand bestätigt hat, dass die
+ *  Platten dort liegen. Würde ein eingetragenes Fach leer, geht das nur mit dieser Bestätigung: Liegt dort
+ *  noch eine Platte, legte der Arm einen Druck darauf ab. Verglichen werden Fächer, nie die gespeicherte
+ *  Reihenfolge, denn die steht nach einem halben Speichern schon im Regal.
+ *  → { gone, ask, moved, remark, blocked } */
+export function plateChange({ old = [], next = [], counted, movedFor = '' }) {
+  const gone = old.filter(k => !next.includes(k))
+  const ask = next.length > 0 && gone.length > 0
+  const moved = ask && movedFor === next.join()
+  return { gone, ask, moved, remark: counted ? !ask || moved : moved, blocked: !!counted && ask && !moved }
+}
+
 /** Fährt der Arm in jedem Regal schon mit diesem Fachabstand? Verglichen wird mit der
  *  Geometrie, nicht mit dem Regal: Weichen beide ab, plant die Farm anders, als er fährt. */
 export function armPitchMatches(geometry, nr, pitch) {

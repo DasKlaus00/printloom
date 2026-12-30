@@ -2795,4 +2795,5 @@ export default {
   "Leg die Platten im letzten Regal von oben nach unten ein, ohne Lücke. Die Farm holt immer die unterste. Zwischen einem fertigen Druck und einer leeren Platte lässt sie ein Fach frei.": "Leg de platen in het laatste rek van boven naar onder, zonder gaten. De farm pakt altijd de onderste. Tussen een voltooide print en een lege plaat laat ze één vak vrij.",
   "Die eingetragenen Platten bleiben, wo sie sind. Die neue Reihenfolge gilt, sobald du neu einlegst.": "De ingevoerde platen blijven waar ze zijn. De nieuwe volgorde geldt zodra je opnieuw platen inlegt.",
   "Ich habe die Platten umgelegt, neu eintragen": "Ik heb de platen verplaatst, opnieuw invoeren",
+  "Danach gelten als leer: {0}. Nimm dort liegende Platten vorher heraus und leg alle genau in die angezeigten Fächer.": "Daarna gelden als leeg: {0}. Haal platen die daar liggen eerst weg en leg alle platen precies in de getoonde vakken.",
 }

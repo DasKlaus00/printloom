@@ -3158,6 +3158,7 @@ const EN_STRINGS = {
   "Leg die Platten im letzten Regal von oben nach unten ein, ohne Lücke. Die Farm holt immer die unterste. Zwischen einem fertigen Druck und einer leeren Platte lässt sie ein Fach frei.": "Load the plates into the last rack from top to bottom, without gaps. The farm always takes the lowest one. Between a finished print and an empty plate it leaves one slot free.",
   "Die eingetragenen Platten bleiben, wo sie sind. Die neue Reihenfolge gilt, sobald du neu einlegst.": "The plates already entered stay where they are. The new order applies the next time you load plates.",
   "Ich habe die Platten umgelegt, neu eintragen": "I have moved the plates, enter them again",
+  "Danach gelten als leer: {0}. Nimm dort liegende Platten vorher heraus und leg alle genau in die angezeigten Fächer.": "After this, these count as empty: {0}. First remove any plates lying there and put all plates exactly in the slots shown.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */
