@@ -828,6 +828,13 @@ async def test_y_nullpunkt_bleibt_beim_magnet_greifer_fest(anlage, monkeypatch, 
         await abgelehnt(control.send_klipper_gcode({"gcode": gcode}, anlage["db"]), anlage)
 
 
+@pytest.mark.parametrize("trenner", ["\r", "\v", "\f", "\x1c", "\x85", "\u2028"])
+@run
+async def test_klipper_bekommt_dieselben_zeilen_wie_die_pruefung(anlage, trenner):
+    await control.send_klipper_gcode({"gcode": f"G1 X5{trenner}M400"}, anlage["db"])
+    assert anlage["sent"][0].splitlines() == ["G1 X5", "M400"] == anlage["sent"][0].split("\n")
+
+
 def test_zeilennummern_zaehlen_in_der_achspruefung():
     from app.services import geometry_check as check
     assert check.script_coords("N10 G1 Y900\nN 20 G1X5") == [("y", 900.0), ("x", 5.0)]

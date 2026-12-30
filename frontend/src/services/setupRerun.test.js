@@ -2,7 +2,7 @@
    Werte und den Plattenbestand nicht auf die Vorgabe setzen (bis v1.1.93 tat er das). */
 import { describe, it, expect } from 'vitest'
 import { derivedConfig, savedSlotGap, COMPACT_DEFAULT_SLOTS } from './hardware'
-import { compactPlanFrom, compactNeedsRemark, compactPlannedPlates, plateRanges, armPitchMatches, COMPACT_PLAN_DEFAULTS } from './rackUtils'
+import { compactPlanFrom, compactNeedsRemark, plateRanges, armPitchMatches, COMPACT_PLAN_DEFAULTS } from './rackUtils'
 
 const compactSel = { holder: 'compact', topSlot: 'storage', gripper: 'magnet' }
 const standardSel = { holder: 'standard', topSlot: 'magazine', gripper: 'standard' }
@@ -63,7 +63,8 @@ describe('Schritt „Regal" beim Kompakt-Regal', () => {
       .toEqual({ ...COMPACT_PLAN_DEFAULTS, nr: 2 })
   })
   it('eingerichtet: gespeicherte Werte, auch 0 Platten und „oben zu"', () => {
-    expect(compactPlanFrom(compactRack())).toEqual({ nr: 2, spr: 24, pitch: 16.2, topOpen: false, clearance: 9, plates: 0 })
+    expect(compactPlanFrom(compactRack())).toEqual({ nr: 2, spr: 24, pitch: 16.2, topOpen: false, clearance: 9, plates: 0, start: 'top' })
+    expect(compactPlanFrom(compactRack({ compact_plates_start: 'bottom' })).start).toBe('bottom')
   })
   it('von Hand markierte Platten gehen vor der Vorgabe', () => {
     expect(compactPlanFrom(compactRack({ compact_configured: false, empty_plates: von6 })).plates).toBe(13)
@@ -91,7 +92,7 @@ describe('Schritt „Regal" beim Kompakt-Regal', () => {
     expect(plateRanges(von6)).toEqual([{ rack: 2, from: 6, to: 18 }])
     expect(plateRanges(['1-1', '2-9', '2-10', '2-4'])).toEqual([
       { rack: 2, from: 4, to: 4 }, { rack: 2, from: 9, to: 10 }, { rack: 1, from: 1, to: 1 }])
-    expect(plateRanges(compactPlannedPlates(3, 23, 25))).toEqual([{ rack: 3, from: 1, to: 23 }, { rack: 2, from: 1, to: 2 }])
-    expect(compactPlannedPlates(1, 4, 9)).toHaveLength(4)
+    // Von unten eingelegt: Reihenfolge des Backends, gezeigt als ein Bereich.
+    expect(plateRanges(['3-22', '3-21', '3-20'])).toEqual([{ rack: 3, from: 20, to: 22 }])
   })
 })

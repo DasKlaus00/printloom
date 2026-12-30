@@ -8,9 +8,10 @@ import HoldButton from './HoldButton'
 import GlideTabs from './GlideTabs'
 import { rackSaveError } from '../services/rackForm'
 import { SLOT_Z_EXTRA, COMPACT_DEFAULT_SLOTS } from '../services/hardware'
-import { compactPlateSource, compactPlatesOutOfReach, compactLowestZ, compactBottomZ, compactReach, compactPlannedPlates, plateRanges,
+import { compactPlateSource, compactPlatesOutOfReach, compactLowestZ, compactBottomZ, compactReach,
          compactPlanFrom, compactNeedsRemark, armPitchMatches, COMPACT_PLAN_DEFAULTS } from '../services/rackUtils'
 import TeachIn from './TeachIn'
+import PlateStart, { usePlatePreview, usePlateText } from './PlateStart'
 import Icon from './Icon'
 import BusyButton from './BusyButton'
 
@@ -68,6 +69,8 @@ export function CompactRackPlan({ onSaved, onBack }) {
   const [topOpen, setTopOpen] = useState(COMPACT_PLAN_DEFAULTS.topOpen)
   const [clearance, setClearance] = useState(COMPACT_PLAN_DEFAULTS.clearance)
   const [plates, setPlates]   = useState(COMPACT_PLAN_DEFAULTS.plates)
+  const [start, setStart]     = useState(COMPACT_PLAN_DEFAULTS.start)
+  const [moved, setMoved]     = useState(false)    // Platten nach dem Umstellen umgelegt
   const [saving, setSaving]   = useState(false)
   // Erst speichern, wenn das gespeicherte Regal gelesen ist: Sonst überschrieben die
   // Vorgaben oben Fachzahl, Abstand und leere Platten einer eingerichteten Anlage.
@@ -84,21 +87,22 @@ export function CompactRackPlan({ onSaved, onBack }) {
       const d = r.data ?? {}
       const p = compactPlanFrom(d)
       setNr(p.nr); setSpr(p.spr); setPitch(p.pitch)
-      setTopOpen(p.topOpen); setClearance(p.clearance); setPlates(p.plates)
+      setTopOpen(p.topOpen); setClearance(p.clearance); setPlates(p.plates); setStart(p.start)
       setBaseNr(d.num_racks); setRack(d)
     }).catch(e => setErr(apiError(e, tr('Regal nicht lesbar'))))
   }, [tr])
 
-  // Wo die leeren Platten liegen: unverändert dort, wo sie gespeichert sind, sonst neu ab
-  // Fach 1. Dieselbe Entscheidung trifft save().
-  const remark = compactNeedsRemark(rack, num(nr, 3), num(plates, 0), baseNr)
-  const marks = remark
-    ? compactPlannedPlates(Math.min(10, Math.max(1, num(nr, 3))),
-                           Math.min(40, Math.max(1, num(spr, COMPACT_DEFAULT_SLOTS))), Math.max(0, num(plates, 0)))
-    : (rack?.empty_plates ?? [])
-  const where = plateRanges(marks).map(p => (p.from === p.to
-    ? tr('Regal {0}: Fach {1}', p.rack, p.from)
-    : tr('Regal {0}: Fächer {1}–{2}', p.rack, p.from, p.to)))
+  // Wo die leeren Platten liegen: unverändert dort, wo sie gespeichert sind, sonst neu
+  // eingelegt. Dieselbe Entscheidung trifft save().
+  const counted = compactNeedsRemark(rack, num(nr, 3), num(plates, 0), baseNr)
+  const turned = !counted && num(plates, 0) > 0 && start !== rack?.compact_plates_start
+  const remark = counted || (turned && moved)
+  const preview = usePlatePreview(rack && remark ? {
+    count: Math.max(0, num(plates, 0)), num_racks: num(nr, 3),
+    slots_per_rack: num(spr, COMPACT_DEFAULT_SLOTS), compact_plates_start: start,
+  } : null)
+  const marks = remark ? preview.marks : (rack?.empty_plates ?? [])
+  const where = usePlateText()(marks)
   const tooMany = num(plates, 0) > num(nr, 3) * num(spr, COMPACT_DEFAULT_SLOTS)
   const reach = compactReach(geo, num(pitch, 16), num(spr, COMPACT_DEFAULT_SLOTS))
 
@@ -109,6 +113,7 @@ export function CompactRackPlan({ onSaved, onBack }) {
       await rackManagerService.updateConfig({
         num_racks: num(nr, 3), slots_per_rack: num(spr, COMPACT_DEFAULT_SLOTS), slot_height_mm: p,
         rack_type: 'compact', compact_clearance_mm: num(clearance, 8), compact_top_open: !!topOpen,
+        compact_plates_start: start,
       })
       // Die Bewegung rechnet mit slot_gap + 30 (ottoeject_motion.slot_position):
       // derselbe Fachabstand, aus derselben Eingabe.
@@ -176,20 +181,21 @@ export function CompactRackPlan({ onSaved, onBack }) {
           <label className="col-span-2 space-y-1">
             <span className="text-[11px] text-surface-500">{tr('Wie viele leere Platten hast du eingelegt?')}</span>
             <input type="number" min="0" className={field} value={plates} onChange={e => setPlates(e.target.value)} />
-            <span className={`block text-[11px] ${tooMany ? 'text-red-400' : 'text-surface-500'}`}>
-              {tooMany ? tr('Mehr Platten als Fächer') : (where.length ? where.join(' · ') : tr('keine'))}
+            <span className={`block text-[11px] ${tooMany || (remark && preview.error) ? 'text-red-400' : 'text-surface-500'}`} aria-live="polite">
+              {tooMany ? tr('Mehr Platten als Fächer') : remark && preview.error ? preview.error
+                : remark && preview.busy ? '…' : (where || tr('keine'))}
             </span>
           </label>
+          <div className="col-span-2">
+            <PlateStart value={start} onChange={v => { setStart(v); setMoved(false) }} ask={turned} moved={moved} onMoved={setMoved} />
+          </div>
         </div>
         <CompactPicture nr={nr} spr={spr} marks={marks} tr={tr} />
       </div>
-      <p className="text-[11px] text-surface-500">
-        {tr('Lege die leeren Platten ab Fach 1 (oben) in das letzte Regal, ohne Lücke. Die Farm holt immer die unterste. Zwischen einem fertigen Druck und einer leeren Platte lässt sie ein Fach frei.')}
-      </p>
       {err && <p className="text-xs text-red-400">{err}</p>}
       <div className="flex justify-between pt-2">
         <button onClick={onBack} className="btn-secondary text-sm">{tr('← Zurück')}</button>
-        <BusyButton busy={saving} busyLabel={tr('Speichere…')} onClick={save} disabled={saving || tooMany || !rack} className="btn-primary text-sm disabled:opacity-50">{tr('Regal speichern →')}</BusyButton>
+        <BusyButton busy={saving} busyLabel={tr('Speichere…')} onClick={save} disabled={saving || tooMany || !rack || (remark && (preview.busy || !!preview.error))} className="btn-primary text-sm disabled:opacity-50">{tr('Regal speichern →')}</BusyButton>
       </div>
     </div>
   )

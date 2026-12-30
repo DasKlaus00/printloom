@@ -515,9 +515,9 @@ def free_slots_for_empty_plate(data: dict) -> list:
 # (1 = unterstes Fach, _height/_fach), damit „darüber/darunter" eindeutig bleibt.
 # Abläufe (18.11.2026):
 #
-#   LEERE PLATTEN liegen im LETZTEN Regal (bei drei Regalen Regal 3) ab Fach 1, also
-#     von oben ("bei 18 Platten die ersten 18 Plätze"); reicht es nicht, geht es im
-#     Regal davor weiter (compact_fill_order). Gegriffen wird immer die UNTERSTE leere
+#   LEERE PLATTEN liegen im LETZTEN Regal (bei drei Regalen Regal 3), von oben ab Fach 1
+#     oder von unten ab dem letzten Fach (compact_plates_start); reicht es nicht, geht es
+#     im Regal davor genauso weiter (compact_fill_order). Gegriffen wird immer die UNTERSTE leere
 #     Platte des höchsten Regals (seit v1.1.104, vorher die oberste): Unter ihr ist frei,
 #     dort fährt der Greifer hinein. Über ihr liegt noch eine, darum prüft der Start, dass
 #     der Hub in den Fachabstand passt (start_checks.lift_problems).
@@ -782,12 +782,22 @@ def compact_plate_source(data: dict) -> tuple | None:
     return max(compact_pickable(data), default=None)
 
 
+PLATES_TOP, PLATES_BOTTOM = "top", "bottom"
+
+
+def compact_plates_start(data: dict) -> str:
+    """Wo leere Platten eingelegt werden: von oben ab Fach 1 (Vorgabe) oder von unten ab dem
+    letzten Fach. Gilt für alle Kompakt-Regale. Gegriffen wird in beiden Fällen von unten."""
+    return PLATES_BOTTOM if (data or {}).get("compact_plates_start") == PLATES_BOTTOM else PLATES_TOP
+
+
 def compact_fill_order(data: dict) -> list:
-    """Wo leere Platten eingelegt werden, in dieser Reihenfolge: letztes Regal ab
-    Fach 1 (oben) nach unten, dann das Regal davor (bei 23 Fächern und 18 Platten:
-    Regal 3, Fächer 1–18, die unteren fünf bleiben frei)."""
+    """Wo leere Platten eingelegt werden, in dieser Reihenfolge: letztes Regal, dann das davor
+    (bei 23 Fächern und 18 Platten: Regal 3, von oben Fächer 1–18, von unten Fächer 23–6)."""
+    def faecher(n):
+        return range(n, 0, -1) if compact_plates_start(data) == PLATES_BOTTOM else range(1, n + 1)
     if is_mixed(data):
         return [(r, s) for r in reversed(rack_numbers(data)) if _compact_supply(data, r)
-                for s in range(1, slots_of(data, r) + 1)]
+                for s in faecher(slots_of(data, r))]
     spr = int((data or {}).get("slots_per_rack") or DEFAULT_COMPACT_SLOTS)
-    return [(r, s) for r in reversed(rack_numbers(data)) for s in range(1, spr + 1)]
+    return [(r, s) for r in reversed(rack_numbers(data)) for s in faecher(spr)]

@@ -684,7 +684,9 @@ async def send_klipper_gcode(request: dict, db: Session = Depends(get_db)):
     soon as the move has started — never holds the request open for the whole physical
     motion (see _fire_moonraker_script). RACK=-Nummern werden in die Geräte-Zählung
     gespiegelt (Printloom R1 = am Drucker, Geräte-Macro Regal 1 = am Homing-Punkt)."""
-    gcode = request.get("gcode", "").strip()
+    # Zeilen wie in den Prüfungen: Python trennt auch an \r, \v oder U+2028, Klipper nur an \n.
+    # Sonst läse er dort eine einzige, andere Fahrt als die geprüften.
+    gcode = "\n".join(request.get("gcode", "").splitlines()).strip()
     if not gcode:
         raise HTTPException(400, "Kein GCode angegeben")
     from app.routers import autofarm

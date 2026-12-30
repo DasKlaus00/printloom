@@ -1632,7 +1632,7 @@ const EN_STRINGS = {
   'Abgebrochen': 'Cancelled',
   'Kompakt-Regal: Regale, Fächer, Fachabstand und leere Platten änderst du im Setup-Assistenten (Schritt „Regal“) — dort werden Regal und Armbewegung zusammen gespeichert.': 'Compact rack: change racks, slots, pitch and empty plates in the setup wizard (“Rack” step) — there the rack and the arm motion are saved together.',
   'Neu': 'New',
-  'Alle 16 mm ein Fach, 23 Fächer je Regal, kein Magazin. Fach 1 ist oben. Die leeren Platten liegen im letzten Regal ab Fach 1, fertige Drucke füllen Regal 1 ab Fach 1 nach unten — jeder bekommt genau so viel Platz, wie er hoch ist. Abgelegt wird waagerecht: Platte an den Regaleingang, auf Fachhöhe hineinschieben. Nur mit dem Magnet-Greifer.': 'A slot every 16 mm, 23 slots per rack, no magazine. Slot 1 is at the top. The empty plates sit in the last rack starting at slot 1, finished prints fill rack 1 from slot 1 downwards — each gets exactly as much room as it is tall. Storing is horizontal: plate to the rack entrance, push in at slot height. Magnet gripper only.',
+  'Alle 16 mm ein Fach, 23 Fächer je Regal, kein Magazin. Fach 1 ist oben. Die leeren Platten liegen im letzten Regal, von oben oder von unten, fertige Drucke füllen Regal 1 ab Fach 1 nach unten — jeder bekommt genau so viel Platz, wie er hoch ist. Abgelegt wird waagerecht: Platte an den Regaleingang, auf Fachhöhe hineinschieben. Nur mit dem Magnet-Greifer.': 'A slot every 16 mm, 23 slots per rack, no magazine. Slot 1 is at the top. The empty plates sit in the last rack, from the top or from the bottom, finished prints fill rack 1 from slot 1 downwards — each gets exactly as much room as it is tall. Storing is horizontal: plate to the rack entrance, push in at slot height. Magnet gripper only.',
   'Das Kompakt-Regal ist für den Magnet-Greifer gebaut.': 'The compact rack is built for the magnet gripper.',
   'Das Kompakt-Regal hat kein Magazin.': 'The compact rack has no magazine.',
   'Das Kompakt-Regal ist für den Magnet-Greifer gebaut — im Setup-Assistenten unter Komponenten den Magnet-Greifer wählen.': 'The compact rack is built for the magnet gripper — choose the magnet gripper under Components in the setup wizard.',
@@ -3119,8 +3119,6 @@ const EN_STRINGS = {
   "Drucker kennt die Lage des Betts nicht": "Printer does not know the position of its bed",
   "Der Drucker war aus, während der Druck auf dem Bett stand. Es fährt nichts. Den Druck von Hand herausnehmen, dann bestätigen und fortsetzen.": "The printer was off while the print was on the bed. Nothing moves. Take the print out by hand, then confirm and resume.",
   "Der Drucker war aus und weiß nicht mehr, wo sein Bett steht — den Druck von Hand herausnehmen": "The printer was off and no longer knows where its bed is — take the print out by hand",
-  "Lege die leeren Platten ab Fach 1 (oben) in das letzte Regal, ohne Lücke. Die Farm holt immer die unterste. Zwischen einem fertigen Druck und einer leeren Platte lässt sie ein Fach frei.": "Load the empty plates into the last rack starting at slot 1 (top), without gaps. The farm always takes the lowest one. Between a finished print and an empty plate it leaves one slot free.",
-  "Ab Fach 1 (oben), ohne Lücke. Die Farm holt immer die unterste.": "Starting at slot 1 (top), without gaps. The farm always takes the lowest one.",
   "Der Arm holt die unterste leere Platte aus Regal {0} Fach {1}.": "The arm takes the lowest empty plate from rack {0} slot {1}.",
   "Am Greifer kann eine Platte hängen, dann sperrt Printloom Fahrten. Sieh nach: Ist er leer, hier bestätigen. Sonst erst ablegen oder abnehmen.": "There may be a plate on the gripper, so Printloom blocks moves. Take a look: if it is empty, confirm here. Otherwise store or remove the plate first.",
   "Am Greifer kann eine Platte hängen, damit fährt der Arm nur zum Ablegen, zum Einlegen oder zurück. Nachsehen: Ist der Greifer leer, auf der Seite Kalibrierung „Greifer ist leer“ tippen, sonst erst ablegen oder abnehmen.": "There may be a plate on the gripper, so the arm only moves to store it, to load it or back. Take a look: if the gripper is empty, tap “Gripper is empty” on the Calibration page, otherwise store or remove the plate first.",
@@ -3153,6 +3151,13 @@ const EN_STRINGS = {
   "Fach {0}: Dort liegt eine leere Platte — erst herausnehmen, dann sperren": "Slot {0}: there is an empty plate in it — take it out first, then lock",
   "Fach {0} ist belegt oder für einen Druck reserviert — sperren geht nur bei einem leeren Fach": "Slot {0} is occupied or reserved for a print — only an empty slot can be locked",
   "Fach {0} ist für den Arm nicht erreichbar — erst die Farm stoppen und das Regal neu einmessen": "The arm cannot reach slot {0} — stop the farm first and calibrate the rack again",
+  "Wo beginnst du mit den leeren Platten?": "Where do you start with the empty plates?",
+  "Oben, ab Fach 1": "Top, from slot 1",
+  "Unten, ab dem letzten Fach": "Bottom, from the last slot",
+  "Leg die Platten im letzten Regal von unten nach oben ein, ohne Lücke. Die Farm holt immer die unterste. Zwischen einem fertigen Druck und einer leeren Platte lässt sie ein Fach frei.": "Load the plates into the last rack from bottom to top, without gaps. The farm always takes the lowest one. Between a finished print and an empty plate it leaves one slot free.",
+  "Leg die Platten im letzten Regal von oben nach unten ein, ohne Lücke. Die Farm holt immer die unterste. Zwischen einem fertigen Druck und einer leeren Platte lässt sie ein Fach frei.": "Load the plates into the last rack from top to bottom, without gaps. The farm always takes the lowest one. Between a finished print and an empty plate it leaves one slot free.",
+  "Die eingetragenen Platten bleiben, wo sie sind. Die neue Reihenfolge gilt, sobald du neu einlegst.": "The plates already entered stay where they are. The new order applies the next time you load plates.",
+  "Ich habe die Platten umgelegt, neu eintragen": "I have moved the plates, enter them again",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

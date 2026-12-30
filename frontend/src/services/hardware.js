@@ -48,7 +48,7 @@ export const HOLDERS = [
     name: 'Kompakt-Regal',
     vendor: 'printloom',
     badge: 'Neu',
-    desc: 'Alle 16 mm ein Fach, 23 Fächer je Regal, kein Magazin. Fach 1 ist oben. Die leeren Platten liegen im letzten Regal ab Fach 1, fertige Drucke füllen Regal 1 ab Fach 1 nach unten — jeder bekommt genau so viel Platz, wie er hoch ist. Abgelegt wird waagerecht: Platte an den Regaleingang, auf Fachhöhe hineinschieben. Nur mit dem Magnet-Greifer.',
+    desc: 'Alle 16 mm ein Fach, 23 Fächer je Regal, kein Magazin. Fach 1 ist oben. Die leeren Platten liegen im letzten Regal, von oben oder von unten, fertige Drucke füllen Regal 1 ab Fach 1 nach unten — jeder bekommt genau so viel Platz, wie er hoch ist. Abgelegt wird waagerecht: Platte an den Regaleingang, auf Fachhöhe hineinschieben. Nur mit dem Magnet-Greifer.',
     positions: COMPACT_DEFAULT_SLOTS,
     pitch: 16,
     // Beim Kompakt-Regal ist die „Fachhöhe" der Fachabstand: Ein Druck belegt so viele

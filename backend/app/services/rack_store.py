@@ -486,6 +486,11 @@ def apply_config(data: dict, body: dict) -> dict:
         data["compact_clearance_mm"] = _number(body, "compact_clearance_mm")
     if "compact_top_open" in body:
         data["compact_top_open"] = _flag(body.get("compact_top_open"), "compact_top_open")
+    if "compact_plates_start" in body:
+        # Nur für das nächste Einlegen. Vorhandene Marken bleiben: Dort liegen die Platten.
+        if body["compact_plates_start"] not in (rack_logic.PLATES_TOP, rack_logic.PLATES_BOTTOM):
+            raise ValueError(f"compact_plates_start: unbekannt ({body['compact_plates_start']!r})")
+        data["compact_plates_start"] = body["compact_plates_start"]
     if "magazine_slot" in body:
         # 0 = KEIN Magazin (alle Fächer lagern; leere Platten werden manuell eingelegt).
         data["magazine_slot"] = max(0, _number(body, "magazine_slot", int))
@@ -580,8 +585,7 @@ def apply_config(data: dict, body: dict) -> dict:
 
 def place_empty_plates(data: dict, count: int) -> list:
     """Kompakt-Regal: „Ich habe `count` leere Platten eingelegt." Markiert genau so
-    viele Fächer in der Einlege-Reihenfolge (rack_logic.compact_fill_order: letztes
-    Regal ab Fach 1 (oben), dann das davor) und löscht alle anderen Leerplatten-Marken.
+    viele Fächer in der Einlege-Reihenfolge (rack_logic.compact_fill_order) und löscht alle anderen Leerplatten-Marken.
     Fächer mit einem Druck werden übersprungen, ebenso alle, in die ein Druck von
     unten hineinragt (rack_logic.compact_covered) — dort liegt keine leere Platte.
     → markierte Fächer als ["3-1", …]. Zu viele Platten → ValueError."""

@@ -213,6 +213,8 @@ export const rackManagerService = {
   setMagazine:   (rack, count)         => api.put(`/rack-manager/magazine/${rack}`, { count }),
   // Kompakt-Regal: „N leere Platten eingelegt" → Fächer in fester Reihenfolge markieren
   compactEmptyPlates:(count)           => api.post('/rack-manager/compact/empty-plates', { count }),
+  // Wohin kämen die Platten? Speichert nichts.
+  compactPlatesPreview:(body)          => api.post('/rack-manager/compact/empty-plates/preview', body),
   updateSlot:    (slotId, data)        => api.put(`/rack-manager/slots/${slotId}`, data),
   clearSlots:    (body)                => api.post('/rack-manager/slots/clear', body ?? {}),
   analyzeFile:   (fileId, plate = null) => api.post(`/rack-manager/analyze/${fileId}`, null, { params: (plate !== null && plate !== undefined) ? { plate } : {} }),

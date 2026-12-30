@@ -330,6 +330,7 @@ oder Zusagen bricht**, nicht die Menge an Code:
 | `test_regal_golden.py` / `test_regal_gemischt.py` | Einheitliche Anlagen rechnen genau wie vor der Mischung; gemischt gelten Bauart, Abstand und Inhalt je Regal |
 | `test_farm_gemischt.py`  | Ganzer Farm-Zyklus mit Original- und Kompakt-Regal, Umbau nur bei ruhender Farm |
 | `test_farm_kompakt.py` | Kompakt-Regal in der ganzen Farm: leere Platten von unten holen, Drucke ab Regal 1 von oben, notfalls unter die leeren Platten |
+| `test_platten_von_unten.py` | Kompakt-Regal mit Platten ab dem letzten Fach: Reihenfolge, gesperrte Fächer, Umstellen lässt Marken stehen, Vorschau speichert nichts |
 | `test_freie_fahrt.py` | Leerer Arm fährt ohne ganzes Zurückziehen; mit Platte oder unbekanntem Greifer nach vorn nur am Ziel, auf jedem Weg der Handbedienung |
 | `test_calibration_nudge_all.py` (und `fineDraft.test.js`) | Feinjustierung gesammelt speichern: alles oder nichts, nie doppelt nach verlorener Antwort |
 | `test_abnahme_gemischt.py` | Unabhängige Abnahme: Vorhersage gegen zufällige Anlagen und die echte Farm, Umbau, Unsinn als Eingabe |

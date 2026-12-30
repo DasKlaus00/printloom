@@ -4,6 +4,23 @@
 
 export const CHANGELOG = [
   {
+    version: '1.1.106',
+    de: [
+      'Kompakt-Regal: Im Setup-Assistenten wählst du beim Schritt „Regal“, wo du mit den leeren Platten beginnst: „Oben, ab Fach 1“ (wie bisher) oder „Unten, ab dem letzten Fach“. Bei „Unten“ trägt Printloom sie im letzten Regal von unten nach oben ein, bei 22 Fächern also 22, 21, 20 und so weiter. Geholt wird weiter immer die unterste.',
+      'Gesperrte und belegte Fächer lässt Printloom dabei aus. Passen die Platten nicht alle ins letzte Regal, geht es im Regal davor weiter. Der Assistent zeigt dir vor dem Speichern, in welche Fächer die Platten gehören.',
+      'Stellst du die Reihenfolge später um, bleiben die eingetragenen Platten stehen. Erst mit „Ich habe die Platten umgelegt, neu eintragen“ ändert Printloom sie.',
+      'Selbst getippter G-code: Printloom schickt jetzt genau die Zeilen an den Arm, die es vorher geprüft hat. Ungewöhnliche Zeilenumbrüche können die Sperre nicht mehr umgehen.',
+      'Alles ist in der Simulation geprüft, noch nicht an einer echten Anlage. Miss das unterste Fach ein und bleib beim ersten Lauf daneben.',
+    ],
+    en: [
+      'Compact rack: in the setup assistant, step “Rack”, you choose where you start with the empty plates: “Top, from slot 1” (as before) or “Bottom, from the last slot”. With “Bottom” Printloom enters them in the last rack from bottom to top, so with 22 slots 22, 21, 20 and so on. The arm still always takes the lowest one.',
+      'Printloom skips locked and occupied slots. If the plates do not all fit in the last rack, it continues in the rack before it. Before you save, the assistant shows which slots the plates belong in.',
+      'If you change the order later, the plates already entered stay where they are. Printloom only changes them when you tick “I have moved the plates, enter them again”.',
+      'G-code you type yourself: Printloom now sends the arm exactly the lines it checked before. Unusual line breaks can no longer get around the lock.',
+      'Everything was checked in a simulation, not yet on a real machine. Calibrate the lowest slot and stay next to it for the first run.',
+    ],
+  },
+  {
     version: '1.1.105',
     de: [
       'Einzelne Fächer sperren: „Fach sperren“ nimmt jetzt nur dieses eine Fach aus, in Auto Farm und auf der Regal-Seite. Bisher blieb beim Kompakt-Regal oft das ganze Regal zu. Das Fach muss leer sein, alle anderen laufen weiter.',

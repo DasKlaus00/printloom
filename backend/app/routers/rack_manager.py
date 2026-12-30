@@ -123,6 +123,7 @@ def get_all():
         "rack_type":          data.get("rack_type") or "standard",
         "compact_clearance_mm": rack_logic.compact_clearance(shared),
         "compact_top_open":   rack_logic.compact_top_open(shared),
+        "compact_plates_start": rack_logic.compact_plates_start(data),
         # Schon im Schritt „Regal" gespeichert? Vorher sind die Werte oben nur Rückfälle,
         # und der Assistent zeigt seine eigenen Vorgaben.
         "compact_configured": rack_logic.is_compact(shared) and "compact_top_open" in data,
@@ -135,7 +136,7 @@ def get_all():
 @router.post("/compact/empty-plates")
 def compact_empty_plates(body: Optional[dict] = None):
     """Kompakt-Regal: „Ich habe N leere Platten eingelegt" → die Fächer in der festen
-    Reihenfolge markieren (letztes Regal ab Fach 1, dann das davor). Nicht während
+    Reihenfolge markieren (rack_logic.compact_fill_order). Nicht während
     Farm oder Stresstest: Die Farm greift gerade nach genau diesen Marken."""
     from app.routers import autofarm
     autofarm.ensure_idle("Auto Farm oder Stresstest läuft — leere Platten erst nach dem Stopp eintragen")
@@ -145,6 +146,27 @@ def compact_empty_plates(body: Optional[dict] = None):
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"success": True, "empty_plates": marked, "count": len(marked)}
+
+
+@router.post("/compact/empty-plates/preview")
+def compact_empty_plates_preview(body: Optional[dict] = None):
+    """In welche Fächer kämen N leere Platten? Speichert nichts. Der Assistent sagt damit, wohin die
+    Platten gehören, auch wenn Fächer gesperrt oder belegt sind. Body: {count,
+    compact_plates_start?, num_racks?, slots_per_rack?} oder statt slots_per_rack {racks: …}."""
+    body = body or {}
+    plan = {k: body[k] for k in ("num_racks", "slots_per_rack", "compact_plates_start") if k in body}
+    if "racks" in body:
+        plan["rack_overrides"] = body["racks"]
+    else:
+        plan["rack_type"] = rack_logic.COMPACT
+    try:
+        data = rack_store.apply_config(rack_store.load(), plan)
+        marked = rack_store.place_empty_plates(data, body.get("count"))
+    except rack_store.RackShrinkConflict as e:
+        raise HTTPException(409, detail={"detail": str(e), "slots": e.slots})
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"empty_plates": marked, "count": len(marked)}
 
 
 @router.put("/racks")
@@ -186,7 +208,7 @@ def update_config(body: dict):
     # Aufbau (Regale, Fächer, Höhe, Magazin-Fach) nicht während Farm oder Stresstest:
     # Die Fachwahl des laufenden Jobs rechnet mit dem alten Raster.
     struktur = {"num_racks", "slots_per_rack", "slot_height_mm", "magazine_slot",
-                "rack_type", "compact_clearance_mm", "compact_top_open"}
+                "rack_type", "compact_clearance_mm", "compact_top_open", "compact_plates_start"}
     if struktur & set(body or {}):
         from app.routers import autofarm
         autofarm.ensure_idle("Auto Farm oder Stresstest läuft — Regal-Aufbau erst nach dem Stopp ändern")

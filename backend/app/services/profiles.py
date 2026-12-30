@@ -34,7 +34,7 @@ _RACK_CONFIG_KEYS = ("num_racks", "slots_per_rack", "slot_height_mm", "slot_tole
                      # Bauart: fehlte bis v1.1.93. Ein Profil vom Standard-Regal setzte ein
                      # Kompakt-Regal auf 50 mm je Fach, und die Farm plante für einen
                      # 40-mm-Druck ein Fach statt drei.
-                     "rack_type", "compact_clearance_mm", "compact_top_open",
+                     "rack_type", "compact_clearance_mm", "compact_top_open", "compact_plates_start",
                      "rack_overrides")
 
 # Darunter kann es kein Standard-Regal sein: Dessen Halter allein sind 30 mm hoch

@@ -1937,6 +1937,7 @@ async def _do_macro(name: str, _recover: bool = True, _home: bool = True,
     """`_home=False`: nie selbst referenzieren (der Aufrufer fährt das als eigene
     Fahrt). `_time_factor` streckt das Zeitlimit bei verringertem Tempo."""
     _check_restart()
+    name = "\n".join(name.splitlines())       # Zeilen wie in den Prüfungen (control.send_klipper_gcode)
     db = SessionLocal()
     try:
         klipper = db.query(Device).filter(Device.device_type == PrinterType.KLIPPER).first()

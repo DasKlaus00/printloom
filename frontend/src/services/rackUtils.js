@@ -36,7 +36,7 @@ export function racksOf(rackData) {
 /* ── Kompakt-Regal (seit v1.1.80) ──────────────────────────────────────────
    Welches Fach ein Druck bekommt, sagt das Backend (/autofarm/forecast).
    FACH 1 IST OBEN (seit v1.1.81). Gerechnet wird mit der Höhe (1 = unten).
-   Leere Platten im letzten Regal ab Fach 1 (unterste zuerst gegriffen), Drucke ab
+   Leere Platten im letzten Regal, von oben oder von unten (compact_plates_start), Drucke ab
    Regal 1 Fach 1, nur angehängt; zwischen Druck und leerer Platte bleibt ein Fach frei. */
 export const isCompact = (rackData) => String(rackData?.rack_type ?? '').toLowerCase() === 'compact'
 
@@ -51,14 +51,6 @@ export const compactPlateSource = (rackData) => rackData?.next_plate ?? null
 /** Sind leere Platten eingetragen, an die der Arm gerade nicht kommt (rack_logic.compact_tight)? */
 export const compactPlatesOutOfReach = (rackData) =>
   !compactPlateSource(rackData) && (rackData?.empty_plates ?? []).length > 0
-
-/** Wo `count` neu eingelegte leere Platten liegen — wie im Backend
- *  (rack_logic.compact_fill_order): letztes Regal ab Fach 1 (oben), dann das davor. */
-export function compactPlannedPlates(nr, spr, count) {
-  const out = []
-  for (let r = nr; r >= 1; r--) for (let f = 1; f <= spr && out.length < count; f++) out.push(`${r}-${f}`)
-  return out
-}
 
 /** Fachliste ["3-6", "3-7", …] → zusammenhängende Bereiche, letztes Regal zuerst. */
 export function plateRanges(keys) {
@@ -76,7 +68,7 @@ export function plateRanges(keys) {
  *  gespeichert wurde (compact_configured), sind „oben offen" und die Plattenzahl aus der
  *  API nur Rückfälle (zu, 0) — dann gelten die Vorgaben. */
 export const COMPACT_PLAN_DEFAULTS = {
-  nr: 3, spr: COMPACT_DEFAULT_SLOTS, pitch: 16, topOpen: true, clearance: 8, plates: 18,
+  nr: 3, spr: COMPACT_DEFAULT_SLOTS, pitch: 16, topOpen: true, clearance: 8, plates: 18, start: 'top',
 }
 export function compactPlanFrom(rack) {
   const d = { ...COMPACT_PLAN_DEFAULTS }
@@ -85,13 +77,14 @@ export function compactPlanFrom(rack) {
   if (rack.slots_per_rack) d.spr = rack.slots_per_rack
   if (rack.slot_height_mm) d.pitch = rack.slot_height_mm
   if (rack.compact_clearance_mm != null) d.clearance = rack.compact_clearance_mm
+  if (rack.compact_plates_start) d.start = rack.compact_plates_start
   const marked = (rack.empty_plates ?? []).length
   if (rack.compact_configured) d.topOpen = !!rack.compact_top_open
   if (rack.compact_configured || marked) d.plates = marked
   return d
 }
 
-/** Sollen die leeren Platten neu ab Fach 1 markiert werden? Nur, wenn sich ihre Zahl oder
+/** Sollen die leeren Platten neu markiert werden? Nur, wenn sich ihre Zahl oder
  *  die Regalzahl geändert hat. Sonst liegen sie, wo sie gespeichert sind: Nach fünf
  *  geholten Platten sind die untersten Fächer leer, und dorthin griffe der Arm. `baseNr` = Regalzahl
  *  beim Öffnen: Nach einem halben Speichern steht im Regal schon die neue. */
