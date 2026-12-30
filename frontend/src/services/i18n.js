@@ -3312,6 +3312,7 @@ const EN_STRINGS = {
   "Schnellere Armfahrten sind an: Diese Vorschau zeigt den gemessenen Weg. Beim Fahren kann er je nach Lage des Arms abweichen.": "Faster arm moves are on: this preview shows the calibrated path. When driving, it can differ depending on where the arm is.",
   "Der Merker zur erhöhten Beschleunigung des OTTOeject ist unlesbar. Keine Fahrt: Notaus auslösen und dann „Fortsetzen“, Klipper nimmt beim Neustart wieder den Wert aus seiner Konfiguration": "The note about the raised OTTOeject acceleration is unreadable. No move: trigger the emergency stop and then \"Resume\"; on restart Klipper takes the value from its configuration again",
   "Der Arm fährt noch — gleich noch einmal. Die neue Fahrt wurde nicht gesendet": "The arm is still moving — try again in a moment. The new move was not sent",
+  "Das genannte Fach räumen und im Regal auf leer stellen, dann fortsetzen. Oder den Druck herausnehmen und bestätigen.": "Clear the slot named here and set it to empty in the rack, then resume. Or take the print out and confirm.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

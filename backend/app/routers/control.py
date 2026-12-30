@@ -1314,7 +1314,7 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
     geom = _geometry_from_request(request)
     _assert_free_way([_motion.canon_op(op)])
     if _motion.canon_op(op) in ("grab", "grab_magazine"):
-        text = start_checks.grab_problem(_motion.merge_defaults(geom), _rack_config(), _motion.canon_op(op), rack, slot)
+        text = start_checks.grab_problem(_motion.merge_defaults(geom), _rack_config(), _motion.canon_op(op), rack, slot, removable=set())
         if text:
             raise HTTPException(409, text)
     elif _motion.canon_op(op) == "store" and rack and slot:

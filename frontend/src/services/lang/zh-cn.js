@@ -2949,4 +2949,5 @@ export default {
   "Schnellere Armfahrten sind an: Diese Vorschau zeigt den gemessenen Weg. Beim Fahren kann er je nach Lage des Arms abweichen.": "更快的机械臂运动已开启：此预览显示的是已标定的路径。实际运动时可能因机械臂位置而不同。",
   "Der Merker zur erhöhten Beschleunigung des OTTOeject ist unlesbar. Keine Fahrt: Notaus auslösen und dann „Fortsetzen“, Klipper nimmt beim Neustart wieder den Wert aus seiner Konfiguration": "OTTOeject 加速度提高的记录无法读取。不会移动：请触发急停，然后点“继续”，Klipper 重启时会恢复其配置中的数值",
   "Der Arm fährt noch — gleich noch einmal. Die neue Fahrt wurde nicht gesendet": "机械臂仍在移动 — 请稍后重试。新的运动未发送",
+  "Das genannte Fach räumen und im Regal auf leer stellen, dann fortsetzen. Oder den Druck herausnehmen und bestätigen.": "请清空所示格位并在货架中将其设为空，然后继续。或者取出打印件并确认。",
 }

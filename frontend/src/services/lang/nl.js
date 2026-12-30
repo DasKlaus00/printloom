@@ -2949,4 +2949,5 @@ export default {
   "Schnellere Armfahrten sind an: Diese Vorschau zeigt den gemessenen Weg. Beim Fahren kann er je nach Lage des Arms abweichen.": "Snellere armbewegingen staan aan: deze voorvertoning toont de ingemeten weg. Bij het rijden kan die afwijken, afhankelijk van waar de arm staat.",
   "Der Merker zur erhöhten Beschleunigung des OTTOeject ist unlesbar. Keine Fahrt: Notaus auslösen und dann „Fortsetzen“, Klipper nimmt beim Neustart wieder den Wert aus seiner Konfiguration": "De notitie over de verhoogde versnelling van de OTTOeject is onleesbaar. Geen beweging: activeer de noodstop en daarna „Hervatten”; bij de herstart neemt Klipper weer de waarde uit zijn configuratie",
   "Der Arm fährt noch — gleich noch einmal. Die neue Fahrt wurde nicht gesendet": "De arm beweegt nog — probeer het zo meteen opnieuw. De nieuwe beweging is niet verzonden",
+  "Das genannte Fach räumen und im Regal auf leer stellen, dann fortsetzen. Oder den Druck herausnehmen und bestätigen.": "Maak het genoemde vak leeg en zet het in het rek op leeg, hervat dan. Of haal de print eruit en bevestig.",
 }

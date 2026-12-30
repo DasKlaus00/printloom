@@ -3,6 +3,7 @@
 Aufbau wie an einer echten Anlage: 22 Fächer zu 16 mm, Fach 1 oben. Die Welt prüft bei jeder Fahrt
 mit, was der Arm im engen Regal berühren würde (`eng`)."""
 import asyncio
+import json
 import re
 
 import pytest
@@ -12,6 +13,7 @@ pytest.importorskip("fastapi")
 from app.routers import autofarm as af, control  # noqa: E402
 from app.services import rack_logic, rack_store, start_checks, storage  # noqa: E402
 from farm_simulator import api, bis, ende, farm, fertig, jobs, start  # noqa: E402,F401
+from test_farm_laeuft_weiter import _echter_status, druckt, neustart  # noqa: E402
 
 SPR, PITCH = 22, 16
 
@@ -335,3 +337,133 @@ def test_platz_unter_der_untersten_leeren_platte_bleibt_trotz_gesperrtem_fach():
         d["slots"][f"1-{f}"]["empty_plate"] = True
     d["slots"]["1-10"]["status"] = "locked"
     assert rack_logic.store_slot(d, 20) == "1-14"
+
+
+@pytest.mark.parametrize("weg", ["control", "lift", "in", "front"])
+def test_handgriff_und_einmessen_sehen_die_platte_darunter(farm, monkeypatch, weg):
+    """Von Hand wird nur die gewählte Platte geholt, die darunter bleibt liegen."""
+    aufbau(farm, 1, {1: [5, 6]}, grab_out=5, grab_below=5)
+    d = rack_store.load()
+    d.update(compact_gripper_mm=12, compact_headroom_mm=80)
+    rack_store.save(d)
+    from app.routers import calibration as api_cal
+    gefahren = []
+
+    async def pos(_db):
+        return {"x": 0.0, "y": 0.0, "z": 0.0}
+
+    async def fahre(*a, **k):
+        gefahren.append(a)
+    monkeypatch.setattr(api_cal, "_arm_position", pos)
+    monkeypatch.setattr(api_cal, "_run", fahre)
+    monkeypatch.setattr(api_cal, "_check_script", lambda *a: None)
+    monkeypatch.setattr(api_cal.cal, "sets_down", lambda *a: False)
+    monkeypatch.setattr(api_cal.cal, "step_script", lambda *a, **k: ("G1", {"id": weg, "y": 0}))
+
+    async def griff():
+        async with api() as c:
+            if weg == "control":
+                return await c.post("/api/control/ottoeject/op", json={"op": "grab", "rack": 1, "slot": 5})
+            return await c.post("/api/control/ottoeject/calibration/step", json={"op": "grab", "rack": 1, "slot": 5, "index": 1})
+    r = asyncio.run(griff())
+    assert r.status_code == 409 and "Fach 1-6" in r.text, r.text
+    assert gefahren == [] and farm.fahrten == []
+
+
+def test_nach_dem_umbuchen_faehrt_store_ins_neue_fach(farm, monkeypatch):
+    aufbau(farm, 1, {1: range(1, 4)}, grab_out=5)
+    alt, stand = [], {}
+    echt = af._eject_gates
+
+    async def davor(device):
+        """Während des Drucks ist oben ein Druck dazugekommen: Die Reservierung passt nicht mehr."""
+        await echt(device)
+        if not alt:
+            slot = af._farm["jobs"][0]["slot"]
+            rack, fach = slot.split("-")
+            with rack_store.edit() as d:
+                d["slots"][f"{rack}-{int(fach) - 1}"].update(status="locked", object_height_mm=None)
+            alt.append(slot)
+    monkeypatch.setattr(af, "_eject_gates", davor)
+
+    async def zwischen(c, name):
+        if name.startswith("Removing") and not stand:
+            stand["zustand"] = storage.read_json(af.STATE_PATH)["slot"]
+            stand["liste"] = storage.read_json(af.QUEUE_PATH, {})
+            stand["regal"] = {k: s["status"] for k, s in rack_store.load()["slots"].items()}
+            stand["job"] = af._farm["jobs"][0]["slot"]
+    assert lauf(farm, 1, zwischen) == (False, None)
+    neu = stand["job"]
+    assert neu != alt[0] and fahrten(farm, "Store") == [neu.replace("-", "-")]
+    assert farm.verstoesse == []
+    # Schon vor der Fahrt steht das neue Fach in allem, was einen Neustart überlebt.
+    assert stand["zustand"] == neu and f'"{neu}"' in json.dumps(stand["liste"])
+    assert (stand["regal"][neu], stand["regal"][alt[0]]) == ("printing", "free")
+    assert rack_store.load()["slots"][neu]["status"] == "done"
+
+
+def _reservierung_stoeren(monkeypatch):
+    """Vor dem Auswerfen liegt oben ein Druck dazu: Die Farm muss umbuchen. → [altes Fach]"""
+    alt, echt = [], af._eject_gates
+
+    async def davor(device):
+        await echt(device)
+        if not alt:
+            slot = next(j["slot"] for j in af._farm["jobs"] if j["status"] != "done")
+            rack, fach = slot.split("-")
+            with rack_store.edit() as d:
+                d["slots"][f"{rack}-{int(fach) - 1}"].update(status="locked", object_height_mm=None)
+            alt.append(slot)
+    monkeypatch.setattr(af, "_eject_gates", davor)
+    return alt
+
+
+def test_neustart_nach_dem_umbuchen_kennt_das_neue_fach(farm, monkeypatch):
+    aufbau(farm, 1, {1: range(1, 4)}, grab_out=5)
+    alt = _reservierung_stoeren(monkeypatch)
+    jobs(1)
+    farm.hoehe = 20.0
+
+    async def ablauf():
+        haengt = asyncio.Event()
+
+        async def vor(name):
+            if name.startswith("Removing"):
+                haengt.set()
+                await asyncio.Event().wait()         # die Fahrt kommt nie zurück: Neustart
+        farm.vor_fahrt = vor
+        async with api() as c:
+            assert (await start(c)).status_code == 200
+            await asyncio.wait_for(haengt.wait(), 30)
+            neu = af._farm["jobs"][0]["slot"]
+            await neustart()
+            return neu
+    neu = asyncio.run(asyncio.wait_for(ablauf(), 60))
+    slots = rack_store.load()["slots"]
+    assert neu != alt[0] and af._farm["jobs"][0]["slot"] == neu
+    assert af._farm["recovery"]["slot"] == neu
+    assert (slots[neu]["status"], slots[alt[0]]["status"]) == ("printing", "free")
+
+
+def test_uebernommener_druck_bucht_um_und_faehrt_ins_neue_fach(farm, monkeypatch):
+    aufbau(farm, 1, {1: range(1, 4)}, grab_out=5)
+    jobs(1)
+    farm.hoehe = 20.0
+    _echter_status(farm)
+
+    async def ablauf():
+        async with api() as c:
+            assert (await start(c)).status_code == 200
+            assert await bis(druckt(farm), 30)
+            await neustart()
+            alt = _reservierung_stoeren(monkeypatch)
+            r = await c.post("/api/autofarm/recovery/adopt")
+            assert r.status_code == 200, r.text
+            farm.lange = False
+            assert await bis(lambda: fahrten(farm, "Store") or af._farm["paused"], 30)
+            neu = next(k for k, s in rack_store.load()["slots"].items()
+                       if s["status"] in ("printing", "done"))
+            await ende(c)
+            return alt[0], neu
+    alt, neu = asyncio.run(asyncio.wait_for(ablauf(), 60))
+    assert neu != alt and fahrten(farm, "Store") == [neu]
