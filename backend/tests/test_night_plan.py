@@ -202,6 +202,8 @@ def test_vorschau_nennt_den_zustand_der_farm(monkeypatch):
     client = TestClient(app)
     rack_store.save(magazine())
     monkeypatch.setitem(af._farm, "jobs", [job(1)])
+    for key in ("running", "paused", "error", "error_help", "error_class", "recovery", "stop_reason"):
+        monkeypatch.setitem(af._farm, key, None)      # nichts vom Test davor
     assert client.get("/api/autofarm/night-plan").json()["farm"]["state"] == "off"
     for key, value in {"running": True, "paused": True, "error": "Magazin leer"}.items():
         monkeypatch.setitem(af._farm, key, value)
