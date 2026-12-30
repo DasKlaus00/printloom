@@ -585,10 +585,11 @@ async def test_ablegen_in_schritten_gilt_erst_nach_dem_letzten(anlage, monkeypat
     if not motion.is_compact(g):
         pytest.skip("nur Kompakt-Regal")
     ids, gesperrt = ["carry", "drop", "leave"], []
-    monkeypatch.setattr(autofarm, "hand_store", gesperrt.append)
     monkeypatch.setattr(cal, "step_script", lambda *a: ("G1 Y10", {"id": ids[a[4]]}))
 
-    async def senden(db, script, kind=None, *_rest):
+    async def senden(db, script, kind=None, slot=None, stores=False):
+        if stores:
+            gesperrt.append([slot])
         kinds.append(kind)
         return script, False
     monkeypatch.setattr(control, "_send_script", senden)

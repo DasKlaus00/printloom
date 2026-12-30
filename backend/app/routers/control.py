@@ -269,14 +269,15 @@ def _store_slots(script: str) -> list:
 
 
 async def _send_script(db: Session, script: str, kind: Optional[str] = None,
-                       slot: Optional[str] = None) -> tuple:
+                       slot: Optional[str] = None, stores: bool = False) -> tuple:
     """Script an den OTTOeject (Notaus-Sperre, RACK=-Spiegelung) → (gesendet, läuft).
-    `kind`, `slot`: Operation und Fach dahinter, wenn der G-code sie nicht selbst nennt."""
+    `kind`, `slot`: Operation und Fach dahinter, wenn der G-code sie nicht selbst nennt.
+    `stores`: Die Platte ragt schon ins Fach, ist aber noch nicht abgelegt (Einzelschritt)."""
     from app.routers import autofarm
     klipper = _klipper(db, bewegt=True, greift=not _only_xz(script), faehrt=_moves(script))
     kinds = [kind, *(autofarm._macro_kind(name) for name in _command_names(script))]
     autofarm.hand_plate(kinds)
-    if "store" in kinds:
+    if stores or "store" in kinds:
         autofarm.hand_store([slot] if slot else _store_slots(script))
     script = _mirror_for_device(script)
     running = await _fire_moonraker_script(f"{_base(klipper)}/printer/gcode/script", script)

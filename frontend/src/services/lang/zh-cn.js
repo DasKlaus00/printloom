@@ -2733,4 +2733,5 @@ export default {
   "Menge erhöhen": "增加数量",
   "Zuletzt wurde eine Platte gegriffen, und der Schnelltest fährt nur mit leerem Greifer. Sieh nach: Ist er leer, hier bestätigen. Sonst erst ablegen oder abnehmen.": "上次抓取了一块打印板，而快速测试只能在夹爪为空时运行。请查看：如果夹爪为空，请在此确认；否则请先放回或取下打印板。",
   "Zuletzt wurde von Hand eine Platte gegriffen. Nachsehen: Ist der Greifer leer, „Greifer ist leer“ tippen, sonst erst ablegen oder abnehmen.": "上次手动抓取了一块打印板。请查看：如果夹爪为空，请点击“夹爪为空”，否则请先放回或取下打印板。",
+  "Das Zielfach konnte nicht gesperrt werden (Regal nicht gespeichert) — es hat sich nichts bewegt": "无法锁定目标格位（货架未保存）— 没有任何移动",
 }

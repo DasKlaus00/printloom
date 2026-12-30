@@ -2733,4 +2733,5 @@ export default {
   "Menge erhöhen": "Aantal verhogen",
   "Zuletzt wurde eine Platte gegriffen, und der Schnelltest fährt nur mit leerem Greifer. Sieh nach: Ist er leer, hier bestätigen. Sonst erst ablegen oder abnehmen.": "Er is net een plaat gepakt en de sneltest rijdt alleen met een lege grijper. Kijk even: is hij leeg, bevestig dat hier. Leg de plaat anders eerst weg of haal hem eraf.",
   "Zuletzt wurde von Hand eine Platte gegriffen. Nachsehen: Ist der Greifer leer, „Greifer ist leer“ tippen, sonst erst ablegen oder abnehmen.": "Er is net met de hand een plaat gepakt. Kijk even: is de grijper leeg, tik op “Grijper is leeg”, leg de plaat anders eerst weg of haal hem eraf.",
+  "Das Zielfach konnte nicht gesperrt werden (Regal nicht gespeichert) — es hat sich nichts bewegt": "Het doelvak kon niet worden vergrendeld (rek niet opgeslagen) — er is niets bewogen",
 }

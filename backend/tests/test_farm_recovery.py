@@ -538,3 +538,48 @@ def test_unlesbares_regal_haelt_die_handfahrt_auf(hand):
     with pytest.raises(storage.BrokenFile):
         fahre("G1 Y10", "store", "1-4")
     assert gesendet == []
+
+
+@pytest.mark.parametrize("load, bed_job, danach", [
+    ({"job": 7, "mm": 80.0}, None, "locked"), (None, 7, "locked"), (None, None, "free")])
+def test_farmdruck_im_drucker_mit_pfeiltasten_geholt(hand, monkeypatch, load, bed_job, danach):
+    """Der Griff ging an Printloom vorbei; nur beim Direktdruck wird nichts gesperrt."""
+    fahre, _ = hand
+    autofarm._farm.update(bed="printed", _bed_load=load)
+    monkeypatch.setitem(autofarm._farm, "_bed_job", bed_job)
+    fahre("G1 Y10", "store", "1-4")
+    assert autofarm.rack_store.load()["slots"]["1-4"]["status"] == danach
+
+
+def test_hoehe_eines_anderen_drucks_zaehlt_nicht(hand):
+    fahre, _ = hand
+    autofarm._farm.update(arm={"holding": "printed", "from": "", "job_id": 1},
+                          _bed_load={"job": 2, "mm": 5.0}, bed_print={"height_mm": 5.0})
+    fahre("G1 Y10", "store", "1-4")
+    assert autofarm.rack_store.load()["slots"]["1-4"]["object_height_mm"] == autofarm.end_limit_mm()
+
+
+def test_sperre_nicht_speicherbar_dann_keine_fahrt(hand, monkeypatch):
+    fahre, gesendet = hand
+    autofarm._farm["arm"] = {"holding": "printed", "from": "", "job_id": 1}
+
+    def voll(*_a, **_k):
+        raise OSError("voll")
+    monkeypatch.setattr(autofarm.rack_store, "update_slot", voll)
+    with pytest.raises(autofarm.HTTPException) as e:
+        fahre("G1 Y10", "store", "1-4")
+    assert e.value.status_code == 507 and gesendet == []
+
+
+def test_abgelehnte_handfahrt_sperrt_nichts(hand, monkeypatch):
+    """Notaus oder laufende Farm: erst ablehnen, dann buchen."""
+    from app.routers import control
+    fahre, gesendet = hand
+    autofarm._farm["arm"] = {"holding": "printed", "from": "", "job_id": 1}
+
+    def notaus(*_a, **_k):
+        raise autofarm.HTTPException(409, "Notaus")
+    monkeypatch.setattr(control, "_klipper", notaus)
+    with pytest.raises(autofarm.HTTPException):
+        fahre("G1 Y10", None, "1-4", True)
+    assert autofarm.rack_store.load()["slots"]["1-4"]["status"] == "free" and gesendet == []

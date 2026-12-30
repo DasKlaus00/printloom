@@ -390,6 +390,12 @@ _BED_TEXT = {"plate": "eine leere Platte", "printing": "eine Platte mit (laufend
 STATE_UNSAVED = "Farm-Zustand konnte nicht gespeichert werden — ist der Datenträger voll?"
 
 
+def _bed_job():
+    """Auftrag, dessen Druck laut Buchung im Drucker liegt; None bei Direktdruck. Nach einem
+    Neustart ist nur noch die Nummer bekannt (_bed_job), nicht mehr die Höhe (_bed_load)."""
+    return (_farm.get("_bed_load") or {}).get("job") or _farm.get("_bed_job")
+
+
 def _persist_state() -> bool:
     """Aktuellen Laufzustand wegschreiben (billig: kleine Datei, atomar). False: nicht
     gespeichert; vor der nächsten Fahrt hält _saved_gate die Farm dann an."""
@@ -404,7 +410,7 @@ def _persist_state() -> bool:
             "step_total":     _farm.get("seq_step_total"),
             "step_label":     _farm.get("seq_step_label") or "",
             "waits_for_print": bool(_farm.get("_waits_for_print")),
-            "bed_job_id":     (_farm.get("_bed_load") or {}).get("job"),
+            "bed_job_id":     _bed_job(),
             "arm":            _farm.get("arm") or dict(_ARM_EMPTY),
             "bed":            _farm.get("bed") or "empty",
             "bed_print":      _farm.get("bed_print"),
@@ -431,6 +437,7 @@ def _clear_state():
         storage.write_json(STATE_PATH, {"running": False, "arm": dict(_ARM_EMPTY),
                                         "bed": _farm.get("bed") or "empty",
                                         "bed_print": _farm.get("bed_print"),
+                                        "bed_job_id": _bed_job(),
                                         "plate_after": _farm.get("plate_after"),
                                         "paused_by": _farm.get("paused_by"),
                                         "storing": _farm.get("_storing"),
@@ -484,6 +491,8 @@ def _set_bed(state: str) -> bool:
     _farm["bed"] = state
     if state in ("empty", "plate"):
         _farm.pop("_bed_load", None)
+    if state != "printed":
+        _farm.pop("_bed_job", None)      # leer oder ein neuer Druck: der alte zählt nicht mehr
     return _persist_state()
 
 
@@ -683,6 +692,7 @@ def _init_recovery():
         _farm["paused_by"] = "user"
     _farm["recovery"] = rec
     _farm["_hand_plate"] = bool(rec.get("hand_plate"))
+    _farm["_bed_job"] = rec.get("bed_job_id")
     _farm["arm"] = rec.get("arm") or dict(_ARM_EMPTY)
     _farm["bed"] = rec.get("bed") or "empty"
     _load_bed_print(rec)
@@ -4101,7 +4111,7 @@ def hand_plate(kinds, done: bool = False) -> None:
                 and (_farm.get("arm") or {}).get("holding", "none") == "none"):
             # Der Druck kommt aus dem Drucker an den Greifer: Bestätigt jemand danach das Bett
             # als leer, wüsste sonst niemand mehr von ihm.
-            _set_arm("unknown", "", (_farm.get("_bed_load") or {}).get("job"))
+            _set_arm("unknown", "", _bed_job())
     elif done and kinds and kinds[-1] in legt:       # die Reihenfolge im G-code entscheidet
         set_hand_plate(False)
 
@@ -4111,26 +4121,37 @@ def hand_store(slots) -> None:
     Zielfach gesperrt. Die Farm weiß nichts von der Ablage und hielte es später für frei, ob
     nach einem Absturz, einem Stopp oder in der Pause. Beim Einmessen mit leeren Platten
     ändert sich nichts. `slots` leer: Ziel unbekannt, dann die reservierten Fächer."""
-    if (_farm.get("arm") or {}).get("holding", "none") not in ("printed", "unknown"):
+    # Liegt laut Buchung ein Druck der Farm im Drucker, kann er auch mit den Pfeiltasten an den
+    # Greifer gekommen sein. Ein Direktdruck (ohne Auftrag) sperrt nichts: Der Arm holt ihn nie.
+    farmdruck = _farm.get("bed") in ("printing", "printed") and _bed_job()
+    if (_farm.get("arm") or {}).get("holding", "none") not in ("printed", "unknown") and not farmdruck:
         return
     if not slots:
-        return _lock_reserved_slots()
+        _lock_reserved_slots()
     # Unlesbar heißt hier: gar nicht erst fahren (503), statt ohne Sperre abzulegen.
     faecher = (rack_store.load() if rack_store.exists() else {}).get("slots") or {}
     for slot in slots:
         fach = faecher.get(slot)
-        if fach and fach.get("status") not in ("done", "locked", "occupied"):
-            _lock_hand_slot(slot, max(float(fach.get("object_height_mm") or 0.0), _hand_print_height()))
+        if not fach or fach.get("status") in ("done", "occupied"):
+            continue
+        # Auch ein schon gesperrtes: Der Druck ragt in die Fächer darüber.
+        hoch, bisher = _hand_print_height(), float(fach.get("object_height_mm") or 0.0)
+        if fach.get("status") != "locked" or hoch > bisher:
+            _lock_hand_slot(slot, max(bisher, hoch))
+    if _farm.get("_rack_todo"):         # Sperre nicht geschrieben: nicht ablegen
+        raise HTTPException(507, "Das Zielfach konnte nicht gesperrt werden (Regal nicht gespeichert) — "
+                                 "es hat sich nichts bewegt")
 
 
 def _hand_print_height() -> float:
     """Wie hoch kann der Druck am Greifer sein? Er ragt in die Fächer darüber. Unbekannt ist
     nicht null: dann so hoch, wie der Arm höchstens holt."""
-    job_id = (_farm.get("arm") or {}).get("job_id")
+    load = _farm.get("_bed_load") or {}
+    job_id = (_farm.get("arm") or {}).get("job_id") or _bed_job()
     job = next((j for j in _farm.get("jobs") or [] if j.get("id") == job_id), None) if job_id else None
-    mm = max(_print_height(job), float((_farm.get("_bed_load") or {}).get("mm") or 0.0),
-             float((_farm.get("bed_print") or {}).get("height_mm") or 0.0))
-    return mm if mm > 0 else end_limit_mm()
+    # Nur Angaben zu genau diesem Auftrag; die Höhe eines anderen Drucks wäre womöglich zu klein.
+    mm = max(_print_height(job), float(load.get("mm") or 0.0) if job_id and load.get("job") == job_id else 0.0)
+    return mm if mm > 0 else max(end_limit_mm(), float((_farm.get("bed_print") or {}).get("height_mm") or 0.0))
 
 
 def _lock_hand_slot(slot: str, height_mm=None) -> None:
@@ -7809,6 +7830,7 @@ async def dismiss_recovery(body: Optional[dict] = None):
         _farm.pop("_hand_plate", None)
     if body.get("bed_cleared", True):
         _farm["bed"] = "empty"
+        _farm.pop("_bed_job", None)
     _note_plates_removed(holding, bed)
     # Position gilt nach einem Abbruch immer als unbekannt → vor der nächsten
     # Bewegung wird referenziert.

@@ -116,8 +116,9 @@ def _assert_gripper_empty() -> None:
                                  "leer, „Greifer ist leer“ tippen, sonst erst ablegen oder abnehmen.")
 
 
-async def _run(db: Session, script: str, kind: str | None = None, slot: str | None = None) -> bool:
-    _script, running = await control._send_script(db, script, kind, slot)
+async def _run(db: Session, script: str, kind: str | None = None, slot: str | None = None,
+               stores: bool = False) -> bool:
+    _script, running = await control._send_script(db, script, kind, slot, stores)
     return running
 
 
@@ -183,13 +184,10 @@ async def step(request: dict, db: Session = Depends(get_db)):
     except ValueError as e:
         raise HTTPException(400, str(e))
     _check_script(g, script, op, w)
-    if op == "store" and point["id"] != "carry":     # ab hier ragt die Platte ins Fach
-        from app.routers import autofarm
-        autofarm.hand_store([f"{w['rack']}-{w['slot']}"])
     # Beim Ablegen ist die Platte erst nach dem Herausfahren vom Greifer. Der letzte Schritt
     # allein genügt nicht: Vor dem Einlernen des Einlege-Punkts endet der Ablauf vor dem Regal.
     running = await _run(db, script, op if op == "grab" or point["id"] == "leave" else None,
-                         f"{w['rack']}-{w['slot']}")
+                         f"{w['rack']}-{w['slot']}", stores=op == "store" and point["id"] != "carry")
     return {"success": True, "script": script, "running": running, "step": point["id"]}
 
 

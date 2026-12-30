@@ -3096,6 +3096,7 @@ const EN_STRINGS = {
   "Menge erhöhen": "Increase quantity",
   "Zuletzt wurde eine Platte gegriffen, und der Schnelltest fährt nur mit leerem Greifer. Sieh nach: Ist er leer, hier bestätigen. Sonst erst ablegen oder abnehmen.": "A plate was picked up last, and the quick test only runs with an empty gripper. Take a look: if it is empty, confirm here. Otherwise store or remove the plate first.",
   "Zuletzt wurde von Hand eine Platte gegriffen. Nachsehen: Ist der Greifer leer, „Greifer ist leer“ tippen, sonst erst ablegen oder abnehmen.": "A plate was last picked up by hand. Take a look: if the gripper is empty, tap “Gripper is empty”, otherwise store or remove the plate first.",
+  "Das Zielfach konnte nicht gesperrt werden (Regal nicht gespeichert) — es hat sich nichts bewegt": "The target slot could not be locked (rack not saved) — nothing has moved",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */
