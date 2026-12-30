@@ -732,9 +732,11 @@ async def _take_error_photo(device_id: int, job_id, photos: dict) -> None:
 def _add_photo_to_history(job_id, name: str) -> None:
     """War der Druck schneller verbucht als fotografiert, das Bild nachtragen."""
     items = storage.read_json(COMPLETED_PATH, [])
-    last = items[0] if isinstance(items, list) and items and isinstance(items[0], dict) else {}
-    if job_id is not None and last.get("jobId") == job_id and last.get("status") != "done" and not last.get("photo"):
-        last["photo"] = name
+    # Neueste zuerst. Nur die jüngsten: Nummern beginnen nach dem Leeren der Liste neu.
+    recent = items[:5] if isinstance(items, list) else []
+    entry = next((i for i in recent if isinstance(i, dict) and i.get("jobId") == job_id), {})
+    if job_id is not None and entry and entry.get("status") != "done" and not entry.get("photo"):
+        entry["photo"] = name
         storage.write_json(COMPLETED_PATH, items)
 
 

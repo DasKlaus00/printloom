@@ -290,7 +290,20 @@ async def health_check():
 # Endpunkt gleich, statt Vorgaben auszuliefern oder sie beim Speichern über die
 # echten Daten zu schreiben. Die Oberfläche übersetzt DATEI_UNLESBAR und verweist
 # auf System → Datenspeicher.
+from fastapi.exception_handlers import request_validation_exception_handler  # noqa: E402
+from fastapi.exceptions import RequestValidationError  # noqa: E402
 from app.services.storage import BrokenFile as _BrokenFile  # noqa: E402
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_handler(request: Request, exc: RequestValidationError):
+    """Wie FastAPI. Dessen Antwort enthält die Eingabe; steht darin NaN oder ein halbes
+    Emoji, lässt sie sich nicht ausliefern, und aus dem 422 wurde ein 500."""
+    try:
+        return await request_validation_exception_handler(request, exc)
+    except ValueError:                          # auch UnicodeEncodeError
+        return JSONResponse(status_code=422, content={"detail": [
+            {"type": e.get("type"), "msg": "Ungültiger Wert"} for e in exc.errors()]})
 
 
 @app.exception_handler(_BrokenFile)

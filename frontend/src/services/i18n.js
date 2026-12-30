@@ -3045,6 +3045,7 @@ const EN_STRINGS = {
   "Name fehlt oder ist länger als {0} Zeichen": "Name is missing or longer than {0} characters",
   "{0}: Der Abstand muss zwischen 1 und {1} liegen": "{0}: the interval must be between 1 and {1}",
   "{0} Drucke, {1} Arbeit. Wann alles fertig ist, hängt von den Hinweisen unten ab.": "{0} prints, {1} of work. When everything is done depends on the notes below.",
+  "Der Name enthält ein ungültiges Zeichen": "The name contains an invalid character",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

@@ -1369,7 +1369,9 @@ async def import_backup(body: dict):
         return await _import_backup(body)
 
 
-async def _import_backup(body: dict):
+async def _import_backup(body: dict, exact: bool = False):
+    """`exact`: eine eigene tägliche Sicherung. Ein leerer Abschnitt heißt dort „war leer“ und
+    wird auch so zurückgeholt; in fremden Backups heißt er „nicht dabei“."""
     password = None
     backup = body
     if isinstance(body.get("backup"), dict) and "schema" not in body:
@@ -1389,12 +1391,21 @@ async def _import_backup(body: dict):
             raise HTTPException(400, f"Backup-Gerät „{(d or {}).get('name', '?')}“: Port ist keine Zahl")
     # Alle Abschnitte prüfen, BEVOR etwas geschrieben wird.
     prepared, notes = {}, []
+    rules = _data_file_rules()
     for path, key in _backup_files():
         if key in backup and backup[key] not in (None, {}, []):
             data, note = _prepare_section(key, backup[key])
             prepared[key] = (path, data)
             if note:
                 notes.append(note)
+        elif exact and backup.get(key) is not None and key in rules:
+            expect, default = rules[key]
+            if not isinstance(backup[key], expect):
+                raise HTTPException(400, f"Backup-Abschnitt „{key}“ hat die falsche Form "
+                                         f"(erwartet {expect.__name__})")
+            # Nur, wo leer der normale Anfang ist. Eingemessene Positionen fallen nie weg.
+            if key != "geometry" and default() == backup[key] and os.path.exists(path):
+                prepared[key] = (path, backup[key])
     restored = []
     unmapped = []
     dropped: dict = {}
@@ -1498,7 +1509,7 @@ async def restore_saved_backup(name: str):
     with _Wartung("Backup wird eingespielt"):
         before = await asyncio.to_thread(
             nightly.write_backup, autofarm._now_in_tz(autofarm._user_tz()), True)
-        result = await _import_backup(data)
+        result = await _import_backup(data, exact=True)
     logger.info(f"Automatic backup {name} restored, previous state: {before}")
     return {**result, "before": before, **_nightly_view()}
 

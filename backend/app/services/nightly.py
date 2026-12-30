@@ -74,7 +74,7 @@ def backups() -> list:
     out = []
     try:
         names = os.listdir(BACKUP_DIR)
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return []
     for name in names:
         if not _ANY.fullmatch(name):
@@ -99,12 +99,14 @@ def read_backup(name: str) -> dict:
     return storage.read_json_checked(path, None, expect=dict)
 
 
-def _prune(keep: int) -> None:
-    """Nur eigene Dateien, und erst, nachdem die neue geschrieben ist."""
-    all_ = backups()
+def _prune(keep: int, fresh: str) -> None:
+    """Nur eigene Dateien, und erst, nachdem die neue (`fresh`) geschrieben ist. Die bleibt
+    immer: Ging die Uhr einmal vor, wäre sie sonst nach Datum die älteste und fiele sofort."""
+    all_ = [b for b in backups() if b["name"] != fresh]
+    daily = keep - bool(_DAILY.fullmatch(fresh))
     old = [b for b in all_ if not b["before_restore"]]
-    old = sorted(old, key=lambda b: b["date"], reverse=True)[keep:]
-    old += [b for b in all_ if b["before_restore"]][KEEP_BEFORE:]
+    old = sorted(old, key=lambda b: b["date"], reverse=True)[daily:]
+    old += [b for b in all_ if b["before_restore"]][KEEP_BEFORE - bool(not _DAILY.fullmatch(fresh)):]
     for b in old:
         try:
             os.remove(os.path.join(BACKUP_DIR, b["name"]))
@@ -119,7 +121,7 @@ def write_backup(now: datetime, before_restore: bool = False) -> str:
     data = system._build_backup(False, None)
     name = f"printloom-{now:%Y-%m-%d}" + (f"-vor-zurueckholen-{now:%H%M%S}" if before_restore else "") + ".json"
     storage.write_json(os.path.join(BACKUP_DIR, name), data)
-    _prune(settings()["backup_keep"])
+    _prune(settings()["backup_keep"], name)
     return name
 
 

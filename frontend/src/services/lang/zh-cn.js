@@ -2682,4 +2682,5 @@ export default {
   "Name fehlt oder ist länger als {0} Zeichen": "名称缺失或超过 {0} 个字符",
   "{0}: Der Abstand muss zwischen 1 und {1} liegen": "{0}：间隔必须在 1 到 {1} 之间",
   "{0} Drucke, {1} Arbeit. Wann alles fertig ist, hängt von den Hinweisen unten ab.": "{0} 个打印，耗时 {1}。全部完成的时间取决于下方的提示。",
+  "Der Name enthält ein ungültiges Zeichen": "名称包含无效字符",
 }

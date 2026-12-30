@@ -40,6 +40,9 @@ def _load() -> dict:
     data = storage.read_json_checked(PATH, None, expect=dict)
     if data is None:
         return default_data()
+    for key in UNITS:
+        if key in data and _number(data[key], -1) != data[key] or isinstance(data.get(key), bool):
+            raise storage.BrokenFile(PATH, f"{key} is not a number")
     items = [i for i in data.get("items") or [] if isinstance(i, dict) and i.get("unit") in UNITS]
     return {"moves": int(_number(data.get("moves"))), "hours": _number(data.get("hours")), "items": items}
 
@@ -89,6 +92,8 @@ def save_items(wanted: list) -> dict:
             every, unit = w.get("every"), w.get("unit")
             if not name or len(name) > NAME_MAX:
                 raise ValueError("Name fehlt oder ist länger als {0} Zeichen".format(NAME_MAX))
+            if any("\ud800" <= c <= "\udfff" for c in name):   # halbes Emoji: nicht auslieferbar
+                raise ValueError("Der Name enthält ein ungültiges Zeichen")
             if unit not in UNITS:
                 raise ValueError(f"{name}: unbekannte Einheit")
             if every is not None and not 1 <= _number(every) <= EVERY_MAX:

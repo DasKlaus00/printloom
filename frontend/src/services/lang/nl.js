@@ -2682,4 +2682,5 @@ export default {
   "Name fehlt oder ist länger als {0} Zeichen": "Naam ontbreekt of is langer dan {0} tekens",
   "{0}: Der Abstand muss zwischen 1 und {1} liegen": "{0}: het interval moet tussen 1 en {1} liggen",
   "{0} Drucke, {1} Arbeit. Wann alles fertig ist, hängt von den Hinweisen unten ab.": "{0} prints, {1} werk. Wanneer alles klaar is, hangt af van de opmerkingen hieronder.",
+  "Der Name enthält ein ungültiges Zeichen": "De naam bevat een ongeldig teken",
 }
