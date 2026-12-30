@@ -150,8 +150,11 @@ def store_problem(geom: dict, data: dict, op: str, rack, slot):
     if not rack_logic.slot_has_plate(rack, slot - 1, (data or {}).get("slots") or {}) \
             or fits_under_plate(geom, rack, "store", slot):
         return None
-    return (f"Regal {rack}: Der Arm hebt beim Ablegen zu hoch an, die Platte stieße an die "
-            "darüber (Kalibrierung, „Platte ablegen“)")
+    return STORE_LIFT.format(rack)
+
+
+STORE_LIFT = ("Regal {0}: Der Arm hebt beim Ablegen zu hoch an, die Platte stieße an die darüber "
+              "(Kalibrierung, Ablegen)")
 
 
 def lift_text(r: int) -> str:

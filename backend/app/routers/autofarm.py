@@ -2747,7 +2747,7 @@ async def _grab_source(builtin) -> tuple:
         if not text:
             return rack, slot
         await _hold_until_resumed(text, f"⏸ Printloom — OTTOeject angehalten\n{text}",
-                                  cls="grab_lift" if text == start_checks.lift_text(rack) else "grip_blocked")
+                                  cls="grip_blocked" if text.startswith(("Fach ", "Über Fach 1 ")) else "grab_lift")
         _farm["geometry"] = _load_farm_geometry()        # sie wurde in der Pause geändert
         await _gripper_gate("Platte holen")
 
@@ -4707,9 +4707,10 @@ async def _store_gate(job: dict) -> None:
 
 def _reservation_lost(job: dict) -> Optional[tuple]:
     """Vor dem Auswerfen schon die Frage des Einlager-Tors (_assert_store_slot): Ist das Fach noch
-    für diesen Druck reserviert? Sonst stünde der Arm mit ihm da. Nur, wenn der Zyklus einlagert."""
-    cycle = _farm.get("_cycle")
-    if cycle and not any(start_checks.step_op(s, _macro_kind) == "store" for s in _filter_disabled(cycle)):
+    für diesen Druck reserviert? Sonst stünde der Arm mit ihm da. Nur für den laufenden Job eines
+    Zyklus, der einlagert: Ohne Einlagern braucht es kein Fach."""
+    if _farm.get("current_job_id") != job.get("id") or not any(
+            start_checks.step_op(s, _macro_kind) == "store" for s in _filter_disabled(_farm.get("_cycle") or [])):
         return None
     try:
         _assert_store_slot(job)

@@ -2883,4 +2883,10 @@ export default {
   "So tief kann der Arm beim Lösen nicht absenken (Fach {0})": "机械臂无法下降到释放所需的深度（格位 {0}）",
   "Fach {0} darunter reicht zu weit herauf, der Greifer käme beim Lösen in Fach {1} dagegen": "下方格位 {0} 的物体过高，夹爪在格位 {1} 释放时会碰到它",
   "Was in Fach {0} liegt, hat keine bekannte Höhe — nicht in Fach {1} gelegt": "格位 {0} 中的物体高度未知——未放入格位 {1}",
+  "Für diesen Druck ist kein Fach reserviert — nicht ausgeworfen": "此打印件没有预留格位 — 未弹出",
+  "Fach {0} ist nicht mehr für diesen Druck reserviert — nicht ausgeworfen": "格位 {0} 已不再为此打印件预留 — 未弹出",
+  "Fach {0}: Was in Fach {1} liegt, reicht zu weit herauf, der Greifer passt nicht unter die leere Platte": "格位 {0}：格位 {1} 中的物体伸得太高，夹爪无法伸到空打印板下方",
+  "Über Fach 1 ist nicht genug frei, um die Platte aus Fach {0} anzuheben": "1 号格位上方空间不足，无法抬起格位 {0} 中的打印板",
+  "Kein Platz für den Greifer": "夹爪没有足够空间",
+  "Regal {0}: Der Arm hebt beim Ablegen zu hoch an, die Platte stieße an die darüber (Kalibrierung, Ablegen)": "料架 {0}：机械臂放置时抬得过高，打印板会撞到上方的打印板（校准，放置）",
 }

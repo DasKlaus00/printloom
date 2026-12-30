@@ -333,6 +333,9 @@ def _store_candidates(data: dict, height_mm: float, taken: set):
 
 # So viele andere Fächer probiert die gemeinsame Planung höchstens, und so viele Drucke denkt sie mit.
 PLAN_CANDIDATES, PLAN_PRINTS = 60, 6
+# Die Fachwahl läuft in der Ereignisschleife, Notaus-Anfragen warten so lange. Der Aufwand je
+# probiertem Fach wächst mit dem Regal, darum werden in großen Anlagen weniger probiert.
+PLAN_BUDGET = 2500          # Fächer der Anlage × probierte Fächer
 
 
 def _fits_in_row(data: dict, first: str, height_mm, taken: set, upcoming: list) -> int:
@@ -371,8 +374,9 @@ def store_slot(data: dict, height_mm: float, taken=None, upcoming=()) -> str | N
     if not best or not upcoming or not any(compact_gap_values(rack_cfg(data, r)) for r in rack_numbers(data)):
         return best
     most = _fits_in_row(data, best, height_mm, taken, upcoming)
+    candidates = min(PLAN_CANDIDATES, PLAN_BUDGET // max(1, sum(slots_of(data, r) for r in rack_numbers(data))))
     for tried, other in enumerate(found):
-        if most == len(upcoming) or tried >= PLAN_CANDIDATES:
+        if most == len(upcoming) or tried >= candidates:
             break
         n = _fits_in_row(data, other, height_mm, taken, upcoming)
         if n > most:
@@ -669,7 +673,12 @@ def compact_covered(data: dict, gap: int = 0) -> dict:
         if not isinstance(s, dict):
             continue
         height = stored_height(s.get("object_height_mm"))
-        if height == 0 and s.get("status") not in ("done", "printing", "occupied"):
+        status = s.get("status", "free")
+        # Mit den gemessenen Maßen zählt jeder belegte Status ohne Höhe, auch „locked“:
+        # Unbekannt ist nach oben offen. Ohne sie wie bisher.
+        unknown = status not in ("free", "ready", OFF) and data.get("compact_gripper_mm") \
+            and data.get("compact_headroom_mm") is not None
+        if height == 0 and status not in ("done", "printing", "occupied") and not unknown:
             continue
         try:
             r, fach = (int(x) for x in str(key).split("-"))
@@ -819,19 +828,21 @@ def _reaches_into(data: dict, rack: int, fach: int) -> str | None:
     """Ragt ein Druck von weiter unten in dieses Fach (unbekannte Höhe: ja), oder in den Weg, den
     der Magnet beim Lösen nach unten nimmt? → dessen Fach-ID oder None. compact_store_blocked sieht
     nur die direkten Nachbarn."""
-    hit = compact_covered(data).get(f"{rack}-{fach}")
-    if hit:
-        return hit[0]
     room, z = data.get("_room") or {}, _rest(data, rack)
     slots = data.get("slots") or {}
-    for f in range(fach + 1, slots_of(data, rack) + 1):
+    for f in range(fach + 1, slots_of(data, rack) + 1):       # nur dieses Regal: läuft je Kandidat
         key = f"{rack}-{f}"
-        height = stored_height((slots.get(key) or {}).get("object_height_mm"))
-        # Belegt ohne Höhe, auch „locked“: Wie weit es reicht, weiß niemand.
-        if not height and _compact_state(data, rack, f, None) == "stored":
-            return key
-        if height and fach in z and f in z and "release" in room \
-                and round(z[f] + PLATE_MM + height - (z[fach] - room["release"]), 3) > 0:
+        entry = slots.get(key)
+        if not isinstance(entry, dict):
+            continue
+        height = stored_height(entry.get("object_height_mm"))
+        if not height:
+            # Belegt ohne Höhe, auch „locked“: Wie weit es reicht, weiß niemand.
+            if height is None or _compact_state(data, rack, f, None) == "stored":
+                return key
+        elif f - compact_span(height, data) < fach \
+                or (fach in z and f in z and "release" in room
+                    and round(z[f] + PLATE_MM + height - (z[fach] - room["release"]), 3) > 0):
             return key
     return None
 
@@ -850,7 +861,8 @@ def _plate_keeper(data: dict):
                 return True
             if not before:
                 before.append(set(compact_pickable(data)))
-            if not before[0]:
+            # Ein Druck stört nur Platten, die über ihm liegen.
+            if not any(r == rack and s < fach for r, s in before[0]):
                 return True
             key, slots = f"{rack}-{fach}", data.get("slots") or {}
             after = {**data, "slots": {**slots, key: {**(slots.get(key) or {}), "status": "done",
@@ -878,8 +890,8 @@ def compact_grip_problem(data: dict, rack: int, fach: int, removable=None) -> st
         return "top"
     floor = _gripper_floor(z[fach], data["_room"]["grab_below"], values[0])
     slots = data.get("slots") or {}
-    for f in sorted(z):
-        if f <= fach:
+    for f in range(fach + 1, max(z) + 1):
+        if f not in z:
             continue
         key = f"{rack}-{f}"
         state = _compact_state(data, rack, f, None)

@@ -32,8 +32,8 @@ def farm(monkeypatch, tmp_path):
         storage.write_json(geometry_store.PATH, geom)
         monkeypatch.setattr(af, "_rack_data", rack_store.load)
         monkeypatch.setattr(af, "_load_farm_geometry", lambda: geom)
-        for k, v in {"jobs": [], "running": False, "bed": "printed", "_cycle": None, "geometry": geom,
-                     **stand}.items():
+        for k, v in {"jobs": [], "running": False, "bed": "printed", "geometry": geom,
+                     "current_job_id": 1, "_cycle": [{"type": "app_op", "value": "store"}], **stand}.items():
             monkeypatch.setitem(af._farm, k, v)
         return af
     return los
@@ -138,7 +138,7 @@ def _tor(af, monkeypatch, eintrag, beim_halt=None):
 def test_auswurf_tor_bucht_auf_ein_passendes_fach_um(farm, monkeypatch):
     data = kompakt()
     ablegen(data, "1-1", 4)
-    af = farm(data, geometrie(), _cycle=None)
+    af = farm(data, geometrie())
     eintrag = reserviert(af, data, "1-3", 20)                 # mit kleinerer Zugabe reserviert: braucht heute 3 Fächer
     assert af._store_problem(eintrag)
     assert _tor(af, monkeypatch, eintrag) == []
@@ -243,6 +243,7 @@ def test_belegt_ohne_hoehe_gilt_fuer_den_greifer_nach_oben_offen(status):
     data = regal()
     data["slots"]["1-1"]["empty_plate"] = True
     data["slots"]["1-3"].update(status=status)
+    assert rack_logic.compact_pickable(data) == []            # auch ohne Geometrie (Bestandsanzeige)
     assert rack_logic.compact_pickable(store_room.planning(data, geometrie())) == []
 
 
@@ -289,6 +290,6 @@ def test_ablegen_unter_einer_platte_braucht_platz_fuer_den_hub():
     def pruefen(fach, **kw):
         geom = motion.apply_rack_config(geometrie(**kw), data)
         return start_checks.store_problem(geom, data, "store", 1, fach)
-    assert "Ablegen" in pruefen(3, high=13)
+    assert pruefen(3, high=13) == start_checks.STORE_LIFT.format(1)
     assert pruefen(3, high=5) is None
     assert pruefen(5, high=13) is None

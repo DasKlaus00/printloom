@@ -3246,6 +3246,12 @@ const EN_STRINGS = {
   "So tief kann der Arm beim Lösen nicht absenken (Fach {0})": "The arm cannot lower that far to release (slot {0})",
   "Fach {0} darunter reicht zu weit herauf, der Greifer käme beim Lösen in Fach {1} dagegen": "Slot {0} below reaches too far up; the gripper would hit it while releasing in slot {1}",
   "Was in Fach {0} liegt, hat keine bekannte Höhe — nicht in Fach {1} gelegt": "What lies in slot {0} has no known height — not put into slot {1}",
+  "Für diesen Druck ist kein Fach reserviert — nicht ausgeworfen": "No slot is reserved for this print — not ejected",
+  "Fach {0} ist nicht mehr für diesen Druck reserviert — nicht ausgeworfen": "Slot {0} is no longer reserved for this print — not ejected",
+  "Fach {0}: Was in Fach {1} liegt, reicht zu weit herauf, der Greifer passt nicht unter die leere Platte": "Slot {0}: what is in slot {1} reaches too far up, the gripper does not fit under the empty plate",
+  "Über Fach 1 ist nicht genug frei, um die Platte aus Fach {0} anzuheben": "Not enough clearance above slot 1 to lift the plate out of slot {0}",
+  "Kein Platz für den Greifer": "No room for the gripper",
+  "Regal {0}: Der Arm hebt beim Ablegen zu hoch an, die Platte stieße an die darüber (Kalibrierung, Ablegen)": "Rack {0}: the arm lifts too high when storing, the plate would hit the one above (Calibration, storing)",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

@@ -2,6 +2,7 @@
    Unbekannte Kennungen gibt es nicht als Knopf — lieber keiner als einer, der etwas
    anderes tut als erwartet. */
 import { tr } from './i18n'
+import { trCompactGrip } from './apiError'
 
 // label: tr()-Schlüssel · page: springt dorthin · hold: kritisch, wird gehalten
 export const FAULT_ACTIONS = {
@@ -56,6 +57,9 @@ const STORE_ROOM = [
     'Fach {0} darunter reicht zu weit herauf, der Greifer käme beim Lösen in Fach {1} dagegen'],
   [/^Was in Fach (\S+) liegt, hat keine bekannte Höhe — nicht in Fach (\S+) gelegt$/,
     'Was in Fach {0} liegt, hat keine bekannte Höhe — nicht in Fach {1} gelegt'],
+  // Vor dem Auswerfen (backend routers/autofarm.py, _reservation_lost)
+  [/^Fach (\S+) ist nicht mehr für diesen Druck reserviert — nicht ausgeworfen$/,
+    'Fach {0} ist nicht mehr für diesen Druck reserviert — nicht ausgeworfen'],
 ]
 
 export function trFarmText(text) {
@@ -71,6 +75,8 @@ export function trFarmText(text) {
   if ((m = s.match(/^Fach (\S+) ist belegt, der Arm braucht den Platz, um den Druck in Fach (\S+) zu legen$/)))
     return tr('Fach {0} ist belegt, der Arm braucht den Platz, um den Druck in Fach {1} zu legen', m[1], m[2])
   // Kompakt-Regal: Meldungen vor dem Auswerfen und Einlagern (backend services/store_room.py)
+  const grip = trCompactGrip(s)
+  if (grip) return grip
   for (const [pattern, key] of STORE_ROOM) {
     if ((m = s.match(pattern))) return tr(key, ...m.slice(1))
   }
