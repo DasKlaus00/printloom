@@ -715,7 +715,6 @@ const EN_STRINGS = {
   '{0} Fächer': '{0} slots',
   '{0} Fach': '{0} slot',
   'Fachhöhe (mm)': 'Slot height (mm)',
-  'Rack Übersicht': 'Rack overview',
   'Alle entnehmen': 'Remove all',
   'Aktualisieren': 'Refresh',
   'Status wird von Auto Farm verwaltet': 'Status is managed by Auto Farm',
@@ -3342,6 +3341,7 @@ const EN_STRINGS = {
   "Zur Warteschlange": "Go to queue",
   "Zur Wartung": "Go to maintenance",
   "Dieses Feld ist ausgeblendet. Unter „Layout“ wieder einblenden.": "This panel is hidden. Show it again under “Layout”.",
+  "Regal-Übersicht": "Rack overview",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

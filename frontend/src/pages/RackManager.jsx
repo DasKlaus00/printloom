@@ -188,7 +188,7 @@ function RackManager({ setCurrentPage }) {
   return (
     <div className="space-y-6">
       <PageHeader title={tr('Regal')} />
-      <GlideTabs label={tr('Regal')} value={tab} onChange={setTab}
+      <GlideTabs label={tr('Regal')} value={tab} onChange={setTab} className="roll"
         options={TABS.map(([id, label]) => ({ id, label: tr(label) }))} />
 
       {tab === 'settings' && <RackSettings setCurrentPage={setCurrentPage} />}
@@ -212,9 +212,9 @@ function RackManager({ setCurrentPage }) {
 
       {/* ── Rack Visual ──────────────────────────────────── */}
       <div className="card">
-        <div className="flex items-center justify-between mb-4">
-          <p className="section-label">{tr('Rack Übersicht')}</p>
-          <div className="flex gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <p className="section-label mb-0">{tr('Regal-Übersicht')}</p>
+          <div className="flex flex-wrap gap-2">
             {doneIds.length > 0 && (
               <HoldButton onConfirm={handleResetAll} targetKey={doneIds.join()}
                 hint={refills

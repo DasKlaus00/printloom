@@ -3,7 +3,7 @@
    Gestrichelt = kommt laut Vorhersage hierhin (Nummer aus der Warteschlange). Ein Tipp
    öffnet darunter, was man mit dem Fach tun kann. Ohne `onClear` (Dashboard) ist das
    Regal nur Anzeige. */
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import HoldButton from './HoldButton'
 import { TakenControl, TakenUndoList } from './Taken'
 import PlateTarget from './PlateTarget'
@@ -107,9 +107,12 @@ function Details({ block, rack, slots, picked, onClose, onClear, onLock, onPlate
   // Reservierung nur geleert, in ihr lag nie eine Platte.
   const taken = block.kind === 'done' || slots?.[key]?.status === 'occupied'
   const [, nr] = key.split('-')
+  // Das Feld steht unter dem Regal: ins Bild holen, sonst sieht man nach dem Antippen nichts.
+  const box = useRef(null)
+  useEffect(() => { box.current?.scrollIntoView?.({ block: 'nearest' }) }, [])
   const heraus = tr('Nur bestätigen, wenn die Platte wirklich heraus ist. Das Fach gilt danach als frei.')
   return (
-    <div className="mt-3 rounded border border-edge bg-surface-900 p-3 space-y-2" role="group"
+    <div ref={box} className="mt-3 rounded border border-edge bg-surface-900 p-3 space-y-2" role="group"
       aria-label={tr('Regal {0}, Fach {1}', rack.nr, block.base ? rangeText(block) : nr)}>
       <div className="flex items-start gap-2">
         <div className="flex-1 min-w-0">

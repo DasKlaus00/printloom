@@ -30,13 +30,27 @@ function useAnnounce(todo, tr) {
   return text
 }
 
-function DoneItem({ row, tr, showPlace }) {
+const TAKE = 'btn btn-hold btn-sm min-h-[44px] w-full'
+
+function DoneItem({ row }) {
   return (
     <div className="space-y-1">
-      {showPlace && <p className="text-xs text-surface-200">{tr('Regal {0}, Fach {1}', ...row.slot.split('-'))}</p>}
       {row.file && <p className="text-xs text-surface-400 break-words">{row.file}</p>}
-      <TakenControl slot={row.slot} className="btn btn-hold btn-sm min-h-[44px] w-full" />
+      <TakenControl slot={row.slot} className={TAKE} />
     </div>
+  )
+}
+
+/* Eine Zeile je Fach in der gesammelten Liste: Fach und Datei links, die Taste daneben. */
+function GroupRow({ row, tr }) {
+  return (
+    <li className="flex items-center gap-2">
+      <div className="flex-1 min-w-0">
+        <p className="text-xs text-surface-200">{tr('Regal {0}, Fach {1}', ...row.slot.split('-'))}</p>
+        {row.file && <p className="text-xs text-surface-400 break-words">{row.file}</p>}
+      </div>
+      <div className="w-32 shrink-0"><TakenControl slot={row.slot} className={TAKE} /></div>
+    </li>
   )
 }
 
@@ -45,22 +59,15 @@ function Row({ item, rack, tr, onJump }) {
   return (
     <li className={`rounded border p-2 space-y-1.5 ${item.rank === 0 ? 'border-amber-700 bg-amber-950'
       : 'border-surface-700 bg-surface-900'}`}>
-      {item.kind === 'done-group' ? (
-        <details>
-          <summary className="min-h-[44px] flex items-center cursor-pointer text-[13px] font-semibold text-surface-100">
-            {say(item.head)}
-          </summary>
-          <ul className="space-y-2">
-            {item.items.map(row => <li key={row.slot}><DoneItem row={row} tr={tr} showPlace /></li>)}
-          </ul>
-        </details>
-      ) : (
-        <p className={`text-[13px] font-semibold break-words ${item.rank === 0 ? 'text-amber-200' : 'text-surface-100'}`}>
-          {item.rank === 0 && <><Icon name="hand" />{' '}</>}{say(item.head)}
-        </p>
-      )}
+      <p className={`text-[13px] font-semibold break-words ${item.rank === 0 ? 'text-amber-200' : 'text-surface-100'}`}>
+        {item.rank === 0 && <><Icon name="hand" />{' '}</>}{say(item.head)}
+      </p>
       {item.lines.map((line, i) => <p key={i} className="text-xs text-surface-400 break-words">{say(line)}</p>)}
-      {item.kind === 'done' && <DoneItem row={item.item} tr={tr} />}
+      {item.kind === 'done' && <DoneItem row={item.item} />}
+      {/* Ab mehreren Drucken gesammelt, aber nie zugeklappt: Die Taste liegt offen da. */}
+      {item.kind === 'done-group' && (
+        <ul className="space-y-1.5">{item.items.map(row => <GroupRow key={row.slot} row={row} tr={tr} />)}</ul>
+      )}
       {item.kind === 'plate' && <PlateTarget rackData={rack} />}
       {item.jump && (
         <button type="button" className={BUTTON} onClick={() => onJump(item.jump)}
@@ -76,7 +83,7 @@ export default function TodoList({ todo, onJump }) {
   const { tr } = useLanguage()
   const announce = useAnnounce(todo, tr)
   return (
-    <section className="card p-2.5" aria-label={tr('Zu tun')}>
+    <section className="card p-2.5 panel-natural" aria-label={tr('Zu tun')}>
       <div className="flex items-center gap-2 mb-2">
         <h2 className="section-label mb-0">{tr('Zu tun')}</h2>
         {todo.count > 0 && <span className="badge badge-amber">{todo.count}</span>}

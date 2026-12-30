@@ -604,7 +604,6 @@ export default {
   "{0} Fächer": "{0} vakken",
   "{0} Fach": "{0} vak",
   "Fachhöhe (mm)": "Vakhoogte (mm)",
-  "Rack Übersicht": "Rekoverzicht",
   "Alle entnehmen": "Alles uitnemen",
   "Aktualisieren": "Vernieuwen",
   "Status wird von Auto Farm verwaltet": "Status wordt beheerd door Auto Farm",
@@ -2980,4 +2979,5 @@ export default {
   "Zur Warteschlange": "Naar de wachtrij",
   "Zur Wartung": "Naar onderhoud",
   "Dieses Feld ist ausgeblendet. Unter „Layout“ wieder einblenden.": "Dit paneel is verborgen. Toon het weer via ‘Layout’.",
+  "Regal-Übersicht": "Rekoverzicht",
 }

@@ -29,3 +29,26 @@ describe('Panel „Zu tun“', () => {
     expect(out).toContain('Regal 3, Fach 1')
   })
 })
+
+describe('Panel „Zu tun“: viele fertige Drucke', () => {
+  const slots = Object.fromEntries(['1-1', '1-2', '2-1', '2-2', '2-3']
+    .map(k => [k, { status: 'done', file_name: `Teil ${k}.3mf` }]))
+  const full = { slots }
+  const out = html({ ...buildTodo({ status, rack: full, maintenance }), rack: full })
+
+  it('gesammelt, aber jede Taste liegt offen da', () => {
+    expect(out).toContain('5 fertige Drucke entnehmen')
+    expect(out).not.toContain('<details')
+    for (const k of Object.keys(slots)) expect(out).toContain(`aria-label="Fach ${k}: Druck entnommen"`)
+  })
+  it('ist nur so hoch wie sein Inhalt', () => {
+    expect(out).toContain('panel-natural')
+  })
+  it('jede Zeile hat eine Taste', () => {
+    const todo = buildTodo({ status: { ...status, paused: true }, rack: { ...full, ...rack, slots },
+      maintenance: { items: [{ id: 1, name: 'Schienen', due: true }] } })
+    const rows = html({ ...todo, rack }).split('<li class="rounded').slice(1)
+    expect(rows.length).toBe(todo.items.length)
+    for (const row of rows) expect(row).toContain('<button')
+  })
+})

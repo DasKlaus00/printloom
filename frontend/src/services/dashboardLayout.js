@@ -143,6 +143,16 @@ export function acceptWidth(prev, measured) {
   return Number.isFinite(measured) && measured > 0 ? measured : prev
 }
 
+/* Dem Raster nur die Panels nennen, die es auch zeichnet. react-grid-layout behält intern nur
+   Einträge zu vorhandenen Panels: Kam eines später dazu (Drucker, sobald er geladen ist), bekam
+   es trotz bekannter Anordnung die Größe 1×1, als winziger Kasten mit Rollbalken. Ändert sich
+   die Liste, liest das Raster die Anordnung neu. Der Gesamtstand bleibt unberührt. */
+export function onlyShown(layouts, ids) {
+  const shown = new Set(ids)
+  return Object.fromEntries(Object.entries(layouts || {})
+    .map(([bp, list]) => [bp, (list || []).filter(l => shown.has(l.i))]))
+}
+
 /* Die gemeldeten (nur SICHTBAREN) Panels in den Gesamtstand mischen: Ein ausgeblendetes
    Panel behält so seine Position. Flach (Auto Farm) … */
 export function mergeVisible(prev, visible) {

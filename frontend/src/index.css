@@ -263,6 +263,9 @@
     transition: transform var(--glide) var(--ease-out), width var(--glide) var(--ease-out);
   }
   .segmented.dragging > .glide-body { transition: none; }
+  /* Mehr Reiter, als nebeneinander passen: Die Leiste rollt, die Seite wird nicht breiter. */
+  .segmented.roll { max-width: 100%; overflow-x: auto; touch-action: pan-x pan-y; }
+  .segmented.roll > button { flex-shrink: 0; white-space: nowrap; }
 
   /* ── Schalter (Switch.jsx, M06): Bahn 52 × 30, Knopf 22, Innenabstand 4 ── */
   .switch {
@@ -422,6 +425,11 @@
   .cq-hide-narrow { display: none; }
 }
 /* Platzhalter (Zielposition beim Ziehen) */
+/* Eine Liste (.panel-natural) ist nur so hoch wie ihr Inhalt: kein großer leerer Kasten. */
+.dashboard-grid .react-grid-item.panel-fill > .panel-natural:first-child { flex: 0 1 auto; }
+/* Im Panel rollt schon das Panel: Das Regal darf darin nicht noch einmal selbst rollen. */
+.dashboard-grid .react-grid-item.panel-fill .rack-scroll { max-height: none; }
+
 .dashboard-grid .react-grid-placeholder {
   background: rgb(var(--akzent-900));
   border: 1px dashed rgb(var(--akzent-600));

@@ -597,7 +597,6 @@ export default {
   "{0} Fächer": "{0} 个格位",
   "{0} Fach": "{0} 个格位",
   "Fachhöhe (mm)": "格位高度（mm）",
-  "Rack Übersicht": "货架概览",
   "Alle entnehmen": "全部取出",
   "Aktualisieren": "刷新",
   "Status wird von Auto Farm verwaltet": "状态由自动农场管理",
@@ -2980,4 +2979,5 @@ export default {
   "Zur Warteschlange": "前往队列",
   "Zur Wartung": "前往维护",
   "Dieses Feld ist ausgeblendet. Unter „Layout“ wieder einblenden.": "该面板已隐藏。请在“布局”中重新显示。",
+  "Regal-Übersicht": "货架概览",
 }
