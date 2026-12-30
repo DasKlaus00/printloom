@@ -3362,6 +3362,7 @@ const EN_STRINGS = {
   "Das Regal wurde inzwischen anderswo geändert. Deine Eingaben stehen noch da.": "The rack has been changed elsewhere in the meantime. Your entries are still here.",
   "„Speichern“ kann die Änderung überschreiben: besser neu laden.": "“Save” may overwrite that change: better reload.",
   "„Speichern“ schreibt jetzt nur die Felder, die du geändert hast.": "“Save” now writes only the fields you changed.",
+  "Unbekannt, ob die Fahrt richtig zu Ende ging. Bitte nachsehen, wo die Platte ist. Ist der Greifer leer, hier bestätigen.": "Unknown whether the move finished properly. Please check where the plate is. If the gripper is empty, confirm here.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

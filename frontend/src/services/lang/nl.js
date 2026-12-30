@@ -3000,4 +3000,5 @@ export default {
   "Das Regal wurde inzwischen anderswo geändert. Deine Eingaben stehen noch da.": "Het rek is intussen elders gewijzigd. Je invoer staat er nog.",
   "„Speichern“ kann die Änderung überschreiben: besser neu laden.": "“Opslaan” kan die wijziging overschrijven: laad liever opnieuw.",
   "„Speichern“ schreibt jetzt nur die Felder, die du geändert hast.": "“Opslaan” schrijft nu alleen de velden die je hebt gewijzigd.",
+  "Unbekannt, ob die Fahrt richtig zu Ende ging. Bitte nachsehen, wo die Platte ist. Ist der Greifer leer, hier bestätigen.": "Onbekend of de beweging goed is afgerond. Kijk na waar de plaat is. Is de grijper leeg, bevestig dat dan hier.",
 }

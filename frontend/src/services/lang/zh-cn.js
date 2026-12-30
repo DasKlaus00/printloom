@@ -3000,4 +3000,5 @@ export default {
   "Das Regal wurde inzwischen anderswo geändert. Deine Eingaben stehen noch da.": "料架在此期间已在别处更改。你的输入仍然保留。",
   "„Speichern“ kann die Änderung überschreiben: besser neu laden.": "“保存”可能会覆盖该更改：建议重新加载。",
   "„Speichern“ schreibt jetzt nur die Felder, die du geändert hast.": "“保存”现在只写入你改过的字段。",
+  "Unbekannt, ob die Fahrt richtig zu Ende ging. Bitte nachsehen, wo die Platte ist. Ist der Greifer leer, hier bestätigen.": "无法确定移动是否正常完成。请查看板子在哪里。如果夹爪是空的，请在此确认。",
 }

@@ -39,6 +39,9 @@ class Db:
     def filter(self, *_a):
         return self
 
+    def expire_all(self):
+        pass
+
     def first(self):
         return self.arm
 
@@ -54,21 +57,33 @@ def anlage(tmp_path, monkeypatch):
         "gripper": "magnet", "holder": "compact", "compact_entry_mm": 200,
         "storage": {"slot_gap": -14, "y_engage": 335, "first_z_flat": 362},
         "limits": {"x": [0, 1000], "y": [0, 400], "z": [0, 400]}})
-    st = {"pos": [50.0, 5.0, 362.0, 0], "sent": [], "owner": None, "arm": Arm()}
+    # `running`: Die Fahrt dauert länger als die Antwort. `idle`, `homed`, `webhooks`: was Klipper meldet.
+    st = {"pos": [50.0, 5.0, 362.0, 0], "sent": [], "owner": None, "arm": Arm(), "running": False,
+          "idle": "Ready", "homed": "xyz", "webhooks": "ready", "during_read": None, "during_send": None}
 
     async def objects(_klipper, _query):
-        return {"toolhead": {"position": st["pos"], "homed_axes": "xyz"}, "idle_timeout": {"state": "Ready"}}
+        await asyncio.sleep(0)               # wie eine echte Abfrage: andere kommen dazwischen
+        hook, st["during_read"] = st["during_read"], None
+        if hook:
+            hook()
+        return {"toolhead": {"position": list(st["pos"]), "homed_axes": st["homed"]},
+                "idle_timeout": {"state": st["idle"]},
+                "webhooks": {"state": st["webhooks"], "state_message": "Printer is ready"}}
 
     async def fire(_url, script):
         st["sent"].append(script)
-        return False
+        hook, st["during_send"] = st["during_send"], None
+        if hook:
+            hook()
+        return st["running"]
     monkeypatch.setattr(control, "_arm_objects", objects)
     monkeypatch.setattr(control, "_fire_moonraker_script", fire)
-    monkeypatch.setattr(control, "_klipper", lambda *_a, **_k: st["arm"])
     monkeypatch.setattr(autofarm, "motion_owner", lambda *a, **k: st["owner"])
-    monkeypatch.setattr(control, "_rack_test_from", None)
+    monkeypatch.setattr(control, "_rack_test", None)
+    monkeypatch.setattr(control, "_rack_test_busy", False)
+    monkeypatch.setattr(autofarm, "_persist_state", lambda: True)
     for key, value in (("_hand_plate", False), ("arm", {"holding": "none"}),
-                       ("running", False), ("paused", False)):
+                       ("running", False), ("paused", False), ("hand_moved", False), ("recovery", None)):
         monkeypatch.setitem(autofarm._farm, key, value)
     st["db"] = Db(st["arm"])
     return st
@@ -91,7 +106,8 @@ async def abgelehnt(st, text, **kw):
 
 @run
 async def test_greift_und_legt_in_dasselbe_fach_zurueck(anlage):
-    assert stand(anlage) == {"grab": None, "store": control.RACK_TEST_NOT_HELD, "held": False}
+    assert stand(anlage) == {"grab": None, "store": control.RACK_TEST_NOT_HELD, "held": False,
+                             "pending": False, "unsure": False}
     await fahre(anlage)
     assert autofarm._farm["_hand_plate"] and len(anlage["sent"]) == 1
     assert stand(anlage)["held"] and stand(anlage)["store"] is None
@@ -195,3 +211,149 @@ async def test_abfrage_hat_keine_nebenwirkung(anlage):
     stand(anlage)
     assert rack_store.load() == vorher and not anlage["sent"] and not autofarm._farm["_hand_plate"]
     assert motion.real_racks(motion.merge_defaults(storage.read_json(control.GEOMETRY_PATH)))
+
+
+# ── Fahrten, die länger dauern als die Antwort ────────────────────────────────
+def endlage(st):
+    """Der Arm steht dort, wo das zuletzt gesendete Script endet."""
+    end = control._rack_test_end(st["sent"][-1])
+    st["pos"] = [end["x"], end["y"], end["z"], 0]
+
+
+async def bestaetige(st, rack=2, slot=23):
+    return await control.run_rack_test({"op": "confirm", "rack": rack, "slot": slot}, st["db"])
+
+
+async def geholt_und_zurueck_unterwegs(st):
+    await fahre(st)
+    endlage(st)
+    st["running"] = True
+    await fahre(st, "store")
+
+
+@run
+async def test_laufende_fahrt_wird_erst_nach_ihrem_ende_gebucht(anlage):
+    anlage["running"] = True
+    assert (await fahre(anlage))["running"]
+    assert stand(anlage)["pending"] and not stand(anlage)["held"]
+    anlage["idle"] = "Printing"
+    assert (await bestaetige(anlage))["moving"]
+    anlage["idle"] = "Ready"
+    endlage(anlage)
+    assert await bestaetige(anlage) == {"success": True, "confirmed": True, "op": "grab"}
+    assert stand(anlage)["held"] and stand(anlage)["store"] is None
+    await fahre(anlage, "store")
+    assert autofarm._farm["_hand_plate"]                    # noch unterwegs
+    endlage(anlage)
+    assert (await bestaetige(anlage))["confirmed"]
+    assert not autofarm._farm["_hand_plate"] and stand(anlage)["grab"] is None
+    assert len(anlage["sent"]) == 2                          # Bestätigen bewegt nichts
+
+
+@pytest.mark.parametrize("fall", ["abbruch", "klipper_aus", "referenz_weg", "notaus", "handfahrt",
+                                  "farm", "nicht_lesbar"])
+@run
+async def test_unbelegtes_ende_bleibt_vielleicht_belegt(anlage, monkeypatch, fall):
+    await geholt_und_zurueck_unterwegs(anlage)
+    endlage(anlage)
+    if fall == "abbruch":
+        anlage["pos"][1] += 40.0                              # steht noch im Fach
+    elif fall == "klipper_aus":
+        anlage["webhooks"] = "shutdown"
+    elif fall == "referenz_weg":
+        anlage["homed"] = ""
+    elif fall == "notaus":
+        anlage["arm"].is_active = False
+    elif fall == "handfahrt":
+        autofarm.hand_move()
+    elif fall == "farm":
+        autofarm._farm["running"] = True
+    else:
+        async def weg(*_a):
+            raise HTTPException(502, "Verbindung zu Moonraker fehlgeschlagen")
+        monkeypatch.setattr(control, "_arm_objects", weg)
+    assert (await bestaetige(anlage))["unknown"]
+    assert autofarm._farm["_hand_plate"]
+    state = stand(anlage)
+    assert state["unsure"] and not state["held"] and not state["pending"] and state["store"]
+    autofarm.set_hand_plate(False)                            # „Greifer ist leer“
+    assert not stand(anlage)["unsure"]
+
+
+@run
+async def test_abgebrochener_griff_ist_nicht_geholt(anlage):
+    anlage["running"] = True
+    await fahre(anlage)                                       # Arm steht noch am Ausgangspunkt
+    assert (await bestaetige(anlage))["unknown"]
+    assert stand(anlage)["unsure"] and stand(anlage)["store"] == control.RACK_TEST_NOT_HELD
+
+
+@run
+async def test_verbindung_bricht_beim_senden_ab(anlage, monkeypatch):
+    async def weg(*_a):
+        raise HTTPException(502, "Verbindung zu Moonraker fehlgeschlagen")
+    monkeypatch.setattr(control, "_fire_moonraker_script", weg)
+    with pytest.raises(HTTPException):
+        await fahre(anlage)
+    assert autofarm._farm["_hand_plate"] and stand(anlage)["unsure"]
+
+
+@pytest.mark.parametrize("feld, wert", [("idle", "Printing"), ("idle", None), ("homed", "")])
+@run
+async def test_bei_laufender_fahrt_oder_ohne_referenz_wird_nichts_angehaengt(anlage, feld, wert):
+    anlage[feld] = wert
+    with pytest.raises(HTTPException) as e:
+        await fahre(anlage)
+    assert e.value.status_code == 409 and not anlage["sent"]
+
+
+@run
+async def test_zwei_aufrufe_zugleich_fahren_nur_einmal(anlage):
+    # Klemm-Greifer mit Original-Regal (das Kompakt-Regal verlangt den Magneten).
+    with rack_store.edit() as d:
+        d["slots"].pop("2-23")                 # sonst fiele beim Umbau ein belegtes Fach weg
+        rack_store.apply_config(d, {"num_racks": 2, "slots_per_rack": 6, "rack_type": "standard"})
+        d["slots"]["2-3"] = {"status": "free", "empty_plate": True}
+    storage.write_json(control.GEOMETRY_PATH, {"gripper": "clamp",
+                                               "limits": {"x": [0, 1000], "y": [0, 400], "z": [0, 900]}})
+    ergebnisse = await asyncio.gather(fahre(anlage, slot=3), fahre(anlage, slot=3), return_exceptions=True)
+    assert len(anlage["sent"]) == 1, ergebnisse
+    assert sum(isinstance(r, HTTPException) and r.status_code == 409 for r in ergebnisse) == 1
+
+
+@pytest.mark.parametrize("fall", ["farm_pausiert", "notaus", "handfahrt"])
+@run
+async def test_waehrend_der_positionsabfrage_geaendert(anlage, fall):
+    anlage["during_read"] = {
+        "farm_pausiert": lambda: autofarm._farm.update(running=True, paused=True),
+        "notaus": lambda: setattr(anlage["arm"], "is_active", False),
+        "handfahrt": autofarm.hand_move}[fall]
+    with pytest.raises(HTTPException) as e:
+        await fahre(anlage)
+    assert e.value.status_code == 409 and not anlage["sent"]
+
+
+@run
+async def test_fremde_fahrt_waehrend_des_sendens_sperrt_das_zuruecklegen(anlage):
+    anlage["during_send"] = autofarm.hand_move
+    await fahre(anlage)
+    assert stand(anlage)["store"] == control.RACK_TEST_MOVED
+
+
+@pytest.mark.parametrize("body", [{"op": "grab"}, {"op": "grab", "rack": 2}, {"op": "grab", "slot": 23},
+                                  {"op": "grab", "rack": 0, "slot": 23}, {"op": "confirm", "rack": 2, "slot": None},
+                                  {"op": "grab", "rack": True, "slot": 23}])
+@run
+async def test_regal_und_fach_ausdruecklich(anlage, body):
+    with rack_store.edit() as d:
+        d["slots"]["1-1"] = {"status": "free", "empty_plate": True}
+    with pytest.raises(HTTPException) as e:
+        await control.run_rack_test(body, anlage["db"])
+    assert e.value.status_code == 422 and not anlage["sent"]
+
+
+@run
+async def test_nach_greifer_ist_leer_gilt_nichts_mehr_als_gehalten(anlage):
+    await fahre(anlage)
+    autofarm.set_hand_plate(False)
+    assert not stand(anlage)["held"]
