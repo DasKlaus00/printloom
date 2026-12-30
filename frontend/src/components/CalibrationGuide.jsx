@@ -14,7 +14,7 @@ import { calibrationService, controlService } from '../services/api'
 import { untilStill } from '../services/armStill'
 import { compactRacks, DOOR_POINTS, FLOW, PRINTER_POINTS, farSlot, farmOps, nextStep, pitchGroups, quickStops, rackSlots, realRacks,
          signed, stagesOf, stepPoint } from '../services/calibrationFlow'
-import { MAX_DELTA, addTip, draftFor, draftState, isFlipped, loadDrafts, payload, rebase, reconcile, shown,
+import { MAX_DELTA, addTip, draftFor, draftState, loadDrafts, payload, preview, rebase, reconcile, shown,
          storeDrafts } from '../services/fineDraft'
 import { useLanguage, trProblem } from '../services/i18n'
 import { usePageActive } from '../services/useAutoRefresh'
@@ -227,6 +227,9 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
       }
     } finally { if (alive.current && nr === loadNr.current) setLoading(false) }
   }, [rack, slot, tr])
+  // Für Rückmeldungen, die erst nach einer Fahrt kommen: Bis dahin kann ein anderes Fach gewählt sein.
+  const loadRef = useRef(load)
+  loadRef.current = load
   useEffect(() => { if (active) load() }, [active, load])
   useEffect(() => { if (active) readPos() }, [active, readPos])
   useEffect(() => {
@@ -244,20 +247,14 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
   }, [active, load])
   const dirty = drafts.length > 0
   useEffect(() => { storeDrafts(drafts) }, [drafts])
-  // Nach jedem Laden: Was schon so gespeichert ist, war kein Entwurf mehr.
+  // Nach jedem Laden und Verwerfen: Was schon so gespeichert ist, war kein Entwurf mehr.
   useEffect(() => {
     if (!data) return
     const res = reconcile(drafts, data)
     if (!res.done.length) return
     setDrafts(res.drafts)
     say(tr('War schon gespeichert, Entwurf entfernt: {0}', res.done.map(d => d.label).join(' · ')))
-  }, [data])   // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (!dirty) return
-    const on = (e) => { e.preventDefault(); e.returnValue = '' }
-    window.addEventListener('beforeunload', on)
-    return () => window.removeEventListener('beforeunload', on)
-  }, [dirty])
+  }, [data, drafts])   // eslint-disable-line react-hooks/exhaustive-deps
   // Regal 1 kann „Kein Regal“ sein: dann das erste nehmen, das wirklich dasteht.
   useEffect(() => {
     const real = realRacks(data)
@@ -334,7 +331,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
     } finally { if (alive.current) setBusy(false) }
   }
 
-  const reload = <button type="button" disabled={loading} className="btn btn-ghost btn-sm min-h-[44px]" onClick={() => load()}>{loading ? tr('Lade…') : tr('Neu laden')}</button>
+  const reload = <button type="button" disabled={loading} className="btn btn-ghost btn-sm min-h-[44px] min-w-[7.5rem]" onClick={() => load()}>{loading ? tr('Lade…') : tr('Neu laden')}</button>
   const loadError = failed && <p className="text-red-300">{tr('Laden fehlgeschlagen, neuer Versuch folgt: {0}', failed.text)}</p>
   if (!data) {
     return (
@@ -721,7 +718,6 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
                 : tr('{0} Änderungen nicht gespeichert – der Arm fährt noch die gespeicherten Werte', drafts.length)}</p>
             )}
             {loadError}
-            {loading && <p className="text-surface-300">{tr('Lade…')}</p>}
             {/* 24-Stunden-Zeit, in jeder Sprache gleich lesbar */}
             {loadedAt && <p className="text-surface-500">{tr('Geladen {0}', loadedAt.toLocaleTimeString('de-DE'))}</p>}
           </div>
@@ -737,13 +733,13 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
           {dirty && (
             <ul className="basis-full max-h-32 overflow-y-auto divide-y divide-surface-700">
               {drafts.map((d, n) => {
-                const { state, now } = states[n]
-                const flip = isFlipped(d)
+                const { state } = states[n]
+                const { was, now, next } = preview(drafts, data, d)
                 return (
                   <li key={`${n}:${d.label}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1">
                     <span className="flex-1 min-w-[10rem] text-surface-200">
-                      {d.label}: <span className="font-mono">{now ?? '—'} → {shown(now, d.delta, flip) ?? '—'}</span>
-                      {state === 'conflict' && <span className="block text-red-300">{tr('Inzwischen geändert: war {0}, jetzt {1}', d.base, now ?? '—')}</span>}
+                      {d.label}: <span className="font-mono">{now ?? '—'} → {next ?? '—'}</span>
+                      {state === 'conflict' && <span className="block text-red-300">{tr('Inzwischen geändert: war {0}, jetzt {1}', was, now ?? '—')}</span>}
                       {state === 'dup' && <span className="block text-red-300">{tr('Zwei Änderungen meinen jetzt denselben Fachabstand. Eine verwerfen.')}</span>}
                     </span>
                     {state === 'conflict' && now != null && (
@@ -763,7 +759,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
       </div>
 
       {/* Über allen Stufen: Solange eine Platte am Greifer sein kann, lehnt der Server Fahrten überall ab. */}
-      {data.hand_plate && !busy && (
+      {(data.hand_plate || data.gripper_unclear) && !busy && (
         <div role="status" className="rounded border border-amber-700 bg-amber-950 px-3 py-2 flex flex-wrap items-center gap-3">
           <p className="flex-1 min-w-[14rem] text-[13px] text-amber-300">{tr('Am Greifer kann eine Platte hängen, dann sperrt Printloom Fahrten. Sieh nach: Ist er leer, hier bestätigen. Sonst erst ablegen oder abnehmen.')}</p>
           <HoldButton short className="btn btn-hold btn-sm min-h-[44px]" hint={tr('Nur bestätigen, wenn du nachgesehen hast: Im Greifer hängt nichts.')}
@@ -804,7 +800,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
             {dirty && <p role="status" className="text-[13px] text-amber-300">{tr('Gesperrt, solange Änderungen aus „Feinjustieren“ nicht gespeichert sind.')}</p>}
             {/* sperrt alle Tasten darin, ohne angefangene Schritte zu verlieren */}
             <fieldset disabled={dirty} className={`space-y-3 min-w-0 ${dirty ? 'opacity-50' : ''}`}>
-            {data.compact && !data.mixed && <CompactRackMeasure onMoved={load} />}
+            {data.compact && !data.mixed && <CompactRackMeasure onMoved={() => loadRef.current()} />}
             {data.mixed && <p className="text-[13px] text-surface-400">{tr('Verschieden gebaute Regale misst du oben unter „Regale“ ein. Das frühere Einmessen kennt nur gleiche Regale.')}</p>}
             <FirstCalibration numRacks={data.racks.length} magazineSlot={data.magazine_slot} withRacks={!data.compact && !data.mixed} />
             </fieldset>

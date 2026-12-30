@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest'
-import { addTip, draftDelta, draftState, loadDrafts, payload, rebase, reconcile, shown, storeDrafts,
+import { describe, it, expect, vi } from 'vitest'
+import { addTip, draftDelta, draftState, loadDrafts, payload, preview, rebase, reconcile, shown, storeDrafts,
          storedValue, MAX_DELTA } from './fineDraft'
 
 const rack = (nr, pitch = 16, z = 362) => ({ nr, pitch, slot: 1, pos: { x: 50, y: 340, z } })
@@ -59,6 +59,42 @@ describe('fineDraft', () => {
     const d = all(tip('rack', 1), tip('slot', 0.5))
     const after = withRack(363.5, { slot_trim: { '1-1': { y: 0, z: 0.5 } } })
     expect(reconcile(d, after).drafts).toEqual([])
+  })
+  it('Regal +0,5 und Messfach −0,5 gespeichert, Antwort verloren: beide Entwürfe weg', () => {
+    const d = all(tip('rack', 0.5), tip('slot', -0.5))
+    expect(states(d, data)).toEqual(['ok', 'ok'])
+    const after = withRack(362, { slot_trim: { '1-1': { y: 0, z: -0.5 } } })
+    expect(reconcile(d, after).drafts).toEqual([])
+  })
+  it('die Abweichung des Messfachs zählt nicht zum Regalwert, aber zur Anzeige', () => {
+    const trimmed = withRack(362.4, { slot_trim: { '1-1': { y: 0, z: 0.4 } } })
+    const d = add(add([], tip('rack', 1), trimmed), tip('slot', 0.5), trimmed)
+    expect(d[0].base).toBe(362)
+    expect(preview(d, trimmed, d[0])).toEqual({ was: 362.4, now: 362.4, next: 363.9 })
+    expect(preview(d, trimmed, d[1])).toEqual({ was: 0.4, now: 0.4, next: 0.9 })
+    // nur das Fach anderswo verstellt: Der Regalwert ist unberührt
+    expect(states(d, withRack(362.6, { slot_trim: { '1-1': { y: 0, z: 0.6 } } }))).toEqual(['ok', 'conflict'])
+  })
+  it('gespeichert geht vor doppelt, der verbliebene Entwurf bleibt benutzbar', () => {
+    const d = all(tip('pitch', 0.4), tip('pitch', 0.1, { rack: 3 }))
+    const after = { ...data, racks: [rack(1, 16.4), rack(2, 16.4), rack(3, 16.4)] }
+    expect(states(d, after)).toEqual(['saved', 'dup'])
+    const rest = reconcile(d, after).drafts
+    expect(states(rest, after)).toEqual(['ok'])
+  })
+  it('gesperrter Speicher hält die Seite nicht an', () => {
+    const before = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
+    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, get: () => { throw new Error('SecurityError') } })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(loadDrafts()).toEqual([])
+      expect(() => storeDrafts(all(tip('rack', 1)))).not.toThrow()
+      expect(warn).toHaveBeenCalledTimes(2)
+    } finally {
+      warn.mockRestore()
+      if (before) Object.defineProperty(globalThis, 'sessionStorage', before)
+      else delete globalThis.sessionStorage
+    }
   })
   it('unveränderter Wert: Entwurf bleibt; anderer Wert: Konflikt, bis er behalten wird', () => {
     const d = all(tip('rack', 1))

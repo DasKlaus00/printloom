@@ -17,6 +17,10 @@ import { useLanguage } from '../services/i18n'
 import { pushToast } from '../services/toast'
 import { apiError } from '../services/apiError'
 
+/* `disabled` allein genügt nicht: Ein gesperrtes <fieldset> sperrt die Taste, ohne dass sie
+   es als Eigenschaft erfährt, und Zeiger-Ereignisse kommen dort trotzdem an. */
+export const isLocked = (el) => !!el?.matches?.(':disabled')
+
 const reducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
 export function useHoldMode() {
@@ -127,11 +131,13 @@ export default function HoldButton({
   }
   const press = (ch) => { action.current = latest.current; setMissed(false); hold.press(ch) }
   const release = (ch, ok = true) => {
+    if (isLocked(ref.current)) { cancel(); return }
     const was = hold.phase
     if (!hold.release(ch, ok) && was === 'holding' && ok) setMissed(true)
   }
   const activate = () => {
     // Beim zweiten Mal gilt die Aktion, die beim ersten vorgemerkt wurde.
+    if (isLocked(ref.current)) { cancel(); return }
     if (hold.phase !== 'armed') action.current = latest.current
     setMissed(false); hold.activate()
   }
@@ -139,7 +145,7 @@ export default function HoldButton({
   const twice = mode === 'twice'
   const pointer = twice ? {} : {
     onPointerDown: (e) => {
-      if (e.button > 0 || disabled) return
+      if (e.button > 0 || disabled || isLocked(e.currentTarget)) return
       viaPointer.current = true
       try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* Zeiger schon weg */ }
       press(`pointer:${e.pointerId}`)
@@ -156,7 +162,7 @@ export default function HoldButton({
     onKeyDown: (e) => { if (e.repeat && isKey(e)) e.preventDefault() },
   } : {
     onKeyDown: (e) => {
-      if (!isKey(e) || disabled) return
+      if (!isKey(e) || disabled || isLocked(e.currentTarget)) return
       e.preventDefault()            // sonst löst Enter zusätzlich einen Klick aus
       e.stopPropagation()
       if (!e.repeat) press(`key:${e.key}`)

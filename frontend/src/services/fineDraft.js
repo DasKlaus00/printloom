@@ -19,9 +19,19 @@ export const isFlipped = (c) => (c.key === 'store_entry' || c.key === 'store_pus
 
 const rackOf = (data, nr) => data?.racks?.find(x => x.nr === nr)
 
-/** Gespeicherter Wert, so wie ihn die Zeile anzeigt; null = gibt es nicht (mehr). */
+/* Die Regalzeile zeigt das Messfach samt dessen eigener Abweichung; die gehört dem Fach. */
+const refSlot = (data, c) => ({ ...c, key: 'slot', slot: rackOf(data, c.rack)?.slot })
+const hasTrim = (c) => c.key === 'rack' && (c.axis === 'y' || c.axis === 'z')
+const trimOf = (data, c) => (hasTrim(c) ? data?.slot_trim?.[`${c.rack}-${refSlot(data, c).slot}`]?.[c.axis] ?? 0 : 0)
+
+/** Gespeicherter Wert, den GENAU diese Änderung verschiebt; null = gibt es nicht (mehr). Beim
+ *  Regal ohne die Abweichung des Messfachs: Sonst höben sich Regal +0,5 und Fach −0,5 auf, und
+ *  eine schon gespeicherte Änderung gälte als offen. */
 export function storedValue(data, c) {
-  if (c.key === 'rack') return rackOf(data, c.rack)?.pos?.[c.axis] ?? null
+  if (c.key === 'rack') {
+    const v = rackOf(data, c.rack)?.pos?.[c.axis]
+    return v == null ? null : round(v - trimOf(data, c))
+  }
   if (c.key === 'slot') return rackOf(data, c.rack) ? data.slot_trim?.[`${c.rack}-${c.slot}`]?.[c.axis] ?? 0 : null
   if (c.key === 'pitch') return rackOf(data, c.rack)?.pitch ?? null
   if (PATH_KEYS.includes(c.key)) {
@@ -87,15 +97,20 @@ export const shown = (value, delta, flip = false) =>
    dup      zwei Fachabstand-Entwürfe meinen inzwischen dieselben Regale */
 export function draftState(drafts, data, d) {
   const now = storedValue(data, d)
+  // Erst „schon gespeichert“: Ein so erledigter Fachabstand darf keinen anderen als doppelt sperren.
+  if (now != null && !near(now, d.base) && near(now, shown(d.base, d.delta, isFlipped(d)))) return { state: 'saved', now }
   const id = idOf(data, d)
   if (drafts.some(o => o !== d && idOf(data, o) === id)) return { state: 'dup', now }
-  if (now == null) return { state: 'conflict', now }
-  if (near(now, d.base)) return { state: 'ok', now }
-  // Die Regalzeile zeigt das Messfach samt dessen eigener Abweichung: Wurde beides zusammen
-  // gespeichert, steckt auch die in ihrem Wert.
-  const slot = d.key === 'rack' && (d.axis === 'y' || d.axis === 'z')
-    ? draftDelta(drafts, data, { ...d, key: 'slot', slot: rackOf(data, d.rack).slot }) : 0
-  return { state: near(now, shown(d.base, d.delta + slot, isFlipped(d))) ? 'saved' : 'conflict', now }
+  return { state: now != null && near(now, d.base) ? 'ok' : 'conflict', now }
+}
+
+/** Werte für die Liste der offenen Änderungen, wie die Zeilen sie zeigen: beim Regal mit der
+ *  Abweichung des Messfachs, im Ziel auch mit deren Entwurf. → {was, now, next} */
+export function preview(drafts, data, d) {
+  const trim = trimOf(data, d), now = storedValue(data, d)
+  const slot = hasTrim(d) ? draftDelta(drafts, data, refSlot(data, d)) : 0
+  const at = (v) => (v == null ? null : round(v + trim))
+  return { was: at(d.base), now: at(now), next: shown(at(now), d.delta + slot, isFlipped(d)) }
 }
 
 /** Nach jedem Laden: schon Gespeichertes entfernen → {drafts, done: [Einträge]}. */
@@ -113,9 +128,10 @@ export const payload = (drafts) => drafts.map(({ label, base, ...c }) => c)
 
 /* Entwürfe überstehen ein Neuladen der Seite (nur dieser Tab). Gesperrter oder voller
    Speicher darf die Seite nicht anhalten, soll aber zu sehen sein. */
-export function loadDrafts(storage = globalThis.sessionStorage) {
+export function loadDrafts(storage) {
   try {
-    const list = JSON.parse(storage?.getItem(STORE_KEY) || '[]')
+    // Schon der Zugriff wirft, wenn der Browser den Speicher sperrt.
+    const list = JSON.parse((storage ?? globalThis.sessionStorage)?.getItem(STORE_KEY) || '[]')
     return Array.isArray(list)
       ? list.filter(d => d && typeof d.key === 'string' && Number.isFinite(d.delta) && Number.isFinite(d.base)) : []
   } catch (e) {
@@ -124,9 +140,10 @@ export function loadDrafts(storage = globalThis.sessionStorage) {
   }
 }
 
-export function storeDrafts(drafts, storage = globalThis.sessionStorage) {
+export function storeDrafts(drafts, storage) {
   try {
-    if (drafts.length) storage?.setItem(STORE_KEY, JSON.stringify(drafts))
-    else storage?.removeItem(STORE_KEY)
+    const store = storage ?? globalThis.sessionStorage
+    if (drafts.length) store?.setItem(STORE_KEY, JSON.stringify(drafts))
+    else store?.removeItem(STORE_KEY)
   } catch (e) { console.warn('calibration drafts not stored', e) }
 }
