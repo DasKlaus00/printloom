@@ -156,7 +156,7 @@ export default function RackMix({ rackData, onSaved, onBack, onSame }) {
       {problems.map(p => <p key={p} className="text-sm text-amber-300">{tr(p)}</p>)}
       {err && <p className="text-sm text-red-400" role="alert">{err}</p>}
       <div className="flex flex-wrap justify-between gap-2 pt-2">
-        <button type="button" onClick={onBack} className="btn-secondary text-sm">{tr('← Zurück')}</button>
+        {onBack && <button type="button" onClick={onBack} className="btn-secondary text-sm">{tr('← Zurück')}</button>}
         {rackData.mixed
           ? <HoldButton disabled={saving} targetKey="gleich" onConfirm={() => send(() => rackManagerService.updateRacks({ racks: {} }), onSame)}
               hint={tr('Alle Regale bekommen wieder dieselbe Bauart. Umgebaute Regale müssen leer sein.')}>{tr('Alle Regale gleich')}</HoldButton>

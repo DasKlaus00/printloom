@@ -3,10 +3,11 @@
    Gestrichelt = kommt laut Vorhersage hierhin (Nummer aus der Warteschlange). Ein Tipp
    öffnet darunter, was man mit dem Fach tun kann. Ohne `onClear` (Dashboard) ist das
    Regal nur Anzeige. */
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import HoldButton from './HoldButton'
 import { TakenControl } from './Taken'
 import PlateTarget from './PlateTarget'
+import RackTest from './RackTest'
 import Icon from './Icon'
 import { useLanguage } from '../services/i18n'
 import { rackBoard, slotRange, slotActions } from '../services/rackBoard'
@@ -98,7 +99,7 @@ function Rows({ block, rack, slots, sel, target, onPick, tr }) {
 
 /* Was man mit dem gewählten Fach tun kann. Gehört es zu einem Druck, gilt die Aktion dem Fach,
    in dem dessen Platte liegt. */
-function Details({ block, rack, slots, picked, onClose, onClear, onLock, onPlate, tr }) {
+function Details({ block, rack, slots, picked, onClose, onClear, onLock, onPlate, onMeasure, tr }) {
   const key = block.base || picked
   const hasPlate = !!slots?.[key]?.empty_plate
   const can = slotActions(block.kind, rack, hasPlate)
@@ -106,9 +107,12 @@ function Details({ block, rack, slots, picked, onClose, onClear, onLock, onPlate
   // Reservierung nur geleert, in ihr lag nie eine Platte.
   const taken = block.kind === 'done' || slots?.[key]?.status === 'occupied'
   const [, nr] = key.split('-')
+  // Das Feld steht unter dem Regal: ins Bild holen, sonst sieht man nach dem Antippen nichts.
+  const box = useRef(null)
+  useEffect(() => { box.current?.scrollIntoView?.({ block: 'nearest' }) }, [])
   const heraus = tr('Nur bestätigen, wenn die Platte wirklich heraus ist. Das Fach gilt danach als frei.')
   return (
-    <div className="mt-3 rounded border border-edge bg-surface-900 p-3 space-y-2" role="group"
+    <div ref={box} className="mt-3 rounded border border-edge bg-surface-900 p-3 space-y-2" role="group"
       aria-label={tr('Regal {0}, Fach {1}', rack.nr, block.base ? rangeText(block) : nr)}>
       <div className="flex items-start gap-2">
         <div className="flex-1 min-w-0">
@@ -151,7 +155,12 @@ function Details({ block, rack, slots, picked, onClose, onClear, onLock, onPlate
             </button>
           ))}
           {block.kind === 'active' && <p className="text-xs text-surface-400">{tr('Hierhin kommt der laufende Druck.')}</p>}
+          {onMeasure && (
+            <button type="button" className={PLAIN} onClick={() => onMeasure(rack.nr, +key.split('-')[1])}>{tr('Fach einmessen')}</button>
+          )}
         </div>
+      {/* Magazin-Regale tragen keine Leerplatten-Marken: Dort gäbe es nie etwas zu greifen. */}
+      {rack.marks && <RackTest rack={rack.nr} slot={+key.split('-')[1]} />}
       {(can.lock || can.occupy) && (
         <div className="space-y-1 text-xs text-surface-400">
           {can.lock && (can.lockBlocked
@@ -164,7 +173,7 @@ function Details({ block, rack, slots, picked, onClose, onClear, onLock, onPlate
   )
 }
 
-export default function RackBoard({ rackData, jobs, forecast, running, numbers, onClear, onLock, onPlate, onMagazine }) {
+export default function RackBoard({ rackData, jobs, forecast, running, numbers, onClear, onLock, onPlate, onMagazine, onMeasure }) {
   const { tr } = useLanguage()
   const [sel, setSel] = useState(null)          // Fach-ID, nicht der Block: Blöcke wechseln mit jedem Druck
   const racks = rackBoard(rackData, { jobs, forecast, running, numbers })
@@ -228,7 +237,7 @@ export default function RackBoard({ rackData, jobs, forecast, running, numbers, 
         </div>
       </div>
       {block && <Details key={sel} block={block} rack={rack} slots={rackData.slots} picked={sel} onClose={() => setSel(null)}
-        onClear={onClear} onLock={onLock} onPlate={onPlate} tr={tr} />}
+        onClear={onClear} onLock={onLock} onPlate={onPlate} onMeasure={onMeasure} tr={tr} />}
       {forecast?.no_slot > 0 && (
         <p className="mt-2 px-2 py-1.5 rounded bg-amber-950 border border-amber-800 text-xs text-amber-300">
           {tr('Für {0} Aufträge ist noch kein Fach frei.', forecast.no_slot)} {tr(whenFull(forecast))}

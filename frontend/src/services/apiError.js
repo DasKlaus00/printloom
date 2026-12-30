@@ -64,6 +64,9 @@ function _trDetail(d) {
   return tr(d)
 }
 
+/** Ein Ablehnungsgrund, den der Server als Feld statt als Fehler schickt. */
+export const trReason = (text) => _trDetail(text)
+
 export function apiError(e, fallback) {
   if (!e) return fallback ?? tr('Unbekannter Fehler')
   const res = e.response

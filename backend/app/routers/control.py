@@ -21,6 +21,7 @@ from app.schemas.schemas import MacroExecutionRequest, MacroExecutionResponse
 from app.services import arm_owner
 from app.services import geometry_check as _geometry_check
 from app.services import ottoeject_motion as _motion
+from app.services import forecast as _forecast
 from app.services import arm_accel, printer_guard, printer_link, rack_logic, rack_store, start_checks
 from app.services import storage as _storage
 
@@ -1295,6 +1296,217 @@ async def _empty_y(db: Session, op: str, geom: dict, printer=None):
         return y
     except (HTTPException, KeyError, IndexError, TypeError, ValueError):
         return None
+
+
+# ── „Greifen testen“ direkt am Fach (Seite „Regal“, Auto Farm) ─────────────────
+# Ein Tipp aufs Fach ohne neue Auswahl: darum strenger als der Test in der Kalibrierung.
+# Nur bei STEHENDER Farm (auch eine Pause zählt nicht), nur eine eingetragene leere Platte,
+# nur mit sicher leerem Greifer. Gefahren wird danach über run_ottoeject_op mit allen Prüfungen.
+RACK_TEST_FARM = ("Die Auto Farm läuft oder ist pausiert. Am Fach geht „Greifen testen“ erst, "
+                  "wenn sie gestoppt ist.")
+RACK_TEST_NO_PLATE = "In diesem Fach ist keine leere Platte eingetragen."
+RACK_TEST_BUSY_SLOT = "Das Fach ist belegt, gesperrt oder von einem Druck verdeckt."
+RACK_TEST_REMEASURE = "Dieses Regal ist noch nicht eingemessen (Kalibrierung)"
+RACK_TEST_NOT_HELD = "Zurücklegen geht hier nur direkt nach dem Greifen aus diesem Fach."
+RACK_TEST_MOVED = ("Seit dem Griff wurde der Arm anders bewegt. Die Platte in der Kalibrierung ablegen "
+                   "oder abnehmen.")
+RACK_TEST_NO_LIFT = "Beim Ablegen stieße die Platte an die darüber (Kalibrierung, „Ablegen“)"
+RACK_TEST_NO_SLOT = "Dieses Fach gibt es nicht."
+RACK_TEST_STILL = "Der Arm fährt noch. Kurz warten, bis er steht."
+# Der letzte Griff oder das letzte Zurücklegen: key, op, state (pending = gesendet, aber noch
+# nicht bestätigt · held · unsure), moves (hand_moves() samt dieser Fahrt), end (Soll-Endlage).
+# Nur im Speicher: Nach einem Neustart ist die Herkunft unbekannt, dann wird nicht automatisch
+# zurückgelegt.
+_rack_test: Optional[dict] = None
+_rack_test_busy = False      # Vormerkung: zwischen Prüfung und Senden liegen Abfragen
+
+
+def _rack_test_end(script: str) -> Optional[dict]:
+    """Wo steht der Arm, wenn das Script ganz durchlief? None = nicht vorhersagbar (relative
+    Fahrt, Macro oder eigener Befehl ohne Fahrt danach auf allen drei Achsen)."""
+    if _geometry_check.script_relative(script):
+        return None
+    end = {}
+    for line in _move_lines(script):
+        if re.fullmatch(rf"G[01](?:[XYZF]{_NUM})+", line, re.IGNORECASE):
+            end.update((a.lower(), float(v)) for a, v in _geometry_check._COORD_RE.findall(line))
+        elif not line.upper().startswith("M117"):      # nur Text fürs Display
+            end.clear()
+    return end if len(end) == 3 else None
+
+
+def _rack_test_problem(db: Session, op: str, rack: int, slot: int) -> Optional[str]:
+    """Warum darf am Fach nicht gefahren werden? → Text oder None. Ohne Nebenwirkung."""
+    from app.routers import autofarm
+    klipper = db.query(Device).filter(Device.device_type == PrinterType.KLIPPER).first()
+    if not klipper:
+        return "Klipper / OTTOeject nicht konfiguriert"
+    if not klipper.is_active:
+        return NOTAUS_AKTIV
+    if autofarm._farm.get("running"):
+        return RACK_TEST_FARM
+    reason = autofarm.motion_owner()
+    if reason:
+        return reason
+    geom = _motion.merge_defaults(_load_geometry())
+    data = _rack_config() or {}
+    view = rack_logic.rack_cfg(data, rack)
+    if rack not in _motion.real_racks(geom) or not 1 <= slot <= int(view.get("slots_per_rack") or 0):
+        return RACK_TEST_NO_SLOT
+    if rack in (geom.get("remeasure") or []):
+        return RACK_TEST_REMEASURE
+    key = f"{rack}-{slot}"
+    entry = (data.get("slots") or {}).get(key) or {}
+    if op == "store":
+        last = _rack_test or {}
+        if (not autofarm._farm.get("_hand_plate") or last.get("key") != key
+                or (last.get("op"), last.get("state")) != ("grab", "held")):
+            return RACK_TEST_NOT_HELD
+        if last["moves"] != autofarm.hand_moves():
+            return RACK_TEST_MOVED
+    elif not autofarm.gripper_empty_known():
+        return autofarm.GRIPPER_BY_HAND if autofarm._farm.get("_hand_plate") else autofarm.GRIPPER_UNCLEAR
+    if not entry.get("empty_plate"):
+        return RACK_TEST_NO_PLATE
+    if entry.get("status", "free") not in ("free", "ready") or key in _forecast.covered(data):
+        return RACK_TEST_BUSY_SLOT
+    if op == "grab":
+        return start_checks.grab_problem(geom, data, "grab", rack, slot)
+    if (rack_logic.is_compact(view) and not _motion.op_override(geom, "store")
+            and rack_logic.slot_has_plate(rack, slot - 1, data.get("slots") or {})
+            and not start_checks.fits_under_plate(geom, rack, "store", slot)):
+        return RACK_TEST_NO_LIFT
+    return None
+
+
+@router.get("/ottoeject/rack-test")
+def rack_test_state(rack: int, slot: int, db: Session = Depends(get_db)):
+    """Was geht an diesem Fach? `grab`/`store`: Grund der Sperre oder null. `held`: Die Platte
+    aus diesem Fach hängt am Greifer. `pending`: Fahrt noch nicht bestätigt (POST confirm).
+    `unsure`: Die Fahrt ließ sich nicht bestätigen, jemand muss nachsehen."""
+    from app.routers import autofarm
+    last = _rack_test or {}
+    state = (last.get("state") if last.get("key") == f"{rack}-{slot}"
+             and autofarm._farm.get("_hand_plate") else None)
+    return {"grab": _rack_test_problem(db, "grab", rack, slot),
+            "store": _rack_test_problem(db, "store", rack, slot),
+            "held": state == "held", "pending": state == "pending", "unsure": state == "unsure"}
+
+
+async def _confirm_rack_test(db: Session, key: str) -> dict:
+    """Nach einer Fahrt, die länger dauerte als die Antwort: Ging sie wirklich zu Ende? Erst
+    dann gilt die Platte als geholt oder abgelegt. Stillstand allein genügt nicht, nach einem
+    Abbruch steht der Arm auch. Was sich nicht belegen lässt, bleibt „vielleicht belegt“."""
+    global _rack_test
+    from app.routers import autofarm
+    last = _rack_test
+    if not last or last["key"] != key or last["state"] == "unsure":
+        return {"success": True, "confirmed": False, "unknown": True}
+    if last["state"] == "held":
+        return {"success": True, "confirmed": True, "op": "grab"}
+    waiting = {"success": True, "confirmed": False, "moving": True}
+    if _rack_test_busy:          # die Fahrt wird gerade erst gesendet
+        return waiting
+    try:
+        objects = await _arm_objects(_klipper(db), "toolhead&idle_timeout&webhooks")
+    except HTTPException as e:
+        logger.warning(f"Rack test not confirmed, arm not readable: {e.detail}")
+        objects = {}
+    if _rack_test is not last or last["state"] != "pending":     # ein zweiter Aufruf war schneller
+        return await _confirm_rack_test(db, key)
+    db.expire_all()
+    klipper = db.query(Device).filter(Device.device_type == PrinterType.KLIPPER).first()
+    toolhead = objects.get("toolhead") or {}
+    idle = (objects.get("idle_timeout") or {}).get("state")
+    ok = (bool(klipper and klipper.is_active) and not autofarm._farm.get("running")
+          and not autofarm.motion_owner() and last["moves"] == autofarm.hand_moves()
+          and (objects.get("webhooks") or {}).get("state") == "ready"
+          and all(a in str(toolhead.get("homed_axes") or "").lower() for a in "xyz"))
+    if ok and idle == "Printing":
+        return waiting
+    try:
+        ok = ok and idle in ("Ready", "Idle") and bool(last["end"]) and all(
+            abs(float(toolhead["position"]["xyz".index(a)]) - v) <= 0.5 for a, v in last["end"].items())
+    except (KeyError, IndexError, TypeError, ValueError):
+        ok = False
+    if not ok:
+        last["state"] = "unsure"
+        logger.warning(f"Rack test {last['op']} {key}: end of the move not confirmed")
+        return {"success": True, "confirmed": False, "unknown": True}
+    op = last["op"]
+    if op == "store":
+        autofarm.hand_plate(["store"], done=True)
+        _rack_test = None
+    else:
+        last["state"] = "held"
+    return {"success": True, "confirmed": True, "op": op}
+
+
+@router.post("/ottoeject/rack-test")
+async def run_rack_test(request: dict, db: Session = Depends(get_db)):
+    """Body: {op: grab|store|confirm, rack, slot}. store = die eben geholte Platte zurücklegen,
+    confirm = nach dem Ende einer laufenden Fahrt buchen (bewegt nichts)."""
+    global _rack_test, _rack_test_busy
+    from app.routers import autofarm, calibration
+    op = str(request.get("op") or "")
+    # Ein fehlendes Fach darf nicht zu Fach 1 werden (_whole nähme die Vorgabe).
+    for name in ("rack", "slot"):
+        if not request.get(name) or isinstance(request.get(name), bool):
+            raise HTTPException(422, f"{name}: keine ganze Zahl")
+    rack, slot = _whole(request, "rack"), _whole(request, "slot")
+    if op == "confirm":
+        return await _confirm_rack_test(db, f"{rack}-{slot}")
+    if op not in ("grab", "store"):
+        raise HTTPException(400, "Keine Operation angegeben")
+    problem = _rack_test_problem(db, op, rack, slot)
+    if problem:
+        raise HTTPException(409, problem)
+    if _rack_test_busy:
+        raise HTTPException(409, RACK_TEST_STILL)
+    _rack_test_busy = True
+    try:
+        # Fährt noch eine Handfahrt, würde der Test hinten angehängt.
+        moves = autofarm.hand_moves()
+        y = (await calibration._arm_position(db))["y"]
+
+        def check_again():       # während jeder Abfrage kann sich alles geändert haben
+            if autofarm.hand_moves() != moves:
+                raise HTTPException(409, RACK_TEST_STILL)
+            db.expire_all()      # sonst sähe die Sitzung einen neuen Notaus nicht
+            text = _rack_test_problem(db, op, rack, slot)
+            if text:
+                raise HTTPException(409, text)
+
+        check_again()
+        # Steht der Arm vom Einmessen noch im Fach oder Drucker, zuerst gerade heraus
+        # (wie „Greifen testen“ in der Kalibrierung).
+        if op == "grab" and y > 280:
+            if (await calibration.retract(db))["running"]:
+                raise HTTPException(409, "Arm fährt noch — warten, bis er steht")
+            moves += 1           # das Herausfahren selbst
+            check_again()
+        # Ab hier keine Abfrage mehr bis zum Senden. Der Stand VOR dem Senden zählt: Eine fremde
+        # Fahrt während des Wartens auf die Antwort fiele sonst nicht auf.
+        before, stand = _rack_test, autofarm.hand_moves() + 1
+        last = _rack_test = {"key": f"{rack}-{slot}", "op": op, "state": "pending",
+                             "moves": stand, "end": None}
+        try:
+            result = await run_ottoeject_op({"op": op, "rack": rack, "slot": slot}, db)
+        except Exception:
+            if autofarm.hand_moves() < stand:
+                _rack_test = before              # nichts gesendet
+            else:
+                last["state"] = "unsure"         # der Arm fährt womöglich trotzdem
+            raise
+        last["end"] = _rack_test_end(result["script"])
+        if not result["running"]:                # Klipper hat das ganze Script quittiert
+            if op == "grab":
+                last["state"] = "held"
+            else:
+                _rack_test = None
+        return result
+    finally:
+        _rack_test_busy = False
 
 
 @router.post("/ottoeject/op")

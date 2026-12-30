@@ -48,6 +48,24 @@ export function parseRackForm(fields, limits = {}) {
   return { body, errors }
 }
 
+/* Die Bauart eines Regals (Antwort von GET /rack-manager/): Ändert sie sich, passt das offene
+   Formular nicht mehr. */
+export const rackKind = (d) => JSON.stringify([d?.rack_type ?? 'standard', !!d?.mixed,
+  [...new Set((d?.racks ?? []).map(r => r.rack_type))].sort()])
+
+/* Nur was im Formular geändert wurde (`base` = Stand beim Öffnen): Sonst schriebe es alte Werte
+   über Änderungen von anderswo. In der Magazin-Liste gilt das je Regal, `latest` = Stand jetzt. */
+export function changedRackFields(body, base, latest) {
+  const out = {}
+  for (const [key, value] of Object.entries(body)) {
+    if (JSON.stringify(value) === JSON.stringify(base?.[key])) continue
+    out[key] = key === 'magazine_defaults'
+      ? value.map((v, i) => (v === base?.[key]?.[i] ? latest?.magazine_defaults?.[i] ?? v : v))
+      : value
+  }
+  return out
+}
+
 /* Fehlertext einer abgelehnten Regal-Speicherung. Bei 409 „Verkleinern über belegte
    Fächer" schickt das Backend {detail, slots} — als Objekt nicht direkt anzeigbar. */
 export function rackSaveError(e) {

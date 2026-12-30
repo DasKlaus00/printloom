@@ -123,6 +123,9 @@ export const controlService = {
                                                 revision ? { headers: { 'If-Match': revision } } : undefined),
   runOp:               (body)  => api.post('/control/ottoeject/op', body),
   previewOp:           (body)  => api.post('/control/ottoeject/preview', body),
+  // „Greifen testen“ direkt am Fach: eigener Weg, nur bei stehender Farm (control.py)
+  rackTestState:       (rack, slot) => api.get('/control/ottoeject/rack-test', { params: { rack, slot } }),
+  rackTest:            (body)  => api.post('/control/ottoeject/rack-test', body),
   // Plausibilitätsprüfung der Geometrie (Achsgrenzen) — prüft ohne zu speichern
   checkGeometry:       (g)     => api.post('/control/ottoeject/geometry/check', { geometry: g }),
   getAxisLimits:       ()      => api.get('/control/ottoeject/limits'),
@@ -207,7 +210,9 @@ export const deviceSettingsService = {
 
 export const rackManagerService = {
   getAll:        ()                    => api.get('/rack-manager/'),
-  updateConfig:  (data)                => api.put('/rack-manager/config', data),
+  // Mit `revision` (config_revision) speichert der Server nur auf den gelesenen Stand.
+  updateConfig:  (data, revision)      => api.put('/rack-manager/config', data,
+    revision ? { headers: { 'If-Match': revision } } : undefined),
   // Bauart und Inhalt je Regal, zusammen mit der Geometrie: {racks: {"3": {…}}, num_racks?}
   updateRacks:   (body)                => api.put('/rack-manager/racks', body),
   refillMagazine:(value)               => api.post('/rack-manager/magazine/refill', value != null ? { value } : {}),
@@ -360,6 +365,8 @@ export const autofarmService = {
   getStats:          ()      => api.get('/autofarm/stats'),
   resetStats:        ()      => api.delete('/autofarm/stats'),
   getCompleted:      (limit = 500) => api.get('/autofarm/completed', { params: { limit } }),
+  nightPlan:         ()      => api.get('/autofarm/night-plan'),
+  nightReport:       (since) => api.get('/autofarm/night-report', since ? { params: { since } } : undefined),
   clearCompleted:    ()      => api.delete('/autofarm/completed'),
   getHistory:        ()      => api.get('/autofarm/history'),
   getTimeline:       (hours = 24) => api.get('/autofarm/timeline', { params: { hours } }),

@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from app.routers import (bed_check, files, devices, control, calibration, printer, rack_manager, system, autofarm,
-                         project, profiles, filaments, push, folders, online, slicer, dry_run, mcp)
+                         project, profiles, filaments, push, folders, online, slicer, dry_run, mcp, night)
 from app.db.database import init_db, SessionLocal
 from app import paths
 from app.services import credentials, request_guard, support_log
@@ -269,6 +269,7 @@ app.include_router(rack_manager.router,  prefix="/api/rack-manager",  tags=["Rac
 app.include_router(system.router,        prefix="/api/system",        tags=["System"])
 app.include_router(autofarm.router,      prefix="/api/autofarm",      tags=["AutoFarm"])
 app.include_router(dry_run.router,       prefix="/api/autofarm",      tags=["AutoFarm"])
+app.include_router(night.router,         prefix="/api/autofarm",      tags=["AutoFarm"])
 app.include_router(project.router,       prefix="/api/project",        tags=["Project"])
 app.include_router(profiles.router,      prefix="/api/profiles",       tags=["Profiles"])
 app.include_router(filaments.router,     prefix="/api/filaments",       tags=["Filaments"])

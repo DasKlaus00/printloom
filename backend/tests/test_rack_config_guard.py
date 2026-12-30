@@ -130,3 +130,20 @@ def test_magazin_fach_ist_nie_ablageziel(monkeypatch):
     assert gefunden and not gefunden.endswith("-7")
     # Ein Objekt, das alle sieben Fächer bräuchte, passt nirgends (Magazin zählt nicht).
     assert autofarm._find_slot_for_height(d["slot_height_mm"] * 7 + 1) is None
+
+
+def test_speichern_nur_auf_den_gelesenen_stand():
+    """Wie bei der Geometrie: Mit veraltetem If-Match wird nichts geschrieben, ohne Kopf wie bisher."""
+    from fastapi.testclient import TestClient
+    from app.main import app
+    client = TestClient(app)
+    rev = client.get("/api/rack-manager/").json()["config_revision"]
+    client.put("/api/rack-manager/magazine/1", json={"count": 1})          # Bestand zählt nicht zum Aufbau
+    assert client.get("/api/rack-manager/").json()["config_revision"] == rev
+    first = client.put("/api/rack-manager/config", json={"height_margin_pct": 20}, headers={"If-Match": rev})
+    assert first.status_code == 200 and first.json()["config_revision"] != rev
+    stale = client.put("/api/rack-manager/config", json={"height_margin_pct": 30}, headers={"If-Match": rev})
+    assert stale.status_code == 409
+    assert stale.json()["detail"] == {"error": "REGAL_GEAENDERT", "revision": first.json()["config_revision"]}
+    assert client.get("/api/rack-manager/").json()["height_margin_pct"] == 20
+    assert client.put("/api/rack-manager/config", json={"height_margin_pct": 25}).status_code == 200

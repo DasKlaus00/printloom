@@ -233,7 +233,7 @@ export function CompactRackPlan({ onSaved, onBack }) {
       </div>
       {err && <p className="text-xs text-red-400">{err}</p>}
       <div className="flex justify-between pt-2">
-        <button onClick={onBack} className="btn-secondary text-sm">{tr('← Zurück')}</button>
+        {onBack && <button onClick={onBack} className="btn-secondary text-sm">{tr('← Zurück')}</button>}
         <BusyButton busy={saving} busyLabel={tr('Speichere…')} onClick={save} disabled={saving || tooMany || !rack || badPlates || plan.blocked} className="btn-primary text-sm disabled:opacity-50">{tr('Regal speichern →')}</BusyButton>
       </div>
     </div>

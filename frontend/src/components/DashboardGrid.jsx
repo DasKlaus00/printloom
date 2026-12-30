@@ -3,7 +3,7 @@ import GridLayout, { Responsive } from 'react-grid-layout'
 import 'react-grid-layout/css/styles.css'
 import 'react-resizable/css/styles.css'
 import {
-  COLS, ROW_HEIGHT, HOME_BREAKPOINTS, HOME_COLS, HOME_ROW_HEIGHT, acceptWidth,
+  COLS, ROW_HEIGHT, HOME_BREAKPOINTS, HOME_COLS, HOME_ROW_HEIGHT, acceptWidth, onlyShown,
 } from '../services/dashboardLayout'
 
 /* Frei konfigurierbare Raster (Position + Größe per Drag, Panels ein-/ausblendbar).
@@ -74,13 +74,15 @@ export default function DashboardGrid({ layout, editing, onLayoutChange, childre
 export function ResponsiveDashboardGrid({ layouts, editing, onLayoutChange, children,
   breakpoints = HOME_BREAKPOINTS, cols = HOME_COLS, rowHeight = HOME_ROW_HEIGHT, margin = [12, 12] }) {
   const [ref, width] = useMeasuredWidth()
+  const ids = []
+  React.Children.forEach(children, c => { if (c?.key != null) ids.push(String(c.key)) })
   return (
     <div ref={ref}>
       {width > 0 && (
         <Responsive
           className={`dashboard-grid ${editing ? 'is-editing' : ''}`}
           width={width}
-          layouts={layouts}
+          layouts={onlyShown(layouts, ids)}
           breakpoints={breakpoints}
           cols={cols}
           rowHeight={rowHeight}

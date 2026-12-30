@@ -74,6 +74,7 @@ import ThemeToggle from './components/ThemeToggle'
 import { learnFromAms } from './services/amsLearn'
 import { useLanguage } from './services/i18n'
 import { useFarmStatusStream } from './services/useFarmStatusStream'
+import { useTodo } from './services/useTodo'
 import { tabTitle, farmTitleState } from './services/tabTitle'
 import { navCompact, NAV_KEY, NAV_AUTO_MAX } from './services/navState'
 import { VERSION } from './version'
@@ -189,6 +190,8 @@ function App() {
 
   /* ── Geteilter Farm-Status (Singleton-WS) — nur für den Header-Countdown ── */
   useFarmStatusStream(setFarmStatus)
+  // „Zu tun“: eine Quelle für die Liste in Auto Farm und die Zahl im Menü.
+  const { todo, publishRack } = useTodo(farmStatus)
   const startCountdown = farmStatus?.running ? (farmStatus?.start_countdown ?? 0) : 0
 
   /* ── Uhr in der Kopfleiste (lokale Zeit, minütlich) ───────── */
@@ -380,7 +383,9 @@ function App() {
   // Seiten pausieren ihr Polling (usePageActive/useAutoRefresh).
   // Seiten mit eigenen Props; alle anderen bekommen keine.
   const pageProps = {
-    autofarm: { setCurrentPage },
+    autofarm: { setCurrentPage, todo, publishRack },
+    rack:     { setCurrentPage },
+    configuration: { setCurrentPage },
     dashboard: { setCurrentPage },
     drucker:  { setCurrentPage },
     kalibrierung: { setCurrentPage },
@@ -495,6 +500,7 @@ function App() {
           currentPage={currentPage}
           setCurrentPage={setCurrentPage}
           updateAvailable={updateAvailable}
+          todoCount={todo.count}
           collapsed={navCollapsed}
           onToggleCollapsed={toggleNav}
           mobileOpen={navOpenMobile}
@@ -503,8 +509,10 @@ function App() {
 
         {/* Das Papier: eine Fläche auf dem Rahmen, ohne Schatten. */}
         <main className="flex-1 min-w-0 overflow-auto bg-paper border-t border-l border-rule rail:rounded-tl-lg">
-          {/* Eine Breitenregel für alle Seiten (seit v1.1.69): volle Breite bis 1600 px. */}
-          <div className="px-3 py-4 sm:px-6 sm:pt-5 pb-[calc(3.5rem+env(safe-area-inset-bottom))] max-w-[1600px]">
+          {/* Eine Breitenregel für alle Seiten (seit v1.1.69): volle Breite bis 1600 px.
+              Ausnahme Auto Farm: Ihr Raster nutzt auch 21:9 ganz aus. */}
+          <div className={`px-3 py-4 sm:px-6 sm:pt-5 pb-[calc(3.5rem+env(safe-area-inset-bottom))] ${
+            currentPage === 'autofarm' ? '' : 'max-w-[1600px]'}`}>
 {PAGES.map(p => page(p.id, PAGE_COMPONENTS[p.id], pageProps[p.id]))}
             {/* „Entnommen“ gibt es am Regal und auf der Fehlerkarte: Das Rückgängig steht deshalb
                 hier, einmal für jede Seite. */}

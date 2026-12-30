@@ -1,11 +1,11 @@
 /* Nach „Entnommen“: In welches Fach die leere Platte gehört. Eingetragen wird sie erst mit
    „Liegt drin“. Fach und Anzahl nennt das Backend (`plate_target`, `plates_open`). */
-import React, { useCallback, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import HoldButton from './HoldButton'
 import { useLanguage } from '../services/i18n'
 import { autofarmService } from '../services/api'
 import { pushToast } from '../services/toast'
-import { useAutoRefresh } from '../services/useAutoRefresh'
+import { usePageActive } from '../services/useAutoRefresh'
 import { placePlate, skipPlates } from '../services/taken'
 
 const HOLD = 'btn btn-hold btn-sm min-h-[var(--hit)]'
@@ -17,13 +17,43 @@ export function plateBlocked(moving, target) {
   return moving === false ? '' : 'unknown'
 }
 
+/* Fährt der Arm? Alle Anzeigen auf der Seite teilen sich EINE Abfrage. */
+const watchers = new Set()
+let armMoving = null
+let timer = null
+
+async function pollArm() {
+  try { armMoving = (await autofarmService.getStatus(true)).data.arm_moving ?? null }
+  catch (e) { armMoving = null; console.warn('Farm-Status nicht geladen:', e?.message || e) }
+  watchers.forEach(fn => fn(armMoving))
+}
+
+export function watchArm(fn) {
+  watchers.add(fn)
+  if (timer) fn(armMoving)
+  else {
+    pollArm()
+    timer = setInterval(pollArm, 2000)
+    window.addEventListener('focus', pollArm)
+  }
+  return () => {
+    watchers.delete(fn)
+    if (watchers.size) return
+    clearInterval(timer)
+    window.removeEventListener('focus', pollArm)
+    timer = null
+    armMoving = null        // ein alter Stand darf nach der Pause nicht als „steht“ gelten
+  }
+}
+
 function Actions({ target, tr }) {
   const [moving, setMoving] = useState(null)
-  const poll = useCallback(async () => {
-    try { setMoving((await autofarmService.getStatus(true)).data.arm_moving ?? null) }
-    catch (e) { setMoving(null); console.warn('Farm-Status nicht geladen:', e?.message || e) }
-  }, [])
-  useAutoRefresh(poll, 2000)
+  const active = usePageActive()
+  useEffect(() => {
+    if (!active) return undefined
+    const stop = watchArm(setMoving)
+    return () => { stop(); setMoving(null) }
+  }, [active])
   const why = plateBlocked(moving, target)
   return (
     <>

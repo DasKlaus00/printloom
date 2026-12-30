@@ -10,8 +10,8 @@ import secrets
 import time
 from contextlib import contextmanager
 
-from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Request
+from typing import Annotated, Optional
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
@@ -98,6 +98,7 @@ def get_all():
     no_mag = rack_logic.magazine_slot_of(shared) <= 0
     empty_plates = [f"{r}-{s}" for r, s in rack_logic.marked_empty_plates(data)]
     return {
+        "config_revision":    rack_store.config_revision(data),
         # Grenzen der Eingaben (dieselben, mit denen apply_config klemmt).
         "limits":             rack_store.LIMITS,
         "num_racks":          nr,
@@ -219,7 +220,9 @@ def update_racks(body: dict):
 
 
 @router.put("/config")
-def update_config(body: dict):
+def update_config(body: dict, if_match: Annotated[Optional[str], Header()] = None):
+    """`If-Match` (= config_revision): nur auf den gelesenen Stand speichern. Ohne den Kopf wie
+    bisher (ältere Seiten, Einrichtungsschritte)."""
     if "rack_overrides" in (body or {}):
         # Nur über /racks: Dort zieht die Geometrie mit.
         raise HTTPException(400, "Bauart je Regal über /racks ändern")
@@ -233,6 +236,10 @@ def update_config(body: dict):
         autofarm.ensure_idle("Auto Farm oder Stresstest läuft — Regal-Aufbau erst nach dem Stopp ändern")
     try:
         with rack_store.edit() as data:
+            # Vergleich und Schreiben unter derselben Sperre.
+            current = rack_store.config_revision(data)
+            if if_match and if_match.strip().strip('"') != current:
+                raise HTTPException(409, {"error": "REGAL_GEAENDERT", "revision": current})
             rack_store.apply_config(data, body)
     except rack_store.RackShrinkConflict as e:
         raise HTTPException(409, detail={"detail": str(e), "slots": e.slots})
@@ -240,6 +247,7 @@ def update_config(body: dict):
         raise HTTPException(400, str(e))
     return {
         "success":           True,
+        "config_revision":   rack_store.config_revision(data),
         "num_racks":         data["num_racks"],
         "slots_per_rack":    data["slots_per_rack"],
         "num_slots":         len(data["slots"]),

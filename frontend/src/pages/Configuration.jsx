@@ -2,13 +2,13 @@ import React, { useState, useEffect, useRef } from 'react'
 import { TIMEZONES } from '../services/constants'
 import PageHeader from '../components/PageHeader'
 import { apiError } from '../services/apiError'
-import { deviceService, deviceSettingsService, systemService, autofarmService, rackManagerService, printerService } from '../services/api'
+import { deviceService, deviceSettingsService, systemService, autofarmService, printerService } from '../services/api'
 import { useLanguage } from '../services/i18n'
 import LanguageStore from '../components/LanguageStore'
 import HoldButton from '../components/HoldButton'
 import Switch from '../components/Switch'
 import GlideTabs from '../components/GlideTabs'
-import { parseRackForm, rackSaveError } from '../services/rackForm'
+import { askRackTab } from '../services/pageTarget'
 import { loadFarmPrinter } from '../services/farmPrinter'
 import Icon from '../components/Icon'
 import BusyButton from '../components/BusyButton'
@@ -235,170 +235,16 @@ function FarmSettings() {
   )
 }
 
-/* ─── Regal-Konfiguration ────────────────────────────────────────── */
-function RegalKonfiguration() {
+/* ─── Regal ──────────────────────────────────────────────────────── */
+// Eingestellt wird das Regal nur noch an einem Ort (Seite „Regal“); hier der Weg dorthin.
+function RegalVerweis({ setCurrentPage }) {
   const { tr } = useLanguage()
-  const [nr,             setNr]             = useState(3)
-  const [spr,            setSpr]            = useState(6)
-  const [h,              setH]              = useState(50)
-  const [margin,         setMargin]         = useState(15)
-  const [stackedPct,     setStackedPct]     = useState(50)
-  const [magazineSlot,   setMagazineSlot]   = useState(7)
-  const [magazineCounts, setMagazineCounts] = useState([6, 6, 6])
-  const [saving,         setSaving]         = useState(false)
-  const [rackLoaded,     setRackLoaded]     = useState(false)
-  const [rackLimits,     setRackLimits]     = useState({})
-  const [status,         setStatus]         = useState(null)
-  const [mixed,          setMixed]          = useState(false)
-
-  const load = async () => {
-    try {
-      const r = await rackManagerService.getAll()
-      const d = r.data
-      setMixed(!!d.mixed)
-      setNr(d.num_racks ?? 3)
-      setSpr(d.slots_per_rack ?? 6)
-      setH(d.slot_height_mm ?? 50)
-      setMargin(d.height_margin_pct ?? 15)
-      setStackedPct(d.slot_stacked_pct ?? 50)
-      setMagazineSlot(d.magazine_slot ?? 7)
-      // Fest konfigurierte Sollzahl je Magazin (nicht der schwankende Live-Bestand).
-      const defs = d.magazine_defaults ?? d.magazine_counts ?? []
-      setMagazineCounts(defs.length ? defs : Array(d.num_racks ?? 3).fill(4))
-      setRackLimits(d.limits || {})
-      setRackLoaded(true)
-    } catch (e) {
-      // „Speichern" bleibt gesperrt: Es schriebe sonst die Vorgaben dieses Formulars
-      // über das echte Regal (bis v1.1.47 möglich).
-      setStatus({ ok: false, msg: apiError(e) })
-    }
-  }
-  useEffect(() => { load() }, [])
-
-  // When nr changes, resize magazine_counts to match
-  const handleNrChange = (val) => {
-    const n = Math.max(1, Math.min(10, +val || 1))
-    setNr(n)
-    setMagazineCounts(prev => {
-      if (prev.length === n) return prev
-      if (prev.length < n) return [...prev, ...Array(n - prev.length).fill(6)]
-      return prev.slice(0, n)
-    })
-  }
-
-  // Eine Prüfung für alle Regal-Formulare (services/rackForm). Bis v1.1.49 wurde aus
-  // einem geleerten Feld still 0. Die Sollzahl setzt den Bestand nicht mehr zurück;
-  // auffüllen geht über „Magazin auffüllen".
-  const form = parseRackForm({
-    num_racks: nr, slots_per_rack: spr, slot_height_mm: h, height_margin_pct: margin,
-    slot_stacked_pct: stackedPct, magazine_slot: magazineSlot, magazine_defaults: magazineCounts,
-  }, rackLimits)
-  const formErrors = Object.entries(form.errors)
-  const save = async () => {
-    if (formErrors.length) return
-    setSaving(true); setStatus(null)
-    try {
-      await rackManagerService.updateConfig(form.body)
-      await load()
-      setStatus({ ok: true, msg: tr('Regal gespeichert.') })
-      window.dispatchEvent(new CustomEvent('printloom:rackConfigSaved'))
-    } catch (e) {
-      setStatus({ ok: false, msg: rackSaveError(e) })
-    } finally { setSaving(false) }
-  }
-
-  // Ein Formular für alle Regale passt nicht mehr: Es schriebe die gemeinsamen Werte.
-  if (mixed) return (
+  return (
     <div className="card space-y-2">
       <p className="section-label">{tr('Regal-Konfiguration')}</p>
-      <p className="text-sm text-surface-400">{tr('Die Regale sind verschieden gebaut. Bauart, Fächer und Inhalt änderst du im Setup-Assistenten, Schritt „Regal“.')}</p>
-    </div>
-  )
-  return (
-    <div className="card space-y-3">
-      <div>
-        <p className="section-label">{tr('Regal-Konfiguration')}</p>
-        <p className="text-[11px] text-surface-600 mt-0.5">{tr('Größe, Fach-Höhen, Magazin-Fach und Platten-Anzahl pro Rack')}</p>
-      </div>
-      <div className="grid grid-cols-3 gap-3">
-        <div>
-          <label className="text-[11px] text-surface-500 block mb-1">{tr('Anzahl Racks')}</label>
-          <input aria-label={tr('Anzahl Racks')} type="number" min="1" max="10" value={nr} onChange={e => handleNrChange(e.target.value)} className="w-full font-mono text-xs" />
-        </div>
-        <div>
-          <label className="text-[11px] text-surface-500 block mb-1">{tr('Fächer/Rack')}</label>
-          <input aria-label={tr('Fächer/Rack')} type="number" min="1" max="20" value={spr} onChange={e => setSpr(e.target.value)} className="w-full font-mono text-xs" />
-        </div>
-        <div>
-          <label className="text-[11px] text-surface-500 block mb-1">{tr('Fach-Höhe (mm)')}</label>
-          <input aria-label={tr('Fach-Höhe (mm)')} type="number" min="10" max="500" value={h} onChange={e => setH(e.target.value)} className="w-full font-mono text-xs" />
-        </div>
-      </div>
-      <div>
-        <label className="text-[11px] text-surface-500 block mb-1">
-          {tr('Höhen-Toleranz (%)')} <span className="text-surface-700">{tr('— Sicherheitspuffer')}</span>
-        </label>
-        <div className="flex items-center gap-2">
-          <input aria-label={tr('Höhen-Toleranz (%)')} type="number" min="0" max="100" step="1" value={margin} onChange={e => setMargin(e.target.value)} className="w-20 font-mono text-xs" />
-          <span className="text-[11px] text-surface-500">%</span>
-          {h > 0 && <span className="text-[11px] text-surface-700 font-mono">{tr('z.B. 100 mm → {0} mm effektiv', Math.round(100 * (1 + margin/100)))}</span>}
-        </div>
-      </div>
-      {/* Liegt oben schon eine Platte, braucht die einfahrende Platte mehr Luft,
-          als das Objekt im Ruhezustand hoch ist (sie kommt erhöht herein). */}
-      <div>
-        <label className="text-[11px] text-surface-500 block mb-1">
-          {tr('Nutzhöhe unter belegtem Fach (%)')} <span className="text-surface-700">{tr('— z. B. unter dem Magazin')}</span>
-        </label>
-        <div className="flex items-center gap-2">
-          <input aria-label={tr('Nutzhöhe unter belegtem Fach (%)')} type="number" min="0" max="100" step="5" value={stackedPct}
-            onChange={e => setStackedPct(e.target.value)} className="w-20 font-mono text-xs" />
-          <span className="text-[11px] text-surface-500">%</span>
-          {h > 0 && <span className="text-[11px] text-surface-700 font-mono">
-            {tr('→ max. {0} mm unter einer Platte', Math.round(h * stackedPct / 100))}
-          </span>}
-        </div>
-        <p className="text-[11px] text-surface-600 mt-1">
-          {tr('Die Platte fährt nicht waagerecht auf ihre Endhöhe ein, sondern kommt etwa 25 mm höher herein und wird abgesenkt — beim Holen wird sie genauso angehoben. Solange von unten nach oben gefüllt wird, ist das Fach darüber in dem Moment noch leer. Über dem Magazin (immer belegt) und unter einem schon belegten Fach fehlt diese Luft, deshalb zählt dort nur ein Teil der Fachhöhe.')}
-        </p>
-      </div>
-      <div className="border-t border-surface-700 pt-2 space-y-2">
-        <div className="flex items-center gap-2">
-          <p className="text-[11px] text-surface-500 flex-1">{tr('Magazin-Fach')}</p>
-          <span className="text-[11px] text-surface-700 font-mono">{'{stack_slot}'} = {magazineSlot}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <input aria-label={tr('Magazin-Fach')} type="number" min="1" max="99" value={magazineSlot}
-            onChange={e => setMagazineSlot(e.target.value)} className="w-20 font-mono text-xs" />
-          <span className="text-[11px] text-surface-600">{tr('Fach in jedem Rack (Standard: 7)')}</span>
-        </div>
-      </div>
-      <div className="border-t border-surface-700 pt-2 space-y-2">
-        <p className="text-[11px] text-surface-500">{tr('Platten pro Magazin')} <span className="text-surface-700">{tr('— feste Sollzahl')}</span></p>
-        <p className="text-[11px] text-surface-700">{tr('Fest je Magazin. „↺ Reset" (Regal-Ansicht) und Auffüllen stellen genau diese Zahl wieder her; sie bildet auch die Obergrenze im Magazin-Badge. Farm leert Rack 1 zuerst, dann 2, dann 3 usw.')}</p>
-        <div className="flex items-center gap-2 flex-wrap">
-          {magazineCounts.map((cnt, ri) => (
-            <div key={ri} className="flex items-center gap-1.5">
-              <span className="text-[11px] text-surface-600 font-mono">R{ri + 1}</span>
-              <input aria-label={tr('Magazin Regal {0}', ri + 1)}
-                type="number" min="0" max="20" value={cnt}
-                onChange={e => setMagazineCounts(prev => prev.map((c, i) => i === ri ? +e.target.value : c))}
-                className="w-14 font-mono text-xs"
-              />
-            </div>
-          ))}
-          <span className="text-[11px] text-surface-700 font-mono ml-1">
-            {tr('= {0} gesamt', magazineCounts.reduce((s, c) => s + (+c || 0), 0))}
-          </span>
-        </div>
-      </div>
-      <div className="flex items-center gap-2">
-        <button onClick={save} disabled={saving || !rackLoaded || formErrors.length > 0} className="btn btn-secondary btn-sm">{tr('Speichern')}</button>
-         {formErrors.length > 0 && (
-           <span className="text-[11px] text-red-400">{formErrors.map(([k, v]) => `${k}: ${v}`).join(' · ')}</span>
-         )}
-        {status && <span className={`text-[11px] font-mono ${status.ok ? 'text-emerald-400' : 'text-red-400'}`}>{status.msg}</span>}
-      </div>
+      <p className="text-sm text-surface-400">{tr('Bauart, Fächer, Abstände und Platten stellst du auf der Seite „Regal“ ein.')}</p>
+      <button type="button" className="btn btn-secondary btn-sm min-h-[var(--hit)]"
+        onClick={() => { askRackTab('settings'); setCurrentPage?.('rack') }}>{tr('Zum Regal')}</button>
     </div>
   )
 }
@@ -797,7 +643,7 @@ function ErrorStrategy() {
   )
 }
 
-function Configuration() {
+function Configuration({ setCurrentPage }) {
   const { tr } = useLanguage()
   const [devices, setDevices]     = useState([])
   const [showForm, setShowForm]   = useState(false)
@@ -1053,7 +899,7 @@ function Configuration() {
       {tab === 'general' && <FarmSettings />}
       {tab === 'general' && <ErrorStrategy />}
       {tab === 'general' && <PowerSettings />}
-      {tab === 'general' && <RegalKonfiguration />}
+      {tab === 'general' && <RegalVerweis setCurrentPage={setCurrentPage} />}
 
       {/* ── Devices ──────────────────────────────────────────────── */}
       {tab === 'devices' && (

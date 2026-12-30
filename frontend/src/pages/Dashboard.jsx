@@ -144,17 +144,25 @@ export default function Dashboard({ setCurrentPage } = {}) {
   const layoutsLoaded = useRef(false)
   const saveTimer     = useRef(null)
 
-  useEffect(() => {
+  // Nicht geladen heißt nicht „keine eigene Anordnung“: Bis dahin wird nichts bearbeitet
+  // und nichts gespeichert, sonst wäre die gespeicherte weg.
+  const [layoutState, setLayoutState] = useState('loading')    // loading | ready | failed
+  const loadLayout = useCallback(() => {
+    setLayoutState('loading')
     systemService.getDashboardLayout('home')
       .then(r => {
         const d = r.data || {}
         if (d.layouts && Object.keys(d.layouts).length) setLayouts(mergeHomeLayouts(d.layouts))
         if (Array.isArray(d.hidden)) setHidden(d.hidden)
+        layoutsLoaded.current = true
+        setLayoutState('ready')
       })
-      .catch(() => {})
-      .finally(() => { layoutsLoaded.current = true })
-    return () => clearTimeout(saveTimer.current)
+      .catch(e => { setLayoutState('failed'); console.warn('Layout nicht geladen:', e?.message || e) })
   }, [])
+  useEffect(() => {
+    loadLayout()
+    return () => clearTimeout(saveTimer.current)
+  }, [loadLayout])
 
   const persist = useCallback((lays, hid) => {
     if (!layoutsLoaded.current) return       // nicht während des Erst-Ladens speichern
@@ -328,15 +336,21 @@ export default function Dashboard({ setCurrentPage } = {}) {
 
       {/* ── Kopfzeile: Raster anpassen ── */}
       <div className="mb-4">
-        <PageHeader title={tr('Dashboard')} actions={
+        <PageHeader title={tr('Dashboard')} actions={<>
+          {layoutState === 'failed' && (
+            <button type="button" className="btn btn-ghost btn-sm text-amber-300" onClick={loadLayout}>
+              {tr('Anordnung nicht geladen — erneut versuchen')}
+            </button>
+          )}
           <button
+          disabled={layoutState !== 'ready'}
           onClick={() => setEditing(e => !e)}
           className={`btn btn-sm ${editing ? 'btn-primary' : 'btn-ghost'}`}
           title={tr('Dashboard anpassen: Panels verschieben, Größe ändern, ein-/ausblenden')}
         >
           {editing ? tr('✓ Fertig') : tr('✎ Layout')}
         </button>
-        } />
+        </>} />
       </div>
 
       {/* ── Bearbeiten-Leiste: Panels ein-/ausblenden ── */}

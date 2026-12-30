@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { fmtSec } from './format'
 import {
-  FARM_LAYOUTS, FARM_COLS, DEFAULT_LAYOUT, PANELS, migrateFarmLayout, mergeFarmLayouts,
+  FARM_LAYOUTS, FARM_COLS, DEFAULT_LAYOUT, STANDARD_LAYOUTS, IPAD_LAYOUTS, viewState,
 } from './dashboardLayout'
 
 describe('Schrittdauer', () => {
@@ -14,28 +14,32 @@ describe('Schrittdauer', () => {
     expect(fmtSec(null)).toBe('—')
   })
 
-  it('das neue Panel steht in jeder Fassung', () => {
-    expect(PANELS.some(p => p.id === 'times')).toBe(true)
-    for (const bp of Object.keys(FARM_LAYOUTS)) expect(FARM_LAYOUTS[bp].some(l => l.i === 'times')).toBe(true)
-  })
-
-  it('gespeicherte Anordnung bleibt, das neue Panel kommt darunter', () => {
-    // Form wie bis v1.1.106 gespeichert: die sechs Panels, groß gezogen
-    const old = DEFAULT_LAYOUT.filter(l => l.i !== 'times').map(l => (l.i === 'queue' ? { ...l, h: 90 } : { ...l }))
-    for (const out of [mergeFarmLayouts({ xl: old, lg: old }),
-      migrateFarmLayout({ layouts: { xl: old, lg: old }, grid_v: 3 }),
-      migrateFarmLayout({ layout: old, grid_v: 2 })]) {
-      for (const bp of ['xl', 'lg']) {
-        for (const l of old) expect(out[bp].find(x => x.i === l.i)).toMatchObject({ x: l.x, y: l.y, w: l.w, h: l.h })
-        expect(out[bp].find(x => x.i === 'times').y).toBeGreaterThanOrEqual(90)
+  it('das neue Panel steht in jeder fertigen Anordnung ganz unten', () => {
+    for (const layouts of [STANDARD_LAYOUTS, IPAD_LAYOUTS]) {
+      for (const [bp, items] of Object.entries(layouts)) {
+        const others = items.filter(l => l.i !== 'times')
+        expect(items.find(l => l.i === 'times'), bp).toMatchObject({
+          x: 0, w: FARM_COLS[bp], y: Math.max(...others.map(l => l.y + l.h)),
+        })
       }
     }
   })
 
-  it('auch am Handy unter allem, was schon da ist', () => {
-    const xs = FARM_LAYOUTS.xs.filter(l => l.i !== 'times').map(l => ({ ...l, h: 60, y: l.y * 3 }))
-    const out = mergeFarmLayouts({ xs }).xs
-    const bottom = Math.max(...out.filter(l => l.i !== 'times').map(l => l.y + l.h))
-    expect(out.find(l => l.i === 'times')).toMatchObject({ y: bottom, w: FARM_COLS.xs })
+  it('gespeicherte Anordnung bleibt, das neue Panel kommt darunter', () => {
+    // Form wie bis v1.1.106 gespeichert: die sechs Panels, groß gezogen
+    const old = DEFAULT_LAYOUT.map(l => (l.i === 'queue' ? { ...l, h: 90 } : { ...l }))
+    const xs = FARM_LAYOUTS.xs.map(l => ({ ...l, h: 60, y: l.y * 3 }))
+    for (const data of [{ layouts: { xl: old, lg: old, xs }, grid_v: 3 }, { layout: old, grid_v: 2 }]) {
+      const { layouts } = viewState(data, 'custom')
+      for (const bp of data.layouts ? ['xl', 'lg', 'xs'] : ['xl', 'lg']) {
+        const items = layouts[bp]
+        const shift = items.find(l => l.i === 'printers').h      // der Drucker-Balken kommt nach oben
+        for (const l of bp === 'xs' ? xs : old) {
+          expect(items.find(x => x.i === l.i)).toMatchObject({ x: l.x, y: l.y + shift, w: l.w, h: l.h })
+        }
+        const above = items.filter(l => l.i !== 'times').map(l => l.y + l.h)
+        expect(items.find(l => l.i === 'times').y).toBeGreaterThanOrEqual(Math.max(...above))
+      }
+    }
   })
 })

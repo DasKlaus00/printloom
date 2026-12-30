@@ -15,6 +15,7 @@ import { COMPONENT_GROUPS, derivedConfig, savedSlotGap, loadComponents, saveComp
          isCompactSelection, lockedBy, selectComponent } from '../services/hardware'
 import { CompactRackPlan } from '../components/CompactRack'
 import RackMix from '../components/RackMix'
+import RackSizeFields from '../components/RackSizeFields'
 import { driverOf, canSave, devicePayload, nameForModel, setupPrinter,
          moonrakerPrinters, armCandidates, MOONRAKER_PORT } from '../services/setupPrinter'
 import Icon from '../components/Icon'
@@ -854,32 +855,13 @@ export default function Setup({ setCurrentPage }) {
         {step === 4 && !mix && !isCompactSelection(components) && (
           <div className="space-y-3">
             <p className="text-xs text-surface-500">{tr('Aus den Komponenten vorbelegt — hier fein justieren.')}</p>
-            <div className="grid grid-cols-3 gap-3">
-              <label className="space-y-1">
-                <span className="text-[11px] text-surface-500">{tr('Regale')}</span>
-                <input type="number" min="1" max="9" className="w-full text-sm" value={nr} onChange={e => setNr(e.target.value)} />
-              </label>
-              <label className="space-y-1">
-                <span className="text-[11px] text-surface-500">{tr('Fächer/Regal')}</span>
-                <input type="number" min="1" max="20" className="w-full text-sm" value={spr} onChange={e => setSpr(e.target.value)} />
-              </label>
-              <label className="space-y-1">
-                <span className="text-[11px] text-surface-500">{tr('Fachhöhe (mm)')}</span>
-                <input type="number" min="10" max="300" className="w-full text-sm" value={h} onChange={e => setH(e.target.value)} />
-              </label>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
+            <RackSizeFields nr={nr} spr={spr} h={h} magSlot={magSlot} onNr={setNr} onSpr={setSpr} onH={setH} onMagSlot={setMagSlot}>
               <label className="space-y-1">
                 <span className="text-[11px] text-surface-500">{tr('Z-Schritt Fach→Fach (mm)')}</span>
                 <input type="number" min="5" max="300" className="w-full text-sm" value={pitch} onChange={e => setPitch(e.target.value)} />
                 <span className="block text-[11px] text-surface-600">{tr('Gemessener Abstand von Fach zu Fach (Standard 55)')}</span>
               </label>
-              <label className="space-y-1">
-                <span className="text-[11px] text-surface-500">{tr('Magazin-Fach (0 = keins)')}</span>
-                <input type="number" min="0" max="20" className="w-full text-sm" value={magSlot} onChange={e => setMagSlot(e.target.value)} />
-                <span className="block text-[11px] text-surface-600">{tr('Fach mit dem Stapel leerer Platten')}</span>
-              </label>
-            </div>
+            </RackSizeFields>
             <RackPreview numRacks={nr} slotsPerRack={spr} slotHeightMm={h} />
             {rErr && <p className="text-xs text-red-400">{rErr}</p>}
             <div className="flex justify-between pt-2">

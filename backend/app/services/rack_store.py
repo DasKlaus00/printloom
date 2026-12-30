@@ -416,6 +416,19 @@ def _number(body: dict, key: str, cast=float):
 MEASURES = ("compact_gripper_mm", "compact_headroom_mm")
 
 
+# Was die Regal-Formulare schreiben. Bestand und Fächer gehören nicht dazu: Sie ändern sich
+# laufend durch die Farm, ein Formular bliebe sonst nie speicherbar.
+_CONFIG_KEYS = ("num_racks", "slots_per_rack", "slot_height_mm", "slot_tolerance_mm", "slot_stacked_pct",
+                "height_margin_pct", "magazine_slot", "magazine_defaults", "max_plates", "stack_rack",
+                "stack_slot", "rack_type", "rack_overrides", "compact_clearance_mm", "compact_top_open",
+                "compact_plates_start", *MEASURES)
+
+
+def config_revision(data: dict) -> str:
+    """Stand der Regal-Einstellungen, für das Speichern mit If-Match."""
+    return storage.etag({k: data.get(k) for k in _CONFIG_KEYS})
+
+
 def _set_measure(data: dict, body: dict, key: str) -> None:
     """Ein gemessenes Maß speichern; leer löscht es (unbekannt). Ohne Klemmen: Aus 250 mm
     Greiferdicke 200 zu machen, hieße weniger Abstand, als gemessen wurde."""

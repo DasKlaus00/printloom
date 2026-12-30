@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react'
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import PageHeader from '../components/PageHeader'
 import { createPortal } from 'react-dom'
 import { apiError } from '../services/apiError'
@@ -7,8 +7,10 @@ import { rackManagerService, fileService, deviceService, printerService, control
 import { parseNumber, rackSaveError } from '../services/rackForm'
 import { ResponsiveDashboardGrid, PANELS, ROW_HEIGHT } from '../components/DashboardGrid'
 import {
-  FARM_BREAKPOINTS, FARM_COLS, FARM_LAYOUTS, FARM_GRID_VERSION, migrateFarmLayout, mergeChange, shouldPersist,
+  FARM_COLS, VIEW_KEY, viewState, pickView, savePayload, resetPayload, applyPayload, samePlaces,
+  mergeChange, shouldPersist,
 } from '../services/dashboardLayout'
+import GlideTabs from '../components/GlideTabs'
 import RackBoard from '../components/RackBoard'
 import { useRackChanged } from '../components/Taken'
 import { slotChange } from '../services/rackBoard'
@@ -22,12 +24,17 @@ import { usePageActive, useAutoRefresh } from '../services/useAutoRefresh'
 import { useLanguage, tr as translate, locale } from '../services/i18n'
 import RecoveryBanner from '../components/RecoveryBanner'
 import { mergeServerJobs, needsHand, pendingOrder } from '../services/queueModel'
-import PrinterOverview from '../components/PrinterOverview'
+import PrinterOverview, { ArmBadge, useFarmPrinters } from '../components/PrinterOverview'
 import { AmsPreview, AmsMapper } from '../components/farm/Ams'
 import { CameraPanel } from '../components/farm/Camera'
 import QueuePlanner from '../components/farm/QueuePlanner'
 import DayNightPlan from '../components/farm/DayNightPlan'
 import StepTimes from '../components/farm/StepTimes'
+import QuickPrint from '../components/farm/QuickPrint'
+import NightPreview from '../components/farm/NightPreview'
+import NightReport from '../components/farm/NightReport'
+import TodoList from '../components/farm/TodoList'
+import { pushToast } from '../services/toast'
 import { pickFarmPrinter } from '../services/farmPrinter'
 import { farmLogFor } from '../services/farmLog'
 import Icon from '../components/Icon'
@@ -171,9 +178,13 @@ function FarmViz({ farmStatus, jobs, curJobId }) {
   )
 }
 
+const readView = () => {
+  try { return localStorage.getItem(VIEW_KEY) } catch { return null }
+}
+
 const HIDE_CAM2_KEY    = 'printloom_autofarm_hide_cam2'  // untere (hochkant) Kamera ausblenden
 
-function AutoFarm({ setCurrentPage } = {}) {
+function AutoFarm({ setCurrentPage, todo, publishRack } = {}) {
   const { tr, lang } = useLanguage()
   const [gcodeFiles,      setGcodeFiles]      = useState([])
   const [rackData,        setRackData]        = useState(null)
@@ -224,12 +235,22 @@ function AutoFarm({ setCurrentPage } = {}) {
   const [heightMarginPct, setHeightMarginPct] = useState(15)
   // Frei konfigurierbares Dashboard (Position/Größe/Ein-Aus der Panels, serverseitig)
   const [editingDash, setEditingDash] = useState(false)
-  // Je Rasterbreite eine Anordnung (seit v1.1.68), wie auf der Startseite.
-  const [dashLayouts, setDashLayouts] = useState(FARM_LAYOUTS)
-  const [dashHidden,  setDashHidden]  = useState([])
+  // Ansicht (Standard, iPad, Eigene) je Gerät, die Anordnungen dazu vom Server.
+  const [viewPick, setViewPick] = useState(readView)
+  const [dashData, setDashData] = useState(null)      // null = noch nicht geladen
+  const view = pickView(viewPick, dashData)
+  const { layouts: dashLayouts, hidden: dashHidden, breakpoints: dashBreakpoints } =
+    useMemo(() => viewState(dashData, view), [dashData, view])
+  const chooseView = useCallback((next) => {
+    setViewPick(next)
+    if (next === 'standard') setEditingDash(false)
+    try { localStorage.setItem(VIEW_KEY, next) } catch (e) { console.warn('Ansicht nicht gemerkt:', e?.message || e) }
+  }, [])
+  const farmPrinters = useFarmPrinters()
+  const hasPrinters = (farmPrinters.data?.printers?.length ?? 0) > 0
   const [logFilter,   setLogFilter]   = useState('')   // Q2: Aktivitäts-Log durchsuchen
   const [dragId,      setDragId]      = useState(null) // Q1: gezogener Job (Drag-&-Drop)
-  const dashSaveRef   = useRef(null)
+  const dashSaveRef   = useRef({})     // je Ansicht ein eigener Speicher-Aufschub
   const rootRef       = useRef(null)   // Q3: Sichtbarkeits-Check für Tastenkürzel
   const logFilterRef  = useRef(null)
   const setPausedRef = useRef(null)
@@ -279,25 +300,26 @@ function AutoFarm({ setCurrentPage } = {}) {
     }
   }, [bambuId, cameraOn])
 
-  /* ── Dashboard-Layout laden/speichern (serverseitig, global) ─── */
-  useEffect(() => {
+  /* ── Dashboard-Layout laden/speichern (serverseitig, je Ansicht) ─── */
+  const [dashFailed, setDashFailed] = useState(false)
+  const loadDash = useCallback(() => {
+    setDashFailed(false)
     systemService.getDashboardLayout()
       .then(r => {
-        const d = r.data || {}
-        // Alte Fassungen (EIN Layout, Raster-Version 1/2) heben, dann bereinigen.
-        setDashLayouts(migrateFarmLayout(d))
-        if (Array.isArray(d.hidden)) setDashHidden(d.hidden)
+        setDashData(r.data || {})
+        dashLoadedRef.current = true
       })
-      .catch(() => {})
-      .finally(() => { dashLoadedRef.current = true })
+      // Nicht geladen: Standard zeigen und nichts speichern, sonst wäre die eigene Anordnung weg.
+      .catch(e => { setDashFailed(true); console.warn('Layout nicht geladen:', e?.message || e) })
   }, [])
+  useEffect(() => { loadDash() }, [loadDash])
 
-  // `layout` (= lg) bleibt mit gespeichert: Eine ältere Version (bis v1.1.67) liest nur das.
-  const persistDash = useCallback((layouts, hidden) => {
-    if (!dashLoadedRef.current) return          // nicht während des Erst-Ladens speichern
-    clearTimeout(dashSaveRef.current)
-    dashSaveRef.current = setTimeout(() => {
-      systemService.saveDashboardLayout({ layouts, layout: layouts.lg, hidden, grid_v: FARM_GRID_VERSION })
+  const persistDash = useCallback((forView, payload) => {
+    if (!dashLoadedRef.current || !payload) return
+    setDashData(prev => applyPayload(prev, payload))
+    clearTimeout(dashSaveRef.current[forView])
+    dashSaveRef.current[forView] = setTimeout(() => {
+      systemService.saveDashboardLayout(payload)
         .catch(e => console.warn('Layout nicht gespeichert:', e?.message || e))
     }, 600)
   }, [])
@@ -310,30 +332,28 @@ function AutoFarm({ setCurrentPage } = {}) {
   editingDashRef.current = editingDash
   const onDashLayoutChange = useCallback((_cur, all) => {
     if (!all || !shouldPersist({ editing: editingDashRef.current, loaded: dashLoadedRef.current })) return
-    setDashLayouts(prev => {
-      const next = mergeChange(prev, all)
-      persistDash(next, dashHidden)
-      return next
-    })
-  }, [dashHidden, persistDash])
+    const next = mergeChange(dashLayouts, all)
+    if (Object.keys(next).every(bp => samePlaces(next[bp], dashLayouts[bp]))) return
+    persistDash(view, savePayload(view, next, dashHidden))
+  }, [view, dashLayouts, dashHidden, persistDash])
 
   const toggleDashPanel = useCallback((id) => {
-    setDashHidden(prev => {
-      const next = prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
-      persistDash(dashLayouts, next)
-      return next
-    })
-  }, [dashLayouts, persistDash])
+    const hidden = dashHidden.includes(id) ? dashHidden.filter(x => x !== id) : [...dashHidden, id]
+    persistDash(view, savePayload(view, dashLayouts, hidden))
+  }, [view, dashLayouts, dashHidden, persistDash])
 
-  const resetDash = useCallback(() => {
-    setDashLayouts(FARM_LAYOUTS)
-    setDashHidden([])
-    dashLoadedRef.current = true
-    systemService.saveDashboardLayout({ layouts: FARM_LAYOUTS, layout: FARM_LAYOUTS.lg, hidden: [],
-                                        grid_v: FARM_GRID_VERSION })
-      .catch(e => console.warn('Layout nicht gespeichert:', e?.message || e))
+  const resetDash = () => {
+    persistDash(view, resetPayload(view))
     showFeedback(tr('Dashboard auf Standard zurückgesetzt'))
-  }, [])
+  }
+
+  // „Standard“ ist fest: Wer dort bearbeiten will, bearbeitet „Eigene“.
+  const toggleEditDash = () => {
+    if (editingDash) return setEditingDash(false)
+    chooseView(view === 'standard' ? 'custom' : view)
+    if (view === 'standard') showFeedback(tr('Bearbeitet wird „Eigene“. „Standard“ bleibt, wie es ist.'))
+    setEditingDash(true)
+  }
 
   const fetchAmsSlots = useCallback(async () => {
     if (!bambuId) { setAmsSlots([]); return [] }
@@ -520,6 +540,21 @@ function AutoFarm({ setCurrentPage } = {}) {
   // Geräte, so lange widerspräche die Ansicht dem Hinweis „Fach … ist wieder frei“.
   const loadRack = useCallback(() => rackManagerService.getAll().then(r => setRackData(r.data))
     .catch(e => console.warn('Regal nicht geladen:', e?.message || e)), [])
+  // „Zu tun“ liest denselben Regal-Stand wie die Ansicht hier.
+  useEffect(() => { if (rackData) publishRack?.(rackData) }, [rackData, publishRack])
+
+  // „Zu tun“ springt zur Stelle, an der sich die Zeile erledigen lässt.
+  const jumpTo = (target) => {
+    if (target === 'maintenance') { setCurrentPage?.('system'); return }
+    const el = document.getElementById(`af-${target}`)
+    if (!el) {
+      if (target === 'rack') setCurrentPage?.('rack')
+      else pushToast(tr('Dieses Feld ist ausgeblendet. Unter „Layout“ wieder einblenden.'), 'info')
+      return
+    }
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    el.focus({ preventScroll: true })
+  }
 
   /* ── Load ────────────────────────────────────────────────── */
   const load = useCallback(async () => {
@@ -1064,7 +1099,7 @@ function AutoFarm({ setCurrentPage } = {}) {
 
   /* ─────────────────────────────────────────────────────────── */
   return (
-    <div className="space-y-4" ref={rootRef}>
+    <div className={`space-y-4 ${view === 'ipad' ? 'ansicht-ipad' : ''}`} ref={rootRef}>
 
       {/* Flüchtige Rückmeldung: unten eingeblendet, damit sie weder die Überschrift
           verdeckt noch das Dashboard verschiebt. pageActive: die Seite bleibt versteckt
@@ -1104,7 +1139,13 @@ function AutoFarm({ setCurrentPage } = {}) {
           </span>
         )}
         actions={<>
+        <GlideTabs label={tr('Ansicht')} value={view} onChange={chooseView} options={[
+          { id: 'standard', label: tr('Standard') },
+          { id: 'ipad',     label: tr('iPad') },
+          { id: 'custom',   label: tr('Eigene') },
+        ]} />
         <div className="flex items-center gap-3 min-w-0">
+          <ArmBadge data={farmPrinters.data} />
           {running && (
             <div className="flex items-center gap-1.5">
               <span className="dot dot-blue animate-pulse" />
@@ -1132,9 +1173,15 @@ function AutoFarm({ setCurrentPage } = {}) {
         )}
 
         {/* Controls */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div id="af-controls" tabIndex={-1} className="flex items-center gap-2 shrink-0">
+          {dashFailed && (
+            <button type="button" className="btn btn-ghost btn-sm text-amber-300" onClick={loadDash}>
+              {tr('Anordnung nicht geladen — erneut versuchen')}
+            </button>
+          )}
           <button
-            onClick={() => setEditingDash(e => !e)}
+            onClick={toggleEditDash}
+            disabled={!dashData}
             className={`btn btn-sm ${editingDash ? 'btn-primary' : 'btn-ghost'}`}
             title={tr('Dashboard anpassen: Panels verschieben, Größe ändern, ein-/ausblenden')}
           >
@@ -1214,12 +1261,16 @@ function AutoFarm({ setCurrentPage } = {}) {
 
       {/* Unterbrochener Lauf (Neustart/Update mitten im Zyklus) — ganz oben, weil
           es beantwortet werden muss, bevor irgendetwas wieder losfährt. */}
-      <RecoveryBanner onDismissed={() => { loadRack(); load() }} reloadKey={`${running}-${recoveryPing}`}
-        hidden={replacesRecovery(farmStatus?.error_help)} />
-      <FaultCard status={farmStatus} onReload={() => {
-        setRecoveryPing(n => n + 1)   // sonst fragt der Hinweis bis zu 5 s lang noch einmal dasselbe
-        return Promise.all([fetchStatus(), loadRack()])
-      }} setCurrentPage={setCurrentPage} />
+      <div id="af-recovery" tabIndex={-1} className="empty:hidden">
+        <RecoveryBanner onDismissed={() => { loadRack(); load() }} reloadKey={`${running}-${recoveryPing}`}
+          hidden={replacesRecovery(farmStatus?.error_help)} />
+      </div>
+      <div id="af-fault" tabIndex={-1} className="empty:hidden">
+        <FaultCard status={farmStatus} onReload={() => {
+          setRecoveryPing(n => n + 1)   // sonst fragt der Hinweis bis zu 5 s lang noch einmal dasselbe
+          return Promise.all([fetchStatus(), loadRack()])
+        }} setCurrentPage={setCurrentPage} />
+      </div>
 
       {queueError && (
         <div className="rounded-lg border border-red-700 bg-red-950 px-4 py-2 flex flex-wrap items-center gap-3" role="alert">
@@ -1230,15 +1281,13 @@ function AutoFarm({ setCurrentPage } = {}) {
         </div>
       )}
 
-      {/* Mehrere Drucker + Arm-Status — nur mit eingerichtetem Farm-Layout */}
-      <PrinterOverview />
-
+      <NightReport />
 
       {/* ── Bearbeiten-Leiste: Panels ein-/ausblenden ── */}
       {editingDash && (
         <div className="card p-2.5 flex items-center gap-2 flex-wrap">
           <span className="section-label mb-0 mr-1">{tr('Panels')}</span>
-          {PANELS.map(p => {
+          {PANELS.filter(p => p.id !== 'printers' || hasPrinters).map(p => {
             const on = !dashHidden.includes(p.id)
             return (
               <button key={p.id} onClick={() => toggleDashPanel(p.id)}
@@ -1265,9 +1314,15 @@ function AutoFarm({ setCurrentPage } = {}) {
       )}
 
       {/* ── Frei konfigurierbares Dashboard-Raster, je Rasterbreite ── */}
-      <ResponsiveDashboardGrid layouts={dashLayouts} editing={editingDash} onLayoutChange={onDashLayoutChange}
-        breakpoints={FARM_BREAKPOINTS} cols={FARM_COLS} rowHeight={ROW_HEIGHT} margin={[14, 14]}>
+      <ResponsiveDashboardGrid key={view} layouts={dashLayouts} editing={editingDash} onLayoutChange={onDashLayoutChange}
+        breakpoints={dashBreakpoints} cols={FARM_COLS} rowHeight={ROW_HEIGHT} margin={[14, 14]}>
         {[
+          // Ohne eingerichtetes Farm-Layout gäbe es nur eine leere Zelle.
+          hasPrinters && !dashHidden.includes('printers') && (
+            <div key="printers" className="panel-fill">
+              <PrinterOverview data={farmPrinters.data} reload={farmPrinters.reload} />
+            </div>
+          ),
           !dashHidden.includes('camera') && (
             <div key="camera" className="panel-fill">
               <CameraPanel bambuId={bambuId} webcamUrl={webcamUrl} webcamUrlTop={webcamUrlTop} haCamReady={haCamReady} cameraOn={cameraOn} onToggle={toggleCamera} hideCam2={hideCam2} onToggleCam2={toggleCam2} />
@@ -1279,7 +1334,7 @@ function AutoFarm({ setCurrentPage } = {}) {
             </div>
           ),
           !dashHidden.includes('queue') && (
-            <div key="queue" className="panel-fill">
+            <div key="queue" id="af-queue" tabIndex={-1} className="panel-fill">
         {/* ── Print queue ─────────────────────────────────────── */}
         <div className="card">
           <div className="flex items-start justify-between mb-4 gap-2 flex-wrap">
@@ -1361,11 +1416,12 @@ function AutoFarm({ setCurrentPage } = {}) {
                   document.body,
                 )}
               </div>
-              <span className="text-[11px] text-surface-500 italic px-1 min-w-0 truncate">
-                {tr('Jobs in der')} <span className="text-surface-300">{tr('Datei-Bibliothek')}</span> {tr('hinzufügen →')}
-              </span>
             </div>
           </div>
+
+          <QuickPrint running={running} />
+          <NightPreview jobs={jobs} numbers={numbers}
+            changeKey={`${forecastKey}|${running}|${paused}|${farmStatus?.error_class}|${farmStatus?.stop_reason}`} />
 
           {/* B.3 Planer-Panel */}
           {plannerOpen && (
@@ -1590,8 +1646,13 @@ function AutoFarm({ setCurrentPage } = {}) {
               <CurrentStep farmStatus={farmStatus} idle />
             </div>
           ),
+          !dashHidden.includes('todo') && todo && (
+            <div key="todo" className="panel-fill">
+              <TodoList todo={todo} onJump={jumpTo} />
+            </div>
+          ),
           !dashHidden.includes('rack') && (
-            <div key="rack" className="panel-fill">
+            <div key="rack" id="af-rack" tabIndex={-1} className="panel-fill">
           {/* Rack */}
           <div className="card">
             <div className="flex items-center justify-between mb-3">

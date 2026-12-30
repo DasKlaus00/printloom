@@ -16,6 +16,7 @@ export const PAGES = [
   { id: 'autofarm',      path: '/autofarm',      title: 'Auto Farm',        group: 'main',  icon: 'autofarm' },
   { id: 'steuerung',     path: '/steuerung',     title: 'Steuerung',        group: 'main',  icon: 'controls' },
   { id: 'history',       path: '/history',       title: 'Historie',         group: 'main',  icon: 'history' },
+  { id: 'rack',          path: '/rack',          title: 'Regal',            group: 'main',  icon: 'rack' },
   { id: 'files',         path: '/files',         title: 'Datei-Bibliothek', group: 'jobs',  icon: 'files' },
   { id: 'projekt',       path: '/projekt',       title: 'Projekt',          group: 'jobs',  icon: 'projekt' },
   { id: 'library',       path: '/bibliothek',    title: 'Bibliothek',       group: 'jobs',  icon: 'library' },
@@ -31,7 +32,6 @@ export const PAGES = [
   // Ohne Eintrag in der Seitenleiste: über System bzw. die Farm erreichbar.
   { id: 'analyze',       path: '/analyze',       title: 'Datei-Analyse' },
   { id: 'diagnose',      path: '/diagnose',      title: 'AMS-Diagnose' },
-  { id: 'rack',          path: '/rack',          title: 'Regal' },
   { id: 'setup',         path: '/setup',         title: 'Setup-Assistent' },
 ]
 

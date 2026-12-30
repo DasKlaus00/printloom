@@ -19,6 +19,11 @@ export default function GlideTabs({ options, value, onChange, label, className =
     if (!box.current) return
     const s = segments()[index]
     setBody(s ? { ...s, stretch: 1 } : null)
+    // Rollende Leiste: Der gewählte Reiter bleibt zu sehen (nur seitlich, die Seite steht still).
+    const el = box.current
+    if (s && el.scrollWidth > el.clientWidth) {
+      el.scrollLeft = Math.max(s.left + s.width - el.clientWidth, Math.min(el.scrollLeft, s.left))
+    }
   }, [index])
   useLayoutEffect(() => {
     settle()
