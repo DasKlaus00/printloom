@@ -17,6 +17,7 @@ pytest.importorskip("fastapi")
 pytest.importorskip("httpx")
 
 from app.routers import autofarm  # noqa: E402
+from app.services import rack_store  # noqa: E402
 
 
 MOVES = [
@@ -31,6 +32,8 @@ MOVES = [
 def spur(tmp_path, monkeypatch):
     """Alles Bewegende abfangen und mitschreiben."""
     log = []
+    # Eigenes Regal: Sonst gälte das des Tests davor (allein gelaufen: gar kein Fach 2-3).
+    rack_store.save(rack_store.default_data(3, 6))
 
     async def do_macro(script, *a, **kw):
         log.append(("macro", script))
