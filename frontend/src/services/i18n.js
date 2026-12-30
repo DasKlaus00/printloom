@@ -3094,6 +3094,8 @@ const EN_STRINGS = {
   "Webcam-URL": "Webcam URL",
   "Kompakt-Regal: Die alten Fach-Makros passen nicht dazu. Regal-Bewegungen testest du unter „Kalibrierung“.": "Compact rack: the old slot macros do not fit. Test rack moves under “Calibration”.",
   "Fach {0} ist wieder frei. Liegt dort doch eine Platte, bitte im Regal eintragen.": "Slot {0} is free again. If there is a plate in it after all, please enter it in the rack.",
+  "Menge verringern": "Decrease quantity",
+  "Menge erhöhen": "Increase quantity",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

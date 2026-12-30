@@ -54,6 +54,10 @@ one unattended, with live status, cameras and ETA in a clean web UI.
 - **Daily backup, morning report, maintenance counter** — one backup a day on the same
   machine (without credentials) that you can restore, an optional push message about the
   last 24 hours, and a reminder after as many plate moves or print hours as you choose.
+- **Day and night plan** — suggests an order with long prints at night and short ones during
+  the day; nothing is reordered until you accept it.
+- **Resume after a restart** — take over a print that kept running while Printloom restarted
+  (Bambu printers).
 - **Photo of every fault** — taken with the printer camera when the farm stops.
 - **Backup / restore** — credentials (access codes, tokens) only on request and
   optionally password-encrypted; multi-language UI, downloadable language packs.

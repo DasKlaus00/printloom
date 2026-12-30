@@ -279,9 +279,9 @@ function Projekt() {
                           {flight > 0 && <span className="text-blue-400 ml-1">· {tr('läuft {0}', flight)}</span>}
                         </span>
                         <div className="flex items-center gap-0.5 shrink-0">
-                          <button onClick={() => setQty(item.id, item.quantity - 1)} className="btn-icon select-none">−</button>
+                          <button aria-label={tr('Menge verringern')} onClick={() => setQty(item.id, item.quantity - 1)} className="btn-icon select-none">−</button>
                           <span className="w-6 text-center text-xs font-mono text-surface-300 select-none">{item.quantity}</span>
-                          <button onClick={() => setQty(item.id, item.quantity + 1)} className="btn-icon select-none">+</button>
+                          <button aria-label={tr('Menge erhöhen')} onClick={() => setQty(item.id, item.quantity + 1)} className="btn-icon select-none">+</button>
                         </div>
                         <HoldButton compact className="btn-icon shrink-0" targetKey={item.id} onConfirm={() => removeItem(item.id)}
                           aria-label={tr('Aus dem Projekt entfernen')}>×</HoldButton>

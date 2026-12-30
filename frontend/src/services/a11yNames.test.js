@@ -12,25 +12,34 @@ const NAMED = new Set(['aria-label', 'aria-labelledby', 'title'])
 
 const nameOf = (el) => el.openingElement?.name?.name
 const attrs = (el) => el.openingElement.attributes
-const has = (el, names) => attrs(el).some(a => a.type === 'JSXSpreadAttribute' || names.has(a.name?.name))
+const has = (el, names) => attrs(el).some(a => a.type === 'JSXSpreadAttribute'
+  || (names.has(a.name?.name) && !(a.value?.type === 'Literal' && !String(a.value.value).trim())))
+const WORD = /[\p{L}\p{N}]/u           // „✕“ oder „▲“ liest niemand sinnvoll vor
+const hidden = (el) => attrs(el).some(a => a.name?.name === 'aria-hidden' && a.value?.value !== 'false')
 const text = (el, name) => {
   const v = attrs(el).find(a => a.name?.name === name)?.value
   return v?.type === 'Literal' ? v.value : null
 }
 /* Kann daraus sichtbarer Text werden? Ausdrücke im Zweifel ja, reine Symbole nein. */
-const speaks = (n) => {
-  if (!n) return false
-  if (n.type === 'JSXText') return !!n.value.trim()
-  if (n.type === 'JSXExpressionContainer') return speaks(n.expression)
-  if (n.type === 'ConditionalExpression') return speaks(n.consequent) || speaks(n.alternate)
-  if (n.type === 'LogicalExpression') return speaks(n.right)
-  if (n.type === 'Literal') return typeof n.value === 'string' && !!n.value.trim()
-  if (n.type === 'JSXFragment') return n.children.some(speaks)
+const speaks = (n, field) => {
+  if (!n || n === field) return false
+  if (n.type === 'JSXText') return WORD.test(n.value)
+  if (n.type === 'JSXExpressionContainer') return speaks(n.expression, field)
+  if (n.type === 'ConditionalExpression') return speaks(n.consequent, field) || speaks(n.alternate, field)
+  if (n.type === 'LogicalExpression') return speaks(n.right, field)
+  if (n.type === 'Literal') return typeof n.value === 'string' && WORD.test(n.value)
+  if (n.type === 'JSXFragment') return n.children.some(c => speaks(c, field))
   if (n.type === 'JSXElement') {
-    if (nameOf(n) === 'svg' || nameOf(n) === 'Icon') return false
-    return has(n, new Set(['aria-label'])) || n.children.some(speaks) || (/^[A-Z]/.test(nameOf(n) || '') && !n.children.length)
+    if (hidden(n) || nameOf(n) === 'svg' || /Icon$/.test(nameOf(n) || '')) return false
+    return has(n, new Set(['aria-label'])) || n.children.some(c => speaks(c, field)) || (/^[A-Z]/.test(nameOf(n) || '') && !n.children.length)
   }
   return n.type !== 'JSXEmptyExpression'
+}
+
+/* Eine id hilft nur, wenn in derselben Datei ein <label htmlFor> darauf zeigt. */
+const labelled = (ctx, el) => {
+  const id = attrs(el).find(a => a.name?.name === 'id')
+  return !!id?.value && ctx.sourceCode.getText().includes(`htmlFor=${ctx.sourceCode.getText(id.value)}`)
 }
 
 const rule = {
@@ -39,11 +48,12 @@ const rule = {
       const tag = nameOf(el)
       const up = ctx.sourceCode.getAncestors(el)
       if (FIELDS.has(tag)) {
-        if (has(el, NAMED) || attrs(el).some(a => a.name?.name === 'id') || text(el, 'type') === 'hidden') return
+        if (has(el, NAMED) || labelled(ctx, el) || text(el, 'type') === 'hidden') return
         if ((text(el, 'className') || '').split(' ').includes('hidden')) return
-        if (up.some(a => a.type === 'JSXElement' && /^(label|Field)$/.test(nameOf(a) || ''))) return
+        if (up.some(a => a.type === 'JSXElement' && (nameOf(a) === 'Field'
+          || (nameOf(a) === 'label' && a.children.some(c => speaks(c, el)))))) return
         ctx.report({ node: el, message: `<${tag}> ohne Namen` })
-      } else if (tag === 'button' && !has(el, NAMED) && !el.children.some(speaks)) {
+      } else if (tag === 'button' && !has(el, NAMED) && !el.children.some(c => speaks(c))) {
         ctx.report({ node: el, message: '<button> ohne Namen' })
       }
     },

@@ -29,6 +29,7 @@ const SECTION_LABELS = {
 }
 
 function Banner({ kind, children, onClose }) {
+  const { tr } = useLanguage()
   if (!children) return null
   const cls = kind === 'error'
     ? 'bg-red-950/40 border-red-800 text-red-300'
@@ -36,7 +37,7 @@ function Banner({ kind, children, onClose }) {
   return (
     <div className={`px-4 py-2.5 rounded-lg border text-sm flex items-start justify-between gap-3 ${cls}`}>
       <span className="min-w-0">{children}</span>
-      {onClose && <button onClick={onClose} className="text-xs opacity-70 hover:opacity-100 shrink-0">×</button>}
+      {onClose && <button onClick={onClose} aria-label={tr('Schließen')} className="btn-icon -my-2 -mr-2 shrink-0">×</button>}
     </div>
   )
 }
@@ -315,7 +316,7 @@ function Profiles() {
                   <input aria-label={tr('Name (z.B. Greifer v2)')} type="text" placeholder={tr('Name (z.B. Greifer v2)')} value={c.name}
                     onChange={e => updateComponent(i, 'name', e.target.value)}
                     className="flex-1 text-xs" />
-                  <button onClick={() => removeComponent(i)} className="text-surface-700 hover:text-red-400 text-sm shrink-0">×</button>
+                  <button onClick={() => removeComponent(i)} aria-label={tr('Entfernen')} className="btn-icon shrink-0">×</button>
                 </div>
                 <input aria-label={tr('Link (optional)')} type="text" placeholder={tr('Link (optional)')} value={c.url}
                   onChange={e => updateComponent(i, 'url', e.target.value)}
@@ -405,7 +406,7 @@ function Profiles() {
                   a.click()
                   URL.revokeObjectURL(url)
                 }}
-                className="btn btn-ghost btn-sm shrink-0">↓</button>
+                aria-label={tr('Herunterladen')} className="btn btn-ghost btn-sm shrink-0">↓</button>
               <HoldButton compact className="btn-icon shrink-0" targetKey={p.name} onConfirm={() => deleteLibrary(p.name)}
                 aria-label={tr('Profil löschen')} hint={tr('„{0}“ wird gelöscht.', p.name)}>×</HoldButton>
             </div>

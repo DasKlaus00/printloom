@@ -2731,4 +2731,6 @@ export default {
   "Webcam-URL": "Webcam-URL",
   "Kompakt-Regal: Die alten Fach-Makros passen nicht dazu. Regal-Bewegungen testest du unter „Kalibrierung“.": "Compact rek: de oude vakmacro’s passen niet. Test rekbewegingen onder “Kalibratie”.",
   "Fach {0} ist wieder frei. Liegt dort doch eine Platte, bitte im Regal eintragen.": "Vak {0} is weer vrij. Ligt daar toch een plaat, voer die dan in bij het rek.",
+  "Menge verringern": "Aantal verlagen",
+  "Menge erhöhen": "Aantal verhogen",
 }

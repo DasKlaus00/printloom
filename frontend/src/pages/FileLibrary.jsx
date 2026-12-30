@@ -1036,10 +1036,10 @@ function FileLibrary() {
             <span className="text-sm text-blue-200 font-medium">{tr('{0} ausgewählt', selectedFiles.length)}</span>
             <div className="flex items-center gap-1">
               <span className="text-[11px] text-surface-400">{tr('Menge je Datei')}</span>
-              <button onClick={() => setQty(c => Math.max(1, c - 1))}
+              <button aria-label={tr('Menge verringern')} onClick={() => setQty(c => Math.max(1, c - 1))}
                 className="btn btn-ghost btn-sm !px-2">−</button>
               <span className="text-[11px] font-mono text-surface-200 w-5 text-center">{qty}</span>
-              <button onClick={() => setQty(c => Math.min(50, c + 1))}
+              <button aria-label={tr('Menge erhöhen')} onClick={() => setQty(c => Math.min(50, c + 1))}
                 className="btn btn-ghost btn-sm !px-2">+</button>
             </div>
             <BusyButton busy={enqueuing} busyLabel={tr('Füge hinzu…')} onClick={() => enqueueFiles(selectedFiles, qty)} disabled={enqueuing}

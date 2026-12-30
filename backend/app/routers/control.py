@@ -259,7 +259,8 @@ async def _send_script(db: Session, script: str, kind: Optional[str] = None) -> 
     autofarm.hand_plate(kinds)
     script = _mirror_for_device(script)
     running = await _fire_moonraker_script(f"{_base(klipper)}/printer/gcode/script", script)
-    autofarm.hand_plate(kinds, done=True)
+    if not running:             # fährt er noch, kann das Ablegen noch scheitern
+        autofarm.hand_plate(kinds, done=True)
     # Support-Log: was der Arm von Hand bekam (G-code enthält keine Geheimnisse).
     lines = [ln.strip() for ln in script.splitlines() if ln.strip()]
     logger.info(f"OTTOeject script sent ({len(lines)} lines, still running={running}): "

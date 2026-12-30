@@ -416,10 +416,18 @@ def test_liegt_noch_ein_druck_im_drucker_bleibt_das_fach_reserviert(reserviert):
     assert reserviert() == ["printing", "done", "locked"]
 
 
-def test_offenes_einlagern_gibt_nichts_frei(reserviert):
+def test_offenes_einlagern_sperrt_das_fach(reserviert):
     autofarm._farm["_storing"] = "1-1"
-    autofarm._end_recovery()
-    assert reserviert() == ["printing", "done", "locked"]
+    assert autofarm._end_recovery() == []
+    assert reserviert() == ["locked", "done", "locked"]
+
+
+@pytest.mark.parametrize("greifer", ["printed", "unknown"])
+def test_fertiger_druck_vom_greifer_genommen_sperrt_das_fach(reserviert, greifer):
+    """Er kann von Hand genau ins reservierte Fach gekommen sein."""
+    autofarm._farm["arm"] = {"holding": greifer, "from": "", "job_id": 1}
+    asyncio.run(autofarm.dismiss_recovery({"arm_cleared": True, "bed_cleared": True}))
+    assert reserviert() == ["locked", "done", "locked"]
 
 
 def test_karte_bestaetigt_beides_leer(reserviert):

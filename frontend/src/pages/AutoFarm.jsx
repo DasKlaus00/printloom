@@ -1449,9 +1449,9 @@ function AutoFarm({ setCurrentPage } = {}) {
                       ) : null}
                       {pending && (
                         <>
-                          <button onClick={() => moveJobUp(job.id)} disabled={idx === 0}
+                          <button aria-label={tr('Nach oben')} onClick={() => moveJobUp(job.id)} disabled={idx === 0}
                             className="hit text-xs text-surface-500 hover:text-surface-300 disabled:opacity-20 transition-colors">▲</button>
-                          <button onClick={() => moveJobDown(job.id)} disabled={idx === visibleJobs.length - 1}
+                          <button aria-label={tr('Nach unten')} onClick={() => moveJobDown(job.id)} disabled={idx === visibleJobs.length - 1}
                             className="hit text-xs text-surface-500 hover:text-surface-300 disabled:opacity-20 transition-colors">▼</button>
                           <span
                             draggable

@@ -12,10 +12,11 @@ Sprache im Projekt ist **Deutsch**: Kommentare, Commits, Oberfläche (Englisch �
 1. [Aufbau](#aufbau)
 2. [Lokal entwickeln](#lokal-entwickeln)
 3. [Arbeitsweise und Releases](#arbeitsweise-und-releases)
-4. [Regeln im Code](#regeln-im-code)
-5. [Testing](#testing)
-6. [Sprachen (i18n)](#sprachen-i18n)
-7. [Design](#design)
+4. [Farm: Störungen, Neustart, Handgriffe](#farm-störungen-neustart-handgriffe)
+5. [Regeln im Code](#regeln-im-code)
+6. [Testing](#testing)
+7. [Sprachen (i18n)](#sprachen-i18n)
+8. [Design](#design)
 
 ---
 
@@ -46,6 +47,9 @@ backend/                 FastAPI (Python 3.11), SQLite + JSON-Dateien unter db/
     forecast.py          Vorhersage: welcher Auftrag kommt in welches Fach (nur lesen)
     nightly.py           Tägliche Sicherung auf diesem Rechner, Morgenbericht
     maintenance.py       Wartungszähler: Plattenfahrten und Druckstunden
+    end_height.py        Höchster Druck, den der Arm holt; Bettfahrt nach dem Druck
+    farm_help.py         Störungen: Titel, was zu tun ist, erlaubte Knöpfe
+    hms.py               Meldungen des Bambu-Druckers, auch die seiner Kamera
     mcp_tools.py         Werkzeuge für KI-Programme (rufen die eigenen Endpunkte auf)
     mcp_access.py        Betriebsart und Schlüssel (nur als Hash gespeichert)
     bed_check.py         Druckbett-Prüfung: Fahrt berechnen, Druckhöhe, Referenzbild, Protokoll
@@ -212,6 +216,24 @@ in `TOOLS` (`services/mcp_tools.py`):
 
 Tests: `backend/tests/test_mcp.py`, `backend/tests/test_bed_check.py`, `frontend/src/services/mcpSetup.test.js`.
 
+## Farm: Störungen, Neustart, Handgriffe
+
+- Eine Störungsklasse braucht einen Eintrag in `farm_help` und, wenn die Reaktion wählbar ist, in
+  `farm_settings` und im `ERROR_CATALOG` der Konfiguration.
+- `camera_warning` (ab Werk aus) wertet kein Bild aus. Printloom liest nur die Meldung des Druckers
+  und darf warnen oder anhalten, nie etwas starten oder bewegen.
+- Nach einem Neustart fährt nichts von allein weiter. Übernehmen lässt sich ein Druck nur, wenn der
+  Drucker nachweislich noch genau diesen Druck meldet (`_adoptable`). Der Snapmaker U1 meldet keine
+  Startzeit; dort geht das nie.
+- Reservierte Fächer („printing“) werden erst frei, wenn Greifer und Drucker als leer bestätigt sind
+  (`_end_recovery`). Lief beim Neustart das Einlagern, ist das Fach gesperrt („locked“).
+- Greift jemand von Hand, merkt sich `set_hand_plate` die Platte am Greifer. Der Schnelltest der
+  Kalibrierung fährt dann nicht. Das ändert die Buchhaltung der Farm nicht.
+- Der Tag- und Nachtplan (`dayNightPlan.js`, `dayNightCompute.js`) ist nur ein Vorschlag. Er rechnet
+  mit der Vorhersage des Servers (`forecast.py`); sortiert wird erst auf Knopfdruck.
+- `rack_overrides` in der Regal-Datei (Bauart und Inhalt je Regal) kennen Versionen bis 1.1.102 nicht:
+  Wer eine gemischte Anlage zurückstuft, muss vorher auf eine Bauart umstellen.
+
 ## Regeln im Code
 
 - Jedes Feature bringt Tests mit. Tests nutzen die **echte Datenform** — ein
@@ -334,6 +356,9 @@ oder Zusagen bricht**, nicht die Menge an Code:
   Fehlerfall, den er verhindert. Ein Test ohne Schadensbild ist meist überflüssig.
 
 ### Frontend
+
+`a11yNames.test.js` verlangt für jedes Feld und jede Taste einen Namen (Text, `<label>` oder
+`aria-label`). Trefferflächen kommen aus `.hit` und `.btn-icon`, Schrift ist mindestens 11 px groß.
 
 Vitest liegt in `frontend/` (`npm test` = `vitest run`, `npm run test:watch`).
 Getestet werden vor allem die Rechenteile (`src/services/…`), nicht das Markup.

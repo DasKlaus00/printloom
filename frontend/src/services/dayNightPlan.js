@@ -98,7 +98,9 @@ export function rate(rows, forecast, night) {
       return { ...r, night: false, stop: false, person: when, skipped }
     }
     const dark = !skipped && isNight(r.startAt, night)
-    const stop = !!when && (when === 'before' ? dark : when === 'after' ? isNight(r.endAt, night)
+    // Fehlt auch die Platte, steht vor dem Start jemand da und nach dem Druck noch einmal.
+    const last = when === 'before' && needsPerson({ ...f, plate: true }, null, forecast?.full) === 'after'
+    const stop = !!when && (when === 'before' ? dark || (last && isNight(r.endAt, night)) : when === 'after' ? isNight(r.endAt, night)
       : dark || nightfall(r.startAt, night) < r.endAt)
     if (dark) swaps++
     if (stop) stops++

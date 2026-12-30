@@ -2731,4 +2731,6 @@ export default {
   "Webcam-URL": "摄像头网址",
   "Kompakt-Regal: Die alten Fach-Makros passen nicht dazu. Regal-Bewegungen testest du unter „Kalibrierung“.": "紧凑型货架：旧的格位宏不适用。请在“校准”中测试货架动作。",
   "Fach {0} ist wieder frei. Liegt dort doch eine Platte, bitte im Regal eintragen.": "格位 {0} 已重新空闲。如果那里其实有打印板，请在货架中登记。",
+  "Menge verringern": "减少数量",
+  "Menge erhöhen": "增加数量",
 }
