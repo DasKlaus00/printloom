@@ -26,6 +26,7 @@ export default function Maintenance() {
     try {
       const items = draft.map(({ id, name, unit, every }) => ({ id, name, unit, every: every === '' || every == null ? null : +every }))
       setData((await systemService.saveMaintenance(items)).data)
+      window.dispatchEvent(new CustomEvent('printloom:maintenanceChanged'))
       setDraft(null)
     } catch (e) { pushToast(apiError(e), 'error') } finally { setBusy(false) }
   }

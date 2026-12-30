@@ -218,7 +218,7 @@ function Entry({ page, active, compact, onGo, badge }) {
   )
 }
 
-function Navigation({ currentPage, setCurrentPage, updateAvailable, collapsed, onToggleCollapsed, mobileOpen, onCloseMobile }) {
+function Navigation({ currentPage, setCurrentPage, updateAvailable, todoCount = 0, collapsed, onToggleCollapsed, mobileOpen, onCloseMobile }) {
   const { tr } = useLanguage()
   const groups = buildGroups(tr)
   const bottom = groups.flatMap(g => g.pages).filter(p => p.id === 'system')
@@ -232,7 +232,11 @@ function Navigation({ currentPage, setCurrentPage, updateAvailable, collapsed, o
   const entry = (page) => (
     <Entry key={page.id} page={page} active={currentPage === page.id} compact={collapsed} onGo={go}
       badge={page.id === 'system' && updateAvailable
-        ? <span className={`badge badge-amber ${collapsed ? 'rail:text-[11px] rail:px-1' : ''}`}>{tr('Update')}</span> : null} />
+        ? <span className={`badge badge-amber ${collapsed ? 'rail:text-[11px] rail:px-1' : ''}`}>{tr('Update')}</span>
+        : page.id === 'autofarm' && todoCount > 0
+          ? <span className={`badge badge-amber ${collapsed ? 'rail:text-[11px] rail:px-1' : ''}`}>
+              <span aria-hidden="true">{todoCount}</span><span className="sr-only">{tr('{0} Dinge zu tun', todoCount)}</span>
+            </span> : null} />
   )
 
   return (

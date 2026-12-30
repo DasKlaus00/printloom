@@ -32,6 +32,8 @@ import DayNightPlan from '../components/farm/DayNightPlan'
 import QuickPrint from '../components/farm/QuickPrint'
 import NightPreview from '../components/farm/NightPreview'
 import NightReport from '../components/farm/NightReport'
+import TodoList from '../components/farm/TodoList'
+import { pushToast } from '../services/toast'
 import { pickFarmPrinter } from '../services/farmPrinter'
 import { farmLogFor } from '../services/farmLog'
 import Icon from '../components/Icon'
@@ -181,7 +183,7 @@ const readView = () => {
 
 const HIDE_CAM2_KEY    = 'printloom_autofarm_hide_cam2'  // untere (hochkant) Kamera ausblenden
 
-function AutoFarm({ setCurrentPage } = {}) {
+function AutoFarm({ setCurrentPage, todo, publishRack } = {}) {
   const { tr, lang } = useLanguage()
   const [gcodeFiles,      setGcodeFiles]      = useState([])
   const [rackData,        setRackData]        = useState(null)
@@ -534,6 +536,21 @@ function AutoFarm({ setCurrentPage } = {}) {
   // Geräte, so lange widerspräche die Ansicht dem Hinweis „Fach … ist wieder frei“.
   const loadRack = useCallback(() => rackManagerService.getAll().then(r => setRackData(r.data))
     .catch(e => console.warn('Regal nicht geladen:', e?.message || e)), [])
+  // „Zu tun“ liest denselben Regal-Stand wie die Ansicht hier.
+  useEffect(() => { if (rackData) publishRack?.(rackData) }, [rackData, publishRack])
+
+  // „Zu tun“ springt zur Stelle, an der sich die Zeile erledigen lässt.
+  const jumpTo = (target) => {
+    if (target === 'maintenance') { setCurrentPage?.('system'); return }
+    const el = document.getElementById(`af-${target}`)
+    if (!el) {
+      if (target === 'rack') setCurrentPage?.('rack')
+      else pushToast(tr('Dieses Feld ist ausgeblendet. Unter „Layout“ wieder einblenden.'), 'info')
+      return
+    }
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    el.focus({ preventScroll: true })
+  }
 
   /* ── Load ────────────────────────────────────────────────── */
   const load = useCallback(async () => {
@@ -1152,7 +1169,7 @@ function AutoFarm({ setCurrentPage } = {}) {
         )}
 
         {/* Controls */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div id="af-controls" tabIndex={-1} className="flex items-center gap-2 shrink-0">
           <button
             onClick={toggleEditDash}
             disabled={!dashData}
@@ -1235,12 +1252,16 @@ function AutoFarm({ setCurrentPage } = {}) {
 
       {/* Unterbrochener Lauf (Neustart/Update mitten im Zyklus) — ganz oben, weil
           es beantwortet werden muss, bevor irgendetwas wieder losfährt. */}
-      <RecoveryBanner onDismissed={() => { loadRack(); load() }} reloadKey={`${running}-${recoveryPing}`}
-        hidden={replacesRecovery(farmStatus?.error_help)} />
-      <FaultCard status={farmStatus} onReload={() => {
-        setRecoveryPing(n => n + 1)   // sonst fragt der Hinweis bis zu 5 s lang noch einmal dasselbe
-        return Promise.all([fetchStatus(), loadRack()])
-      }} setCurrentPage={setCurrentPage} />
+      <div id="af-recovery" tabIndex={-1} className="empty:hidden">
+        <RecoveryBanner onDismissed={() => { loadRack(); load() }} reloadKey={`${running}-${recoveryPing}`}
+          hidden={replacesRecovery(farmStatus?.error_help)} />
+      </div>
+      <div id="af-fault" tabIndex={-1} className="empty:hidden">
+        <FaultCard status={farmStatus} onReload={() => {
+          setRecoveryPing(n => n + 1)   // sonst fragt der Hinweis bis zu 5 s lang noch einmal dasselbe
+          return Promise.all([fetchStatus(), loadRack()])
+        }} setCurrentPage={setCurrentPage} />
+      </div>
 
       {queueError && (
         <div className="rounded-lg border border-red-700 bg-red-950 px-4 py-2 flex flex-wrap items-center gap-3" role="alert">
@@ -1304,7 +1325,7 @@ function AutoFarm({ setCurrentPage } = {}) {
             </div>
           ),
           !dashHidden.includes('queue') && (
-            <div key="queue" className="panel-fill">
+            <div key="queue" id="af-queue" tabIndex={-1} className="panel-fill">
         {/* ── Print queue ─────────────────────────────────────── */}
         <div className="card">
           <div className="flex items-start justify-between mb-4 gap-2 flex-wrap">
@@ -1615,8 +1636,13 @@ function AutoFarm({ setCurrentPage } = {}) {
               <CurrentStep farmStatus={farmStatus} idle />
             </div>
           ),
+          !dashHidden.includes('todo') && todo && (
+            <div key="todo" className="panel-fill">
+              <TodoList todo={todo} onJump={jumpTo} />
+            </div>
+          ),
           !dashHidden.includes('rack') && (
-            <div key="rack" className="panel-fill">
+            <div key="rack" id="af-rack" tabIndex={-1} className="panel-fill">
           {/* Rack */}
           <div className="card">
             <div className="flex items-center justify-between mb-3">

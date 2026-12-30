@@ -214,3 +214,23 @@ describe('Ansichten', () => {
     expect(places(out).activity[1]).toBe(Math.max(...layouts.xl.map(l => l.y + l.h)))
   })
 })
+
+describe('Panel „Zu tun“', () => {
+  it('liegt in jeder fertigen Anordnung direkt unter „Aktueller Schritt“, die Warteschlange darunter', () => {
+    for (const layouts of [STANDARD_LAYOUTS, IPAD_LAYOUTS]) {
+      for (const items of Object.values(layouts)) {
+        const by = Object.fromEntries(items.map(l => [l.i, l]))
+        expect([by.todo.x, by.todo.y]).toEqual([by.step.x, by.step.y + by.step.h])
+        if (by.queue.x === by.todo.x) expect(by.queue.y).toBeGreaterThanOrEqual(by.todo.y + by.todo.h)
+      }
+    }
+  })
+  it('eine gespeicherte Anordnung bekommt es unten dazu und bleibt sonst stehen', () => {
+    const saved = Object.fromEntries(Object.entries(STANDARD_LAYOUTS)
+      .map(([bp, items]) => [bp, items.filter(l => l.i !== 'todo')]))
+    const data = { layouts: saved, hidden: [], grid_v: 3 }
+    const xl = viewState(data, 'custom').layouts.xl
+    for (const l of saved.xl) expect(xl.find(x => x.i === l.i)).toMatchObject({ x: l.x, y: l.y, w: l.w, h: l.h })
+    expect(xl.find(x => x.i === 'todo').y).toBe(Math.max(...saved.xl.map(l => l.y + l.h)))
+  })
+})
