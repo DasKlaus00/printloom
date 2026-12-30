@@ -14,7 +14,8 @@ export function subscribeTaken(fn) {
   return () => { listeners.delete(fn) }
 }
 
-/** type: taken | undone | refused (Rückgängig abgelehnt) | final (nicht mehr zurücknehmbar).
+/** type: taken | undone | refused (Rückgängig abgelehnt) | final (nicht mehr zurücknehmbar) |
+    placed | skipped (leere Platten).
     Die Seiten laden darauf ihr Regal neu. */
 function emit(type, slot) {
   listeners.forEach(fn => fn())
@@ -38,6 +39,18 @@ export async function takeSlot(slot) {
   open = [...open, entry]
   arm(entry)
   emit('taken', slot)
+}
+
+/** „Liegt drin“: die leere Platte im Zielfach eintragen. */
+export async function placePlate(slot) {
+  try { await rackManagerService.platePlaced(slot) }
+  finally { emit('placed', slot) }        // auch nach einer Ablehnung: Das Ziel kann ein anderes sein
+}
+
+/** „Nicht einlegen“: Printloom erbittet die offenen Platten nicht mehr. */
+export async function skipPlates() {
+  await rackManagerService.platesSkip()
+  emit('skipped', null)
 }
 
 export async function undoTaken(slot) {

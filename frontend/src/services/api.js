@@ -219,6 +219,9 @@ export const rackManagerService = {
   // „Entnommen“ (fertiger Druck samt Platte heraus) und das Zurücknehmen (services/taken.js)
   slotTaken:     (slotId)              => api.post(`/rack-manager/slots/${slotId}/taken`),
   slotTakenUndo: (slotId, token)       => api.post(`/rack-manager/slots/${slotId}/taken/undo`, { token }),
+  // Leere Platte liegt im Zielfach / die offenen Platten nicht mehr erbitten
+  platePlaced:   (slot)                => api.post('/rack-manager/plates/placed', { slot }),
+  platesSkip:    ()                    => api.post('/rack-manager/plates/skip'),
   clearSlots:    (body)                => api.post('/rack-manager/slots/clear', body ?? {}),
   analyzeFile:   (fileId, plate = null) => api.post(`/rack-manager/analyze/${fileId}`, null, { params: (plate !== null && plate !== undefined) ? { plate } : {} }),
 }

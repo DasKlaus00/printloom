@@ -330,6 +330,8 @@
   /* Kompakt-Regal Fach für Fach (RackBoard): 23 Zeilen. Mit Finger 44 px, dafür scrollt das
      Regal in seinem Kasten; nur mit Maus in breiten Fenstern niedriger. */
   .rack-row { min-height: var(--hit); }
+  /* Zielfach für die leere Platte. Bei reduzierter Bewegung bleibt der gestrichelte Rahmen. */
+  .rack-target { @apply outline-dashed outline-2 -outline-offset-2 outline-emerald-400 animate-pulse; }
   @media (pointer: fine) and (min-width: 1024px) { .rack-row { min-height: 26px; } }
   @media (any-pointer: coarse) {
     .rack-row { min-height: var(--hit); }

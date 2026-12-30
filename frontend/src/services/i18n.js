@@ -3171,6 +3171,20 @@ const EN_STRINGS = {
   "Der Arm lagert gerade in Fach {0} ein — erst danach entnehmen": "The arm is storing into slot {0} right now — remove it afterwards",
   "Rückgängig geht nur kurz nach der Entnahme. Liegt der Druck noch im Fach, markiere das Fach als belegt.": "Undo only works shortly after removing. If the print is still in the slot, mark the slot as occupied.",
   "Fach {0} oder ein Fach daneben hat sich inzwischen geändert — nichts zurückgenommen. Nachsehen und bei Bedarf als belegt markieren.": "Slot {0} or a slot next to it has changed in the meantime — nothing was undone. Check and mark it as occupied if needed.",
+  "Liegt drin": "It is in",
+  "Nicht einlegen": "Don't insert",
+  "Leere Platten nachlegen": "Refill empty plates",
+  "Leere Platte hier einlegen": "Insert an empty plate here",
+  "Leere Platte hier einlegen: Regal {0}, Fach {1}": "Insert an empty plate here: rack {0}, slot {1}",
+  "Gerade ist kein Fach für eine leere Platte frei.": "No slot is free for an empty plate right now.",
+  "Noch einzulegen: {0}": "Still to insert: {0}",
+  "Nur bestätigen, wenn die leere Platte wirklich in diesem Fach liegt. Sonst greift der Arm ins Leere.": "Only confirm once the empty plate is really in this slot. Otherwise the arm grabs nothing.",
+  "Printloom fragt nicht mehr danach. Eine Platte lässt sich weiter am Fach eintragen.": "Printloom stops asking for it. You can still record a plate on the slot itself.",
+  "Der Arm fährt gerade — „Liegt drin“ geht, sobald er steht.": "The arm is moving — “It is in” works once it stops.",
+  "Farm-Status unbekannt — „Liegt drin“ bleibt gesperrt.": "Farm status unknown — “It is in” stays locked.",
+  "Die Taste schützt nicht vor einer Armbewegung: Vor dem Griff ins Regal die Farm pausieren.": "This button does not protect you from arm movement: pause the farm before reaching into the rack.",
+  "Es ist keine leere Platte mehr einzulegen": "There is no empty plate left to insert",
+  "Das Zielfach hat sich geändert — bitte neu ansehen": "The target slot has changed — please look again",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

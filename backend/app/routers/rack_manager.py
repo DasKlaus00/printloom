@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.db.database import get_db
 from app.models.models import UploadedFile
-from app.services import forecast, print_file, rack_logic, rack_setup, rack_store, storage
+from app.services import forecast, plate_target, print_file, rack_logic, rack_setup, rack_store, storage
 from app.services.rack_logic import DEFAULT_SLOT_TOLERANCE_MM, DEFAULT_STACKED_PCT
 
 
@@ -120,6 +120,8 @@ def get_all():
         "empty_plates":       empty_plates,
         # Aus welchem Fach der Arm die nächste holt (None: keine einzeln liegende da)
         "next_plate":         _next_plate(data),
+        # Nach „Entnommen“: wie viele leere Platten noch fehlen und wohin die nächste gehört.
+        **plate_target.view(data),
         "max_plates":         data.get("max_plates", 4),
         # Bauart (seit v1.1.80) und die Kompakt-Werte; siehe rack_logic „Kompakt-Regal".
         "rack_type":          data.get("rack_type") or "standard",
@@ -145,6 +147,7 @@ def compact_empty_plates(body: Optional[dict] = None):
     try:
         with rack_store.edit() as data:
             marked = rack_store.place_empty_plates(data, (body or {}).get("count"))
+            data["plates_open"] = 0      # der Bestand ist damit neu eingetragen
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"success": True, "empty_plates": marked, "count": len(marked)}
@@ -385,28 +388,14 @@ def update_slot(slot_id: str, body: dict):
                 want = rack_store._flag(body["empty_plate"], "empty_plate")
             except ValueError as e:
                 raise HTTPException(422, str(e))
-            if want and not no_mag:
-                raise HTTPException(400, "Leerplatten-Markierung gibt es nur im Aufbau ohne "
-                                         "Magazin (alle Fächer = Lagerfächer)")
-            if want and not supply:
-                raise HTTPException(400, f"Regal {rack} ist nicht für leere Platten vorgesehen (Setup → Regal)")
-            if want and slot.get("status", "free") != "free":
-                raise HTTPException(400, f"Fach {slot_id} ist nicht frei — dort liegt keine "
-                                         f"leere Platte")
-            if want and rack_logic.is_compact(view):
-                below = rack_logic.compact_covered(data, gap=1).get(slot_id)
-                if below and slot_id not in rack_logic.compact_covered(data):
-                    raise HTTPException(400, f"Fach {slot_id}: Bis dicht darunter reicht der Druck aus Fach "
-                                             f"{below[0]}, der Greifer passt nicht dazwischen — ein höheres "
-                                             "Fach nehmen")
-                if below:
-                    grund = ("dessen Höhe unbekannt ist" if below[1] is None
-                             else f"der {below[1]:g} mm hoch ist")
-                    raise HTTPException(400, f"Fach {slot_id}: Darunter liegt in Fach {below[0]} "
-                                             f"ein Druck, {grund} — dort liegt keine leere Platte")
-                if rack_logic.compact_below_taken(data, rack, int(slot_id.split("-")[1])):
-                    raise HTTPException(400, f"Fach {slot_id}: Das Fach darunter ist belegt, der "
-                                             "Greifer passt nicht dazwischen — ein höheres Fach nehmen")
+            if want:
+                problem = plate_target.plate_problem(data, slot_id)
+                if problem:
+                    raise HTTPException(400, problem)
+                if not slot.get("empty_plate") and plate_target.open_count(data):
+                    # Von Hand eingetragen: Diese Platte fehlt nicht mehr. Sonst bäte Printloom
+                    # noch einmal darum, und „Liegt drin“ buchte eine, die es nicht gibt.
+                    data["plates_open"] = plate_target.open_count(data) - 1
             slot["empty_plate"] = want
         # Eine Platte aus dem Regal nehmen räumt das Fach ganz — sonst bleibt die alte
         # Objekthöhe stehen und erzeugt eine „Geister"-Platte über dem leeren Fach.
@@ -475,6 +464,7 @@ def clear_slots(body: Optional[dict] = None):
                     # Kompakt-Regal: Druck samt Platte ist heraus. Eine Leerplatte trüge hier
                     # niemand ein, der Arm griffe ins Leere.
                     slots[k]["empty_plate"] = False
+                    _count_open(data)
                 elif rack_logic.magazine_slot_of(view) <= 0:
                     # Platte bleibt im Fach, jetzt leer
                     slots[k]["empty_plate"] = rack_logic.holds_empty_plates(data, rack)
@@ -498,7 +488,15 @@ def clear_slots(body: Optional[dict] = None):
 TAKEN_UNDO_S = 10
 _UNDO_GRACE_S = 3               # Netzweg und Uhr der Oberfläche
 _undo: dict = {}                # Kennung → Stand vor der Entnahme; nach einem Neustart verfallen
+_ARM_MOVING = "Der OTTOeject fährt gerade — einen Moment warten"
 _UNDO_TOO_LATE = "Rückgängig geht nur kurz nach der Entnahme. Liegt der Druck noch im Fach, markiere das Fach als belegt."
+
+
+def _count_open(data: dict) -> int:
+    """Eine Platte mehr ist nachzulegen → um wie viel der Zähler wirklich stieg."""
+    before = plate_target.open_count(data)
+    data["plates_open"] = min(before + 1, len(plate_target.places(data)))
+    return data["plates_open"] - before
 
 
 def _around(data: dict, slot_id: str, height_mm) -> list:
@@ -517,7 +515,8 @@ def _reserved_in(data: dict, rack: str) -> list:
 @router.post("/slots/{slot_id}/taken")
 def slot_taken(slot_id: str):
     """„Entnommen“: Der fertige Druck ist samt Platte aus dem Fach. Ohne Magazin wird KEINE leere
-    Platte eingetragen. Die Antwort trägt die Kennung zum Zurücknehmen."""
+    Platte eingetragen, nur gezählt, dass eine fehlt (POST /plates/placed). Die Antwort trägt
+    die Kennung zum Zurücknehmen."""
     from app.routers import autofarm
     _assert_drivable([slot_id])
     with rack_store.edit() as data:
@@ -532,21 +531,23 @@ def slot_taken(slot_id: str):
         rack = slot_id.split("-")[0]
         slot.update(status="free", file_id=None, file_name=None, object_height_mm=None, note="",
                     empty_plate=False)
-        magazine = 0
-        if (rack_logic.magazine_slot_of(rack_logic.rack_cfg(data, int(rack))) > 0
-                and not rack_logic.is_mixed(data)):
+        counted, magazine = 0, 0
+        if rack_logic.magazine_slot_of(rack_logic.rack_cfg(data, int(rack))) <= 0:
+            counted = _count_open(data)
+        elif not rack_logic.is_mixed(data):
             was = list(data["magazine_counts"])
             _refill_one(data, slot_id)
             magazine = sum(data["magazine_counts"]) - sum(was)
         near = _around(data, slot_id, rack_logic.stored_height(before.get("object_height_mm")))
-        entry = {"slot": slot_id, "before": before, "magazine": magazine,
+        entry = {"slot": slot_id, "before": before, "counted": counted, "magazine": magazine,
                  "near": {k: dict(data["slots"][k]) for k in near}, "reserved": _reserved_in(data, rack),
                  "until": time.monotonic() + TAKEN_UNDO_S + _UNDO_GRACE_S}
+        rest = plate_target.view(data)
     for old in [k for k, e in _undo.items() if e["until"] < time.monotonic()]:
         _undo.pop(old, None)
     token = secrets.token_hex(8)
     _undo[token] = entry
-    return {"success": True, "slot": slot_id, "undo": {"token": token, "seconds": TAKEN_UNDO_S}}
+    return {"success": True, "slot": slot_id, "undo": {"token": token, "seconds": TAKEN_UNDO_S}, **rest}
 
 
 @router.post("/slots/{slot_id}/taken/undo")
@@ -564,12 +565,42 @@ def slot_taken_undo(slot_id: str, body: dict):
             raise HTTPException(409, f"Fach {slot_id} oder ein Fach daneben hat sich inzwischen geändert — "
                                      "nichts zurückgenommen. Nachsehen und bei Bedarf als belegt markieren.")
         slots[slot_id] = entry["before"]
+        if entry["counted"]:
+            data["plates_open"] = max(0, plate_target.open_count(data) - entry["counted"])
         if entry["magazine"]:
             # Im Zweifel zu wenig: Dann fragt die Farm nach, statt ins Leere zu greifen.
             idx = int(slot_id.split("-")[0]) - 1
             data["magazine_counts"][idx] = max(0, data["magazine_counts"][idx] - entry["magazine"])
     _undo.pop(token, None)
     return {"success": True, "slot": slot_id}
+
+
+@router.post("/plates/placed")
+def plate_placed(body: dict):
+    """„Liegt drin“: Die leere Platte liegt im genannten Zielfach. Nicht während einer Armfahrt —
+    die Taste schützt aber nicht vor einer, die danach beginnt."""
+    from app.routers import autofarm
+    slot_id = str((body or {}).get("slot") or "")
+    with rack_store.edit() as data:
+        if autofarm.arm_moving():
+            raise HTTPException(409, _ARM_MOVING)
+        n = plate_target.open_count(data)
+        if not n:
+            raise HTTPException(409, "Es ist keine leere Platte mehr einzulegen")
+        if not slot_id or plate_target.target(data) != slot_id:
+            raise HTTPException(409, "Das Zielfach hat sich geändert — bitte neu ansehen")
+        data["slots"][slot_id]["empty_plate"] = True
+        data["plates_open"] = n - 1
+        rest = plate_target.view(data)
+    return {"success": True, "slot": slot_id, **rest}
+
+
+@router.post("/plates/skip")
+def plates_skip():
+    """„Nicht einlegen“: Die offenen Platten werden nicht mehr erbeten."""
+    with rack_store.edit() as data:
+        data["plates_open"] = 0
+    return {"success": True, "plates_open": 0, "plate_target": None}
 
 
 @router.post("/analyze/{file_id}")

@@ -1834,6 +1834,14 @@ def _bed_check_busy() -> bool:
     return v is True or bool(v and _time.monotonic() < v)
 
 
+def arm_moving() -> bool:
+    """Fährt der Arm gerade, oder hält ein Ablauf zwischen zwei Fahrten womöglich eine Platte?
+    Anders als motion_owner sagt eine laufende Farm, die nur auf den Drucker wartet, hier Nein."""
+    from app.services import compact_dry_run
+    return bool(_arm_lock.locked() or _stress_busy() or compact_dry_run.active()
+                or _farm.get("_returning") or _bed_check_busy())
+
+
 def motion_owner(include_paused: bool = False, ignore_farm: bool = False) -> Optional[str]:
     """Wer bewegt den Arm gerade? None = niemand, eine Handfahrt darf los.
 
@@ -7503,6 +7511,7 @@ def _public_status() -> dict:
     data["deferred_count"] = sum(1 for j in _farm["jobs"]
                                  if j.get("status") == "pending" and j.get("deferred"))
     data["error_help"] = _error_help()
+    data["arm_moving"] = arm_moving()      # sperrt „Liegt drin“ am Regal
     try:
         data["bed_released"] = bed_released()
     except storage.BrokenFile as e:        # eine kaputte Rechte-Datei hält die Anzeige nicht auf

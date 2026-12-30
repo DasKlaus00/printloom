@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import RackBoard from './RackBoard'
+import { plateBlocked } from './PlateTarget'
 
 // Wie GET /api/rack-manager/ für ein Kompakt-Regal (Auszug)
 const daten = () => ({
@@ -33,6 +34,21 @@ describe('RackBoard, Kompakt-Regal', () => {
   it('„Entnommen“ steht direkt am fertigen Druck', () => {
     expect(html({ onClear: () => {} })).toContain('aria-label="Fach 1-5: Druck entnommen"')
     expect(html({})).not.toContain('Druck entnommen')
+  })
+
+  it('nennt das Zielfach der leeren Platte und hebt es hervor', () => {
+    const d = { ...daten(), plates_open: 2, plate_target: '1-19' }
+    const h = html({ onClear: () => {}, rackData: d })
+    expect(h).toContain('Leere Platte hier einlegen: Regal 1, Fach 19')
+    expect(namen(h)).toContain('Regal 1, Fach 19: Leer, Leere Platte hier einlegen')
+    expect(h.match(/rack-target/g)).toHaveLength(1)
+    // Solange der Farm-Status unbekannt ist, bleibt „Liegt drin“ gesperrt.
+    expect(h).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Liegt drin/s)
+  })
+
+  it('„Liegt drin“ nur, wenn der Arm sicher steht und es ein Ziel gibt', () => {
+    expect([plateBlocked(false, '1-1'), plateBlocked(true, '1-1'), plateBlocked(null, '1-1'), plateBlocked(false, null)])
+      .toEqual(['', 'moving', 'unknown', 'full'])
   })
 
   it('die reine Anzeige fasst weiter zusammen', () => {

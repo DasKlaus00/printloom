@@ -6,6 +6,7 @@
 import React, { useState } from 'react'
 import HoldButton from './HoldButton'
 import { TakenControl, TakenUndoList } from './Taken'
+import PlateTarget from './PlateTarget'
 import Icon from './Icon'
 import { useLanguage } from '../services/i18n'
 import { rackBoard, slotRange, slotActions } from '../services/rackBoard'
@@ -69,7 +70,7 @@ function Magazine({ rack, onSave, tr }) {
 
 /* Ein Kompakt-Regal Fach für Fach. Der Rahmen umfasst die ganze Gruppe: Ein hoher Druck bleibt
    als ein Block erkennbar, sein Name steht in dem Fach, in dem die Platte liegt. */
-function Rows({ block, rack, slots, sel, onPick, tr }) {
+function Rows({ block, rack, slots, sel, target, onPick, tr }) {
   return block.slots.map(k => {
     const nr = k.split('-')[1]
     const on = k === sel
@@ -79,11 +80,12 @@ function Rows({ block, rack, slots, sel, onPick, tr }) {
       : block.kind === 'free' || (block.base && k !== block.base) ? '' : kindText(block, tr)
     const label = [`${tr('Regal {0}, Fach {1}', rack.nr, nr)}: ${tr(STATE[block.kind])}${block.name ? ` · ${block.name}` : ''}`,
       off && block.kind !== 'off' ? tr('Gesperrt') : null,
-      plate ? tr('Leerplatte') : null].filter(Boolean).join(', ')
+      plate ? tr('Leerplatte') : null,
+      k === target ? tr('Leere Platte hier einlegen') : null].filter(Boolean).join(', ')
     return (
       <button key={k} type="button" aria-label={label} aria-pressed={on} title={text || undefined}
         onClick={() => onPick(on ? null : k)}
-        className={`rack-row flex flex-1 items-center gap-2 px-2 text-left text-xs border-t border-surface-700/40 first:border-t-0 ${on ? 'ring-2 ring-inset ring-blue-500' : ''}`}>
+        className={`rack-row flex flex-1 items-center gap-2 px-2 text-left text-xs border-t border-surface-700/40 first:border-t-0 ${on ? 'ring-2 ring-inset ring-blue-500' : ''} ${k === target ? 'rack-target' : ''}`}>
         <span className="font-mono text-[11px] shrink-0 w-5">{nr}</span>
         <span className="flex-1 min-w-0 truncate">{text}</span>
         {block.kind === 'locked' && k === block.base && <Icon name="ban" size={12} />}
@@ -169,12 +171,14 @@ export default function RackBoard({ rackData, jobs, forecast, running, numbers, 
   const rack = racks.find(r => r.blocks.some(b => b.slots.includes(sel)))
   const block = rack?.blocks.find(b => b.slots.includes(sel))
   const readOnly = !onClear
+  const target = rackData?.plates_open ? rackData.plate_target : null
   // Zeilen je Fach nur dort, wo man sie antippt; die Anzeige fasst zusammen.
   const perSlot = (r) => r.compact && !readOnly
   if (!racks.length) return <p className="text-xs text-surface-500 py-3 text-center">{tr('Kein Regal konfiguriert')}</p>
 
   return (
     <>
+      <PlateTarget rackData={rackData} readOnly={readOnly} />
       {/* Schmal: Regale nebeneinander wischen statt Namen auf drei Zeichen kürzen */}
       <div className={`overflow-x-auto -mx-1 px-1 ${racks.some(perSlot) ? 'rack-scroll' : ''}`}>
         <div className="grid gap-3 items-stretch" style={{ gridTemplateColumns: `repeat(${racks.length}, minmax(7.5rem, 1fr))` }}>
@@ -194,7 +198,7 @@ export default function RackBoard({ rackData, jobs, forecast, running, numbers, 
                 if (perSlot(r)) return (
                   <div key={b.id} role="group" aria-label={label} style={{ flexGrow: b.slots.length * r.slotMm }}
                     className={`flex flex-col rounded border ${LOOK[b.kind]}`}>
-                    <Rows block={b} rack={r} slots={rackData.slots} sel={sel} onPick={setSel} tr={tr} />
+                    <Rows block={b} rack={r} slots={rackData.slots} sel={sel} target={target} onPick={setSel} tr={tr} />
                     {b.kind === 'done' && <div className="p-1"><TakenControl slot={b.base} /></div>}
                   </div>
                 )
@@ -202,7 +206,7 @@ export default function RackBoard({ rackData, jobs, forecast, running, numbers, 
                   <Tag key={b.id} title={text} aria-label={label} style={{ flexGrow: b.slots.length * r.slotMm }}
                     {...(readOnly ? { role: 'group' }
                       : { type: 'button', 'aria-pressed': on, onClick: () => setSel(on ? null : b.slots[0]) })}
-                    className={`flex items-center gap-2 rounded border px-2 text-left text-xs ${readOnly ? 'min-h-[1.75rem]' : 'min-h-[var(--hit-sm)]'} ${LOOK[b.kind]} ${on ? 'ring-2 ring-blue-500' : ''}`}>
+                    className={`flex items-center gap-2 rounded border px-2 text-left text-xs ${readOnly ? 'min-h-[1.75rem]' : 'min-h-[var(--hit-sm)]'} ${LOOK[b.kind]} ${on ? 'ring-2 ring-blue-500' : ''} ${b.slots.includes(target) ? 'rack-target' : ''}`}>
                     <span className="font-mono text-[11px] shrink-0">{rangeText(b)}</span>
                     <span className="flex-1 min-w-0 truncate">{b.kind === 'free' ? '' : text}</span>
                     {b.kind === 'locked' && <Icon name="ban" size={12} />}
