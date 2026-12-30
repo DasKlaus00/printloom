@@ -31,11 +31,15 @@ function Row({ row, onChange, error, geo, tr }) {
   return (
     <section className="rounded border border-surface-700 p-3 space-y-3" aria-label={tr('Regal {0}', row.nr)}>
       <h3 className="text-sm font-semibold text-surface-200">{tr('Regal {0}', row.nr)}</h3>
+      <div className="flex flex-wrap gap-3">
       <GlideTabs label={tr('Was liegt in Regal {0}?', row.nr)} value={row.content}
         options={CONTENTS.map(c => ({ id: c.id, label: tr(c.label) }))} onChange={content => onChange({ ...row, content })} />
-      {row.content !== 'none' && <>
+      {row.content !== 'none' && (
         <GlideTabs label={tr('Bauart von Regal {0}', row.nr)} value={row.kind}
           options={KINDS.map(k => ({ id: k.id, label: tr(k.label) }))} onChange={kind => onChange(withKind(row, kind))} />
+      )}
+      </div>
+      {row.content !== 'none' && <>
         {!compact && (
           <label className="flex items-center gap-2 min-h-[44px]">
             <input type="checkbox" checked={!!row.magazine} onChange={set('magazine')} />
@@ -48,9 +52,9 @@ function Row({ row, onChange, error, geo, tr }) {
             <span className="text-sm text-surface-300">{tr('Über dem obersten Fach ist es offen — ein Druck darf oben herausragen')}</span>
           </label>
         )}
-        <details>
-          <summary className="hit text-sm text-surface-400 cursor-pointer">
-            {tr('Maße: {0} Fächer, {1} mm', row.slots, row.height)}
+        <details className="group">
+          <summary className="flex items-center gap-2 min-h-[44px] text-sm text-surface-400 cursor-pointer">
+            <span aria-hidden="true" className="transition-transform group-open:rotate-90">▸</span>{tr('Maße: {0} Fächer, {1} mm', row.slots, row.height)}
           </summary>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2">
             {num('slots', tr('Fächer'), { min: 1, max: 40 })}
@@ -110,7 +114,7 @@ export default function RackMix({ rackData, onSaved, onBack, onSame }) {
       </p>
       <label className="block">
         <span className="block text-xs text-surface-400 mb-1">{tr('Anzahl Regale')}</span>
-        <input type="number" min="1" max="10" value={rows.length} className="w-24 text-sm"
+        <input type="number" min="1" max="10" value={rows.length} className="!w-24 text-sm"
           onChange={e => { if (+e.target.value >= 1) setRows(r => resizeRows(r, Math.floor(+e.target.value))) }} />
       </label>
       {rows.map((row, i) => (
@@ -120,11 +124,11 @@ export default function RackMix({ rackData, onSaved, onBack, onSame }) {
       {needsPlates && (
         <label className="block space-y-1">
           <span className="block text-sm text-surface-300">{tr('Wie viele leere Platten hast du ins Kompakt-Regal gelegt?')}</span>
-          <input type="number" min="0" inputMode="numeric" className="w-24 text-sm" value={plates} onChange={e => setPlates(e.target.value)} />
+          <input type="number" min="0" inputMode="numeric" className="!w-24 text-sm" value={plates} onChange={e => setPlates(e.target.value)} />
           <span className="block text-xs text-surface-500">{tr('Ab Fach 1 (oben), ohne Lücke. Die Farm holt immer die oberste.')}</span>
         </label>
       )}
-      <p className="text-xs text-surface-400">{tr('Ein umgebautes Regal muss leer sein und wird danach neu eingemessen. Die übrigen behalten ihre Werte.')}</p>
+      <p className="text-xs text-surface-400">{tr('Ein umgebautes Regal muss leer sein und wird danach neu eingemessen. Die übrigen behalten ihre Werte. Bevor die Farm startet, muss jedes Regal einmal in der Kalibrierung bestätigt sein.')}</p>
       {geo && !magnet && (
         <p className="text-sm text-amber-300 rounded border border-amber-800 bg-amber-950 px-3 py-2">
           {tr('Verschieden gebaute Regale gehen nur mit dem Magnet-Greifer. Wähle ihn im Schritt „Komponenten“ und übernimm ihn dort.')}

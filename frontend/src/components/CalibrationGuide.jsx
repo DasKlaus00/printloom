@@ -334,8 +334,8 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
         )}
         <p className="text-[13px] text-surface-400">
           {op === 'grab'
-            ? tr('Lege eine leere Platte in das gewählte Fach. Dann Schritt für Schritt fahren; was du übernimmst, gilt für alle Regale und Fächer.')
-            : tr('Am Greifer muss eine leere Platte hängen (am einfachsten direkt nach „Nehmen“), das gewählte Fach und das darunter sind leer. Was du übernimmst, gilt für alle Regale und Fächer.')}
+            ? tr('Lege eine leere Platte in das gewählte Fach. Dann Schritt für Schritt fahren; was du übernimmst, gilt für alle Kompakt-Regale und Fächer.')
+            : tr('Am Greifer muss eine leere Platte hängen (am einfachsten direkt nach „Nehmen“), das gewählte Fach und das darunter sind leer. Was du übernimmst, gilt für alle Kompakt-Regale und Fächer.')}
         </p>
         <SlotPicker data={data} rack={rack} slot={slot} busy={busy} tr={tr} racks={compactRacks(data)}
           onRack={r => { setRack(r); setAt(a => ({ ...a, [op]: -1 })) }} onSlot={s => { setSlot(s); setAt(a => ({ ...a, [op]: -1 })) }} />

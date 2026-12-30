@@ -7271,7 +7271,8 @@ def _printer_pool() -> list:
             "free_slots": free,
             "max_height_mm": None,   # Bauraumhöhe je Modell: noch nicht hinterlegt
             "model": m.get("model") or "",
-            "racks": sorted(legacy),
+            # Ein Platz ohne Regal gehört niemandem.
+            "racks": sorted(r for r in legacy if _rack_logic.content_of(data, r) != _rack_logic.CONTENT_NONE),
         })
     return out
 

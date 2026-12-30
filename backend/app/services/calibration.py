@@ -570,6 +570,13 @@ def warnings(g: dict) -> list[dict]:
                     "„{0}“ fährt deinen eigenen G-code aus dem Drucker-Tab. Eingemessene Werte "
                     "wirken dort nur über Platzhalter.", [op["label_de"]]))
                 break
+    # Ab Werk hebt der eingelernte Ablauf nur bis zur Auflage: Wer etwas zu tief eingemessen hat,
+    # holt nichts, und niemand merkt es vor dem Druck.
+    if any(_compact(g, r) for r in motion.real_racks(g)) and motion.compact_path(g) and "path:grab_lift" not in (g.get("calibrated") or {}):
+        out.append(problem(
+            "lift_not_taught", "warning",
+            "Der Schritt „Platte aufnehmen“ ist noch nicht eingemessen. Hebt der Arm zu wenig an, bleibt "
+            "die Platte liegen, und der Druck beginnt ohne Druckplatte."))
     return out
 
 

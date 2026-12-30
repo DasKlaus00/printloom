@@ -66,6 +66,7 @@ one unattended, with live status, cameras and ETA in a clean web UI.
 - **OTTOeject** running Klipper/Moonraker (the auto-ejector). Racks: the original holders
   (55 mm per slot, magazine on top) or the **compact rack** (16 mm per slot, 23 slots,
   no magazine, magnet gripper — set up in the setup wizard).
+  Both types can be mixed, chosen per rack; this needs the magnet gripper.
 - A host for Printloom: anything that runs Docker (a small x86/ARM box, NUC, Pi 4/5, a
   Proxmox LXC), a Windows PC (native app, see below) or a Linux box without Docker
   ([docs/INSTALL-NATIVE.md](docs/INSTALL-NATIVE.md)).

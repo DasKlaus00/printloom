@@ -26,18 +26,19 @@ const STEPS = ['Willkommen', 'Komponenten', 'Drucker', 'OTTOeject', 'Regal', 'Ka
 function StepDots({ step }) {
   const { tr } = useLanguage()
   return (
-    <div className="flex items-center gap-2 mb-6">
+    <div className="flex items-start gap-1 sm:gap-2 mb-6">
       {STEPS.map((label, i) => (
         <React.Fragment key={label}>
-          <div className="flex flex-col items-center gap-1">
+          <div className="flex flex-col items-center gap-1" aria-current={i === step ? 'step' : undefined}>
             <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-mono border transition-colors ${
               i < step  ? 'bg-emerald-600 border-emerald-500 text-white'
               : i === step ? 'bg-select text-ink border-edge'
               : 'border-surface-700 text-surface-600'
             }`}>{i < step ? '✓' : i + 1}</div>
-            <span className={`text-[10px] ${i === step ? 'text-blue-300' : 'text-surface-600'}`}>{tr(label)}</span>
+            {/* Schmal steht nur der Name des laufenden Schritts da, sonst liefe die Zeile hinaus. */}
+            <span className={`text-[10px] ${i === step ? 'text-blue-300' : 'sr-only sm:not-sr-only text-surface-600'}`}>{tr(label)}</span>
           </div>
-          {i < STEPS.length - 1 && <div className={`flex-1 h-px ${i < step ? 'bg-emerald-600' : 'bg-surface-700'}`} />}
+          {i < STEPS.length - 1 && <div className={`flex-1 h-px mt-3.5 ${i < step ? 'bg-emerald-600' : 'bg-surface-700'}`} />}
         </React.Fragment>
       ))}
     </div>

@@ -2761,8 +2761,6 @@ const EN_STRINGS = {
   '✓ Schritt gefahren': '✓ Step done',
   'Die Farm fährt noch den klassischen Ablauf. Die Höhen von hier gelten erst nach dem Umschalten, Regaltiefe und Einlege-Punkt sofort.': 'The farm still runs the classic sequence. The heights set here only apply after switching; rack depth and insert point apply immediately.',
   'Neuen Ablauf verwenden': 'Use the new sequence',
-  'Lege eine leere Platte in das gewählte Fach. Dann Schritt für Schritt fahren; was du übernimmst, gilt für alle Regale und Fächer.': 'Put an empty plate into the selected slot. Then move step by step; whatever you save applies to all racks and slots.',
-  'Am Greifer muss eine leere Platte hängen (am einfachsten direkt nach „Nehmen“), das gewählte Fach und das darunter sind leer. Was du übernimmst, gilt für alle Regale und Fächer.': 'An empty plate must hang on the gripper (easiest right after “Pick up”) and the selected slot and the one below it must be empty. Whatever you save applies to all racks and slots.',
   'Platte liegt in diesem Fach auf {0}': 'The plate in this slot rests at {0}',
   'eingemessen': 'calibrated',
   'fehlt noch': 'still missing',
@@ -2942,7 +2940,6 @@ const EN_STRINGS = {
   "Stell für jedes Regal ein, wie es gebaut ist und was darin liegt. Die Farm holt leere Platten zuerst aus dem Kompakt-Regal, dann aus dem Magazin.": "Set for each rack how it is built and what is in it. The farm takes empty plates from the compact rack first, then from the magazine.",
   "Wie viele leere Platten hast du ins Kompakt-Regal gelegt?": "How many empty plates did you put into the compact rack?",
   "Ab Fach 1 (oben), ohne Lücke. Die Farm holt immer die oberste.": "Starting at slot 1 (top), without gaps. The farm always takes the topmost one.",
-  "Ein umgebautes Regal muss leer sein und wird danach neu eingemessen. Die übrigen behalten ihre Werte.": "A converted rack must be empty and has to be taught again afterwards. The others keep their values.",
   "Verschieden gebaute Regale gehen nur mit dem Magnet-Greifer. Wähle ihn im Schritt „Komponenten“ und übernimm ihn dort.": "Racks of different types only work with the magnetic gripper. Choose it in the “Components” step and apply it there.",
   "Verschieden gebaute Regale gehen nur mit dem Magnet-Greifer.": "Racks of different types only work with the magnetic gripper.",
   "Verschieden gebaute Regale gehen nur mit dem Magnet-Greifer": "Racks of different types only work with the magnetic gripper",
@@ -2964,6 +2961,10 @@ const EN_STRINGS = {
   "Original- und Kompakt-Regale nebeneinander?": "Original and compact racks side by side?",
   "Jedes Regal einzeln": "Each rack separately",
   "Den Stresstest gibt es nur, wenn alle Regale gleich gebaut sind": "The stress test is only available when all racks are of the same type",
+  "Ein umgebautes Regal muss leer sein und wird danach neu eingemessen. Die übrigen behalten ihre Werte. Bevor die Farm startet, muss jedes Regal einmal in der Kalibrierung bestätigt sein.": "A converted rack must be empty and has to be taught again afterwards. The others keep their values. Before the farm starts, every rack must have been confirmed once in the calibration.",
+  "Der Schritt „Platte aufnehmen“ ist noch nicht eingemessen. Hebt der Arm zu wenig an, bleibt die Platte liegen, und der Druck beginnt ohne Druckplatte.": "The step “Pick up plate” has not been taught yet. If the arm lifts too little, the plate stays behind and the print starts without a build plate.",
+  "Lege eine leere Platte in das gewählte Fach. Dann Schritt für Schritt fahren; was du übernimmst, gilt für alle Kompakt-Regale und Fächer.": "Put an empty plate into the chosen slot. Then drive step by step; what you save applies to all compact racks and slots.",
+  "Am Greifer muss eine leere Platte hängen (am einfachsten direkt nach „Nehmen“), das gewählte Fach und das darunter sind leer. Was du übernimmst, gilt für alle Kompakt-Regale und Fächer.": "An empty plate must hang on the gripper (easiest right after “Pick up”); the chosen slot and the one below are empty. What you save applies to all compact racks and slots.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

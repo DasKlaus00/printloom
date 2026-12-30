@@ -54,7 +54,7 @@ function Magazine({ rack, onSave, tr }) {
         aria-label={tr('Magazin R{0} — Bestand nach dem Auffüllen hier setzen', rack.nr)}
         onBlur={async e => { if (e.target.value !== String(rack.magazine)) { await onSave(rack.nr - 1, e.target.value); setN(x => x + 1) } }}
         onKeyDown={e => { if (e.key === 'Enter') e.target.blur() }}
-        className="w-14 h-8 text-sm font-mono text-center py-0 px-1" />
+        className="!w-14 h-8 text-sm font-mono text-center py-0 px-1" />
     </label>
   )
 }

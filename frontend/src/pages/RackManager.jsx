@@ -7,6 +7,7 @@ import { isCompact } from '../services/rackUtils'
 import { useAutoRefresh } from '../services/useAutoRefresh'
 import { useLanguage } from '../services/i18n'
 import HoldButton from '../components/HoldButton'
+import PageHeader from '../components/PageHeader'
 import RackBoard from '../components/RackBoard'
 import RackPreview from '../components/RackPreview'
 import BusyButton from '../components/BusyButton'
@@ -163,6 +164,7 @@ function RackManager() {
 
   return (
     <div className="space-y-6">
+      <PageHeader title={tr('Regal')} />
 
       {/* ── Config ───────────────────────────────────────── */}
       <div className="card">

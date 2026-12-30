@@ -558,7 +558,18 @@ def test_warnungen():
     codes = [p["code"] for p in geometry_check.check_geometry(g)["warnings"]]
     assert "compact_high_near_plate" in codes
     g["gcode_override"] = {"grab": "G1 X1"}
-    assert [w["code"] for w in cal.warnings(g)] == ["own_gcode"]
+    assert [w["code"] for w in cal.warnings(g)] == ["own_gcode", "lift_not_taught"]
+
+
+def test_ohne_eingemessenes_anheben_gibt_es_einen_hinweis():
+    """In der Simulation holte der Arm nichts, weil das Regal 0,5 mm zu tief eingemessen war."""
+    g = taught()
+    assert [w["code"] for w in cal.warnings(g)] == ["lift_not_taught"]
+    g["calibrated"]["path:grab_lift"] = {"at": "x"}
+    assert cal.warnings(g) == []
+    g["calibrated"].pop("path:grab_lift")
+    g["compact_path"]["on"] = False              # „Klassisch“ hebt immer an
+    assert cal.warnings(g) == []
 
 
 @pytest.mark.parametrize("path", [{"store_high": float("inf")}, {"store_high": "x"}, {"store_high": -5}, [], "x"])

@@ -6,7 +6,7 @@ import { racksOf, slotForRow } from './rackUtils'
 const ACTIVE = ['running', 'printing', 'sending']
 const MERGED = new Set(['free', 'plate'])          // gleiche Nachbarn werden ein Block
 
-const bare = (name) => String(name ?? '').replace(/\.[^.]+$/, '')
+const bare = (name) => String(name ?? '').replace(/(\.gcode)?\.[^.]+$/i, '')
 
 /** Was liegt in diesem Fach? → {kind, base, name, no}. `base` = Fach, in dem die Platte liegt. */
 function stateOf(key, ctx) {

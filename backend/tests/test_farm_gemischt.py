@@ -309,3 +309,9 @@ def test_sicherung_bringt_die_bauart_mit(farm):
     alt = {k: v for k, v in rack_store.default_data(3, 6).items() if k != "magazine_counts"}
     assert profiles._apply_rack_config(alt, from_backup=True) is True
     assert not rack_logic.is_mixed(rack_store.load()) and rack_store.load()["magazine_counts"] == [2, 0, 0]
+
+
+def test_drucker_uebersicht_nennt_nur_regale_die_dastehen(farm):
+    original(farm)
+    assert ruf("PUT", "/racks", json={"racks": {"2": {"content": "none"}, "3": KOMPAKT}}).status_code == 200
+    assert [p["racks"] for p in af._printer_pool()] == [[1, 3]]

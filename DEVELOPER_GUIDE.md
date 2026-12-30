@@ -41,6 +41,9 @@ backend/                 FastAPI (Python 3.11), SQLite + JSON-Dateien unter db/
     print_file.py        .3mf/.gcode lesen (Platten, Höhe, Filament, AMS-Zuordnung)
     ams_match.py         AMS-Abgleich (Material + Farbe)
     rack_store.py        Regal-Datei mit Sperre
+    rack_logic.py        Belegung, Plattenquelle, Ablagefach; Bauart und Inhalt je Regal
+    rack_setup.py        Umbau: Regale je Bauart neu berechnen (auch gemischt)
+    forecast.py          Vorhersage: welcher Auftrag kommt in welches Fach (nur lesen)
     mcp_tools.py         Werkzeuge für KI-Programme (rufen die eigenen Endpunkte auf)
     mcp_access.py        Betriebsart und Schlüssel (nur als Hash gespeichert)
     bed_check.py         Druckbett-Prüfung: Fahrt berechnen, Druckhöhe, Referenzbild, Protokoll
@@ -289,6 +292,9 @@ oder Zusagen bricht**, nicht die Menge an Code:
 | `test_geometry_revision.py` | Geometrie nur auf den gelesenen Stand speichern (If-Match, 409/428), Positionsfeld ohne Zahl 422 |
 | `test_device_ids.py`     | Gelöschtes Gerät hinterlässt nichts, IDs werden nie wiederverwendet, Backup ordnet Drucker-Positionen neu zu |
 | `test_rack_config_guard.py` | Regal-Eingaben löschen keine belegten Fächer, kein Magazin-Fach als Ablage, Sollzahl setzt den Bestand nicht zurück |
+| `test_regal_golden.py` / `test_regal_gemischt.py` | Einheitliche Anlagen rechnen genau wie vor der Mischung; gemischt gelten Bauart, Abstand und Inhalt je Regal |
+| `test_farm_gemischt.py`  | Ganzer Farm-Zyklus mit Original- und Kompakt-Regal, Umbau nur bei ruhender Farm |
+| `test_forecast.py`       | Vorhersage nennt dasselbe Fach und dieselbe Plattenquelle, die die Farm danach wählt |
 | `test_echtes_fach.py`    | Höhe nie geraten, nur echte Fächer (nie „1-0“, nie Magazin), keine geratene Plattenquelle, eindeutige Job-IDs |
 | `test_broken_files.py`   | Kaputte Datendatei: nichts wird überschrieben, Start verweigert, Meldung und bewusstes Zurücksetzen |
 | `test_parallel_gruppe.py` | ∥-Gruppen in Reihenfolge mit Abbruch, Hänger nie optional, ⏱ nur für Ungefährliches (gleiche Regel wie der Editor), Startprüfung der Sequenz |
