@@ -9,7 +9,6 @@ Nur Anzeige: Kein Fehler hier darf die Farm aufhalten, deshalb fängt jeder Aufr
 import asyncio
 import functools
 import logging
-import math
 import time
 from contextlib import contextmanager
 
@@ -159,20 +158,22 @@ def abort() -> None:
 
 
 def _number(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0
+    # Obergrenze statt isfinite: eine 400-stellige Zahl ließe sich nicht einmal prüfen.
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1e12
 
 
 def _valid(record) -> bool:
     return (isinstance(record, dict) and _number(record.get("total_s")) and _number(record.get("wait_s"))
             and isinstance(record.get("steps"), list)
             and all(isinstance(s, dict) and isinstance(s.get("type"), str) and isinstance(s.get("label"), str)
+                    and isinstance(s.get("value", ""), str)
                     and all(_number(s.get(k)) for k in ("start_s", "seconds", "wait_s"))
                     for s in record["steps"]))
 
 
 def _read() -> tuple:
     """(abgeschlossene Wechsel, letzter Wechsel). Eine defekte Datei gilt als leer."""
-    data = storage.read_json(PATH, {})
+    data = storage.finite(storage.read_json(PATH, {}))   # NaN ließe sich nicht verschicken
     data = data if isinstance(data, dict) else {}
     changes = data.get("changes")
     changes = [c for c in changes if _valid(c)] if isinstance(changes, list) else []

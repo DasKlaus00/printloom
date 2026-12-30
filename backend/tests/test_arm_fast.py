@@ -501,12 +501,13 @@ def test_antwort_einer_frueheren_fahrt_loescht_den_neueren_merker_nicht(geraet):
 @pytest.fixture
 def lage(geraet, monkeypatch):
     """Sicher leerer Arm; das Gerät in Moonrakers Antwortform."""
-    z = SimpleNamespace(tempo=0.0, m400=200, gesendet=[], dabei=None)
+    z = SimpleNamespace(tempo=0.0, m400=200, gesendet=[], dabei=None, konfig=400.0)
 
     async def objects(klipper, query):
         if z.dabei:
             z.dabei()
-        return {"toolhead": {"homed_axes": "xyz", "position": [293.0, 100.0, 70.0, 0.0], "max_accel": 400.0},
+        return {"configfile": {"settings": {"printer": {"max_accel": z.konfig}}},
+                "toolhead": {"homed_axes": "xyz", "position": [293.0, 100.0, 70.0, 0.0], "max_accel": 400.0},
                 "motion_report": {"live_position": [293.0, 100.0, 70.0, 0.0], "live_velocity": z.tempo,
                                   "live_extruder_velocity": 0.0}}
 
@@ -658,7 +659,8 @@ def test_bei_tempo_wird_genau_einmal_nachgelesen(lage, monkeypatch, tempi, erwar
     async def objects(klipper, query):
         if query == "motion_report":
             return {"motion_report": {"live_velocity": rest.pop(0)}}
-        return {"toolhead": {"homed_axes": "xyz", "position": [293.0, 100.0, 70.0, 0.0], "max_accel": 400.0}}
+        return {"configfile": {"settings": {"printer": {"max_accel": 400.0}}},
+                "toolhead": {"homed_axes": "xyz", "position": [293.0, 100.0, 70.0, 0.0], "max_accel": 400.0}}
 
     monkeypatch.setattr(control, "_arm_objects", objects)
     assert (_arm() is not None) is erwartet
@@ -670,7 +672,8 @@ def test_bei_tempo_wird_genau_einmal_nachgelesen(lage, monkeypatch, tempi, erwar
 URL = "http://127.0.0.1:1/printer/gcode/script"
 
 
-@pytest.mark.parametrize("inhalt", ["{kaputt", "{}", '{"old": 0}', '{"old": "x"}', "[1]"])
+@pytest.mark.parametrize("inhalt", ["{kaputt", "{}", '{"old": 0}', '{"old": "x"}', "[1]", "",
+                                    '{"old": 1', '{"old": null, "nr": "x"}', '{"old": 1' + "0" * 400 + "}"])
 def test_unlesbarer_merker_meldet_den_ausweg_und_bleibt(geraet, inhalt):
     Path(arm_accel.PATH).write_text(inhalt, "utf-8")
     with pytest.raises(arm_accel.BrokenNote, match="Fortsetzen"):
@@ -747,6 +750,7 @@ def test_fortsetzen_loescht_den_merker_nur_nach_bestaetigtem_neustart(monkeypatc
     async def objects(klipper, query):
         return {"toolhead": {"max_accel": wert}, "configfile": {"settings": {"printer": {"max_accel": 100.0}}}}
 
+
     monkeypatch.setattr(MoonrakerAPI, "__init__", lambda self, d: None)
     monkeypatch.setattr(MoonrakerAPI, "firmware_restart", restart)
     monkeypatch.setattr(control, "_moonraker_get", get)
@@ -765,3 +769,84 @@ def test_trockenlauf_sagt_wenn_gefahren_anders_werden_kann(monkeypatch, fast, ge
     monkeypatch.setattr(af, "_load_farm_geometry", lambda: m.merge_defaults(magnet(**fast)))
     out = asyncio.run(af.dry_run({"which": "both"}))
     assert any(w["code"] == "fast_path" for w in out["warnings"]) is gewarnt
+
+
+@pytest.mark.parametrize("konfig,erwartet", [(100.0, 100.0), (500.0, 400.0), (None, None)])
+def test_alter_wert_nie_ueber_der_klipper_konfiguration(lage, konfig, erwartet):
+    """Fehlt der Merker, während noch 400 anliegen, darf 400 nicht als alter Wert gelten."""
+    lage.konfig = konfig
+    assert _arm()["accel"] == erwartet
+
+
+# ── Gemischte Regale (Zufallstest B-1, B-1b) ────────────────────────────────
+
+GEMISCHT = {"num_racks": 2, "slots_per_rack": 6, "magazine_slot": 7, "rack_type": "standard",
+            "rack_overrides": {"2": {"rack_type": "compact", "slots_per_rack": 20, "magazine_slot": 0}}}
+
+
+def _gemischt(**fast):
+    g = m.merge_defaults(magnet(**fast))
+    g["rack_geo"] = {**g["rack_geo"], "2": {**g["rack_geo"]["2"], "first_z": 345, "slot_gap": -14}}
+    return m.apply_rack_config(g, GEMISCHT)
+
+
+@pytest.mark.parametrize("fast", [{"fetch": True}, {"accel": True, "accel_value": 400}])
+@pytest.mark.parametrize("rack", [1, 2])
+def test_holen_bei_gemischten_regalen(fast, rack):
+    g = _gemischt(**fast)
+    assert "G1 " in m.build_op(g, "grab", rack=rack, slot=2, empty_arm={**ARM, "y": 100.0})
+
+
+@pytest.mark.parametrize("rack", [1, 2])
+def test_fach_anfahren_bei_gemischten_regalen(rack):
+    assert "G1 Y100 " in m.build_op(_gemischt(), "approach", rack=rack, slot=2, empty_y=100.0)
+
+
+def test_bei_gemischten_regalen_zaehlt_das_vorderste_fach_aller_regale():
+    g = _gemischt(fetch=True)
+    g["rack_geo"]["2"]["y_engage"] = 200                  # Regal 2 steht weiter vorn
+    halt = m.slot_position(g, 2, 1)[1] - m._magnet_y(g)[1]
+    out = m.build_op(g, "grab", rack=1, slot=2, check=False, empty_arm=ARM).split("\n")
+    assert next(ln for ln in moves(out) if " Z" in ln).split()[2] == f"Y{m._n(halt)}"
+
+
+# ── Wartezeit der Bettfahrt (B-5) ───────────────────────────────────────────
+
+@pytest.mark.parametrize("feed,sekunden", [(3000, 8.12), (600, 28.6), (300, 54.2), (60, 259.0)])
+def test_bettfahrt_wartet_so_lange_wie_sie_dauert(monkeypatch, feed, sekunden):
+    gewartet, echt = [], asyncio.sleep
+
+    async def schlaf(s):
+        gewartet.append(s)
+        await echt(0)
+
+    async def nichts(*a, **k):
+        return None
+
+    monkeypatch.setattr(asyncio, "sleep", schlaf)
+    monkeypatch.setattr(af, "_bed_move_gate", nichts)
+    monkeypatch.setattr(af, "_assert_may_command_printer", lambda w: None)
+    monkeypatch.setattr(af.printer_link, "send_gcode", lambda d, g: True)
+    monkeypatch.setitem(af._farm, "stopping", False)
+    monkeypatch.setitem(af._farm, "paused", False)
+    asyncio.run(af._exec_step({"type": "bambu_move", "z": 200, "feed": feed}, {"id": 1, "slot": "1-1"},
+                              SimpleNamespace(id=2), False, 1, 0, []))
+    assert sekunden <= sum(s for s in gewartet if s == 0.5) < sekunden + 0.6
+
+
+# ── Defekte Schrittdauer (B-6) ──────────────────────────────────────────────
+
+@pytest.mark.parametrize("feld,wert", [("value", []), ("value", {}), ("seconds", 10**400),
+                                       ("seconds", float("nan")), ("extra", float("nan"))])
+def test_defekte_schrittdauer_bricht_nichts(feld, wert):
+    from app.services import step_times
+    s = {"type": "app_op", "value": "eject", "label": "A", "start_s": 0, "seconds": 5, "wait_s": 0, feld: wert}
+    record = {"total_s": 5, "wait_s": 0, "complete": True, "steps": [s]}
+    Path(step_times.PATH).parent.mkdir(parents=True, exist_ok=True)
+    Path(step_times.PATH).write_text(json.dumps({"changes": [record], "last": record}), "utf-8")
+    try:
+        json.dumps(step_times.summary(), allow_nan=False)
+        step_times._save({**record, "steps": []})
+        assert json.loads(Path(step_times.PATH).read_text("utf-8"))["last"]["steps"] == []
+    finally:
+        Path(step_times.PATH).unlink(missing_ok=True)

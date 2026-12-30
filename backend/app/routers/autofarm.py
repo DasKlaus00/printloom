@@ -4750,7 +4750,7 @@ async def _door_gate(op: Optional[str], geom: dict) -> None:
         await _gripper_gate("Tür öffnen" if op == "open_door" else "Tür schließen")
 
 
-async def _standing_toolhead() -> Optional[dict]:
+async def _standing_toolhead(with_config: bool = False) -> Optional[dict]:
     """Klippers `toolhead` des OTTOeject, aber nur wenn der Arm SICHER steht (kein Script
     mehr unterwegs, siehe control._arm_still) und währenddessen keine Handfahrt dazukam.
     Sonst None = unbekannt."""
@@ -4764,6 +4764,8 @@ async def _standing_toolhead() -> Optional[dict]:
         if not await control._arm_still(klipper):
             return None
         th = await control._toolhead(klipper)
+        if with_config:
+            th = {**th, "configured_accel": await control._configured_accel(klipper)}
         return th if hand_moves() == moves else None
     except HTTPException as e:
         logger.info(f"Arm position not readable, measured path: {e.detail}")
@@ -4784,7 +4786,15 @@ async def _empty_arm(op: Optional[str], geom: dict) -> Optional[dict]:
     # Bei offenem Merker liest sich die erhöhte Beschleunigung wie der alte Wert. Vorher UND
     # nachher fragen: Er kann während des Lesens entstehen oder verschwinden.
     raised = arm_accel.pending()
-    arm = _motion.arm_from_toolhead(await _standing_toolhead() or {})
+    f = _motion.clean_fast(geom.get("fast"))
+    boost = f["accel"] and f["accel_value"] is not None
+    th = await _standing_toolhead(with_config=boost) or {}
+    arm = _motion.arm_from_toolhead(th)
+    if arm and boost:
+        # Liegt noch eine Erhöhung an und fehlt ihr Merker, gälte sie sonst als alter Wert:
+        # Zurückgesetzt wird nie höher als auf den Wert aus Klippers Konfiguration.
+        limit = th.get("configured_accel")
+        arm["accel"] = min(arm["accel"], limit) if arm["accel"] and limit else None
     if arm is None or not clear():
         return None
     if raised or arm_accel.pending():
@@ -5324,8 +5334,10 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
         if not ok:
             raise RuntimeError("Z-Bewegung (G-Code) fehlgeschlagen")
         _farm["_bed_off"] = False
-        # Settle = worst-case Z travel / feed + buffer (capped). z.B. F3000 → ~8s.
-        wait_s = min(30.0, max(5.0, 256.0 / max(1.0, feed / 60.0) + 3.0))
+        # Wo das Bett steht, ist unbekannt: ganzer Weg durch den Vorschub plus Puffer, z. B.
+        # F3000 → ~8 s. Nach oben nicht gekappt: Bei F300 dauert die Fahrt fast eine Minute,
+        # und danach greift der Arm in den Drucker. Stopp und Notaus brechen das Warten ab.
+        wait_s = max(5.0, max(256.0, abs(z)) / max(1.0, feed / 60.0) + 3.0)
         _log(f"… Z{z}: G-Code gesendet, warte {wait_s:.0f}s bis Position erreicht…", en=f"… Z{z}: G-code sent, waiting {wait_s:.0f}s until the position is reached…")
         waited = 0.0
         while waited < wait_s and not _farm["stopping"]:

@@ -326,7 +326,8 @@ def for_rack(g: dict, rack: int) -> dict:
     own = g["rack_cfg"].get(str(int(rack)))
     if own is None:
         raise ValueError(f"Regal {rack} gibt es nicht")
-    return {**{k: v for k, v in g.items() if k != "rack_cfg"}, **own, "_rack": int(rack)}
+    # `_whole`: Wege quer durch die Anlage (_approach, travel_y) brauchen alle Regale.
+    return {**{k: v for k, v in g.items() if k != "rack_cfg"}, **own, "_rack": int(rack), "_whole": g}
 
 
 def is_mixed(g: dict) -> bool:
@@ -991,13 +992,14 @@ def _approach(g: dict, x: float, z: float, arm=None) -> list[tuple[dict, int, bo
          Arm vor Regal und Drucker frei."""
     y_travel, y_clear, _ = _magnet_y(g)
     old = [({"x": x, "y": y_travel}, 4000, False), ({"z": z}, 1000, False)]
+    whole = g.get("_whole", g)            # g kann die Sicht auf EIN Regal sein
     if arm is None or gripper_motion(g) != "magnet" \
-            or any(not p.get("enclosed") for p in printer_list(g)):
+            or any(not p.get("enclosed") for p in printer_list(whole)):
         return old
     free = max(0.0, min([y_travel, EMPTY_TRAVEL_Y_MM]
-                        + [slot_position(g, r, 1)[1] - y_clear for r in real_racks(g)]))
-    at_door = beside_door(g, arm["x"])
-    at_printer = beside_door(g, arm["x"], with_doorless=True)
+                        + [slot_position(whole, r, 1)[1] - y_clear for r in real_racks(whole)]))
+    at_door = beside_door(whole, arm["x"])
+    at_printer = beside_door(whole, arm["x"], with_doorless=True)
     if not clean_fast(g.get("fast"))["fetch"]:
         # Gemessener Weg. Frei ist er nur, wenn er vor Regal und Drucker beginnt und endet.
         old[0] = (old[0][0], 4000, not at_printer and arm["y"] <= free and y_travel <= free)
@@ -1005,12 +1007,12 @@ def _approach(g: dict, x: float, z: float, arm=None) -> list[tuple[dict, int, bo
     back, clear_x = free, None
     if at_printer:
         front = min(float(p["eject"]["y"]) - MAGNET_EJECT_APPROACH_Y_MM
-                    for p in printer_list(g) if p.get("enclosed"))
+                    for p in printer_list(whole) if p.get("enclosed"))
         if front < 0:
             return old
         back = min(free, front)
     if at_door:
-        door = _door_clear(g)
+        door = _door_clear(whole)
         if door is None:
             return old
         back = min(back, door[0])
@@ -1639,7 +1641,9 @@ def travel_y(g: dict, empty_y=None, front: float = EMPTY_TRAVEL_Y_MM) -> float:
     if any(not p.get("enclosed") for p in printer_list(g)):
         return back                      # vor einem offenen Drucker kann das Bett weit vorn stehen
     y_travel, y_clear, _ = _magnet_y(g)
-    halt = min((slot_position(g, r, 1)[1] - y_clear for r in real_racks(g)), default=EMPTY_TRAVEL_Y_MM)
+    whole = g.get("_whole", g)
+    halt = min((slot_position(whole, r, 1)[1] - y_clear for r in real_racks(whole)),
+               default=EMPTY_TRAVEL_Y_MM)
     return max(0.0, min(float(empty_y), front, EMPTY_TRAVEL_Y_MM, y_travel, halt))
 
 

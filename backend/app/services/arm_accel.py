@@ -118,10 +118,11 @@ async def restore(url: str) -> None:
         old = float(note["old"])
         if not (math.isfinite(old) and old > 0):
             raise ValueError(f"old={old}")
-    except (storage.BrokenFile, KeyError, TypeError, ValueError) as e:
+    except (storage.BrokenFile, KeyError, TypeError, ValueError, OverflowError) as e:
         logger.warning(f"OTTOeject acceleration note unreadable: {e}")
         raise BrokenNote() from e
     new = note.get("new")               # Merker ohne das Feld: unbekannt
+    new = new if isinstance(new, (int, float)) else None
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
             current = await _current_accel(client, url)

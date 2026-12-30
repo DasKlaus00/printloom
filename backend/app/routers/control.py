@@ -670,6 +670,17 @@ async def emergency_stop(db: Session = Depends(get_db)):
     }
 
 
+async def _configured_accel(klipper: Device) -> Optional[float]:
+    """max_accel aus Klippers Konfiguration. None = nicht lesbar."""
+    try:
+        cfg = (await _arm_objects(klipper, "configfile"))["configfile"]["settings"]["printer"]
+        v = float(cfg["max_accel"])
+        return v if math.isfinite(v) and v > 0 else None
+    except (HTTPException, KeyError, TypeError, ValueError) as e:
+        logger.info(f"Configured acceleration not readable: {e}")
+        return None
+
+
 _RESTART_WAIT_S = 30.0
 _RESTART_POLL_S = 1.0
 
@@ -680,9 +691,8 @@ async def _restarted_with_config(klipper: Device) -> bool:
         try:
             info = (await _moonraker_get(klipper, "/printer/info")).json()["result"]
             if info["state"] == "ready":
-                objects = await _arm_objects(klipper, "toolhead&configfile")
-                configured = float(objects["configfile"]["settings"]["printer"]["max_accel"])
-                if float(objects["toolhead"]["max_accel"]) == configured:
+                configured = await _configured_accel(klipper)
+                if configured is not None and float((await _toolhead(klipper))["max_accel"]) == configured:
                     return True
         except (HTTPException, AttributeError, KeyError, TypeError, ValueError) as e:
             logger.info(f"Klipper not ready after restart yet: {e}")
