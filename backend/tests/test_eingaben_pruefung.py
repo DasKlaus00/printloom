@@ -9,6 +9,7 @@ pytest.importorskip("fastapi")
 
 from fastapi import HTTPException  # noqa: E402
 
+from height_mock import masse  # noqa: E402
 from app.db import database  # noqa: E402
 from app.routers import autofarm as af  # noqa: E402
 from app.routers import rack_manager as rm  # noqa: E402
@@ -151,7 +152,7 @@ def datei(tmp_path, monkeypatch):
     monkeypatch.setattr(af, "SessionLocal", DB)
     monkeypatch.setattr(database, "SessionLocal", DB)
     monkeypatch.setattr(af, "_assert_fits_farm_printer", passt)
-    monkeypatch.setattr(af, "_job_height", hoehe)
+    monkeypatch.setattr(af, "_measure_job", masse(hoehe))
 
 
 def _einreihen(plate):

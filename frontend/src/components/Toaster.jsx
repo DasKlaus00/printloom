@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { TOAST_EVENT, toastDuration } from '../services/toast'
+import { tr } from '../services/i18n'
 
 /* Globaler Toast-Stapel. Hört auf window 'printloom:toast' (services/toast.js →
    pushToast). Seit v1.1.71: liegt über Dialogen (z-toast), Fehler bleiben länger
@@ -36,18 +37,20 @@ export default function Toaster() {
   const tone = {
     success: 'bg-emerald-950 border-emerald-800 text-emerald-200',
     error:   'bg-red-950 border-red-800 text-red-200',
+    warn:    'bg-amber-950 border-amber-800 text-amber-200',
     info:    'bg-paper border-surface-600 text-surface-200',
   }
   return (
     <div role="status" aria-live="polite"
       className="fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] left-3 right-3 sm:left-auto sm:bottom-[calc(1.25rem+env(safe-area-inset-bottom))] sm:right-5 sm:max-w-sm z-toast flex flex-col gap-2 pointer-events-none">
       {toasts.map(t => (
-        <div key={t.id} role={t.kind === 'error' ? 'alert' : undefined}
+        <div key={t.id} role={t.kind === 'error' || t.kind === 'warn' ? 'alert' : undefined}
           onClick={() => remove(t.id)}
           className={`pointer-events-auto flex items-center gap-2 px-4 py-2.5 rounded text-sm border shadow-lg cursor-pointer animate-[fadeIn_.15s_ease-out] ${tone[t.kind] ?? tone.info}`}>
           {t.icon ? <span className="text-base leading-none" aria-hidden="true">{t.icon}</span>
             : t.kind === 'success' && <span className="pulse-once text-base leading-none" aria-hidden="true">✓</span>}
           <span className="flex-1 min-w-0 break-words">{t.message}</span>
+          <button type="button" className="btn-icon shrink-0 -my-1.5 -mr-2" aria-label={tr('Schließen')}>✕</button>
         </div>
       ))}
     </div>

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react'
 import PageHeader from '../components/PageHeader'
 import { apiError, apiDetail } from '../services/apiError'
 import { DEFAULT_SEQ_NEW, DEFAULT_SEQ_NEXT } from '../services/sequenceData'
-import { doorClosedAtEject, prepAllowed } from '../services/sequenceRules'
+import { bedHomedUnderPrint, doorClosedAtEject, prepAllowed } from '../services/sequenceRules'
 import { autofarmService, controlService } from '../services/api'
 import { useLanguage, tr as translate, currentLang, trProblem } from '../services/i18n'
 import { decideSequenceLoad, validateImportedSequences } from '../services/sequenceLoad'
@@ -101,7 +101,7 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
       {isDragOver && <div className="h-0.5 bg-blue-500 rounded-full mx-1 mb-1" />}
       {/* Handover marker: where First Start hands over into the cycle (job 1) */}
       {handover && (
-        <div className="flex items-center gap-1.5 px-1 pb-1 text-[10px] font-mono text-emerald-500/90 select-none"
+        <div className="flex items-center gap-1.5 px-1 pb-1 text-[11px] font-mono text-emerald-500/90 select-none"
           title={tr('First Start hat die Platte schon geholt und wartet vor dem Drucker (Tür offen). Beim 1. Job überspringt der Zyklus deshalb alles bis einschließlich diesem Griff und macht direkt danach weiter. Ab Job 2 läuft der Zyklus komplett — der Griff ist KEINE Dopplung.')}>
           <span className="flex-1 border-t border-dashed border-emerald-800/60" />
           <span>⇢ {tr('Job 1 überspringt alles bis inkl. diesem Griff (First Start übergibt) — ab Job 2 läuft der Zyklus komplett')}</span>
@@ -130,44 +130,44 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
 
           {/* Disabled badge */}
           {isDisabled && (
-            <span className="text-[10px] font-mono text-surface-600 border border-surface-700/60 px-1 rounded shrink-0 select-none">OFF</span>
+            <span className="text-[11px] font-mono text-surface-600 border border-surface-700/60 px-1 rounded shrink-0 select-none">OFF</span>
           )}
 
           {/* Inline preview */}
           {step.type === 'delay' && (
-            <span className="text-[10px] text-surface-500 font-mono shrink-0">{step.seconds}s</span>
+            <span className="text-[11px] text-surface-500 font-mono shrink-0">{step.seconds}s</span>
           )}
           {step.type === 'wait_bambu_idle' && (
-            <span className="text-[10px] text-surface-500 font-mono shrink-0">max {step.seconds || 120}s</span>
+            <span className="text-[11px] text-surface-500 font-mono shrink-0">max {step.seconds || 120}s</span>
           )}
           {!open && (step.type === 'macro' || step.type === 'gcode') && step.value && (
-            <span className="hidden sm:inline text-[10px] text-surface-700 font-mono truncate max-w-[110px] shrink-0">
+            <span className="hidden sm:inline text-[11px] text-surface-700 font-mono truncate max-w-[110px] shrink-0">
               {step.value.replace(/\n/g, ' · ')}
             </span>
           )}
           {!open && step.type === 'app_op' && step.value && (
-            <span className="hidden sm:inline text-[10px] text-fuchsia-400 font-mono truncate max-w-[130px] shrink-0">
+            <span className="hidden sm:inline text-[11px] text-fuchsia-400 font-mono truncate max-w-[130px] shrink-0">
               {appOpLabel(appOps, step.value)}
             </span>
           )}
           {step.type === 'send_file_fixed' && step.value && (
-            <span className="text-[10px] text-surface-500 font-mono shrink-0">ID {step.value}</span>
+            <span className="text-[11px] text-surface-500 font-mono shrink-0">ID {step.value}</span>
           )}
 
           {/* Parallel badge */}
           {step.parallel && (
-            <span className="text-[10px] font-mono text-blue-400 border border-blue-800/60 px-1 rounded shrink-0 select-none">∥</span>
+            <span className="text-[11px] font-mono text-blue-400 border border-blue-800/60 px-1 rounded shrink-0 select-none">∥</span>
           )}
 
           {/* ⏱-Abzeichen nur, wo Vorziehen erlaubt ist (services/sequenceRules) */}
           {step.prep && prepAllowed(step) && (
-            <span className="text-[10px] font-mono text-blue-400 border border-blue-800/60 px-1 rounded shrink-0 select-none"
+            <span className="text-[11px] font-mono text-blue-400 border border-blue-800/60 px-1 rounded shrink-0 select-none"
               title={tr('Wird ~1 Min vor Druckende vorgezogen')}><Icon name="clock" size={11} /></span>
           )}
 
           {/* Homing runs in the background (nowait) badge */}
           {step.type === 'send_homing_file' && !!step.nowait && (
-            <span className="text-[10px] font-mono text-indigo-400 border border-indigo-800/60 px-1 rounded shrink-0 select-none"
+            <span className="text-[11px] font-mono text-indigo-400 border border-indigo-800/60 px-1 rounded shrink-0 select-none"
               title={tr('Wartet nicht — Drucker homet im Hintergrund („Auf Z200 warten" holt das Ergebnis ab)')}><Icon name="forward" size={11} /></span>
           )}
 
@@ -227,8 +227,8 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
                 hint={tr('„{0}“ wird gelöscht.', step.label)}>× {tr('Löschen')}</HoldButton>
             </div>
             <div>
-              <label className="text-[10px] text-surface-600 block mb-0.5">{tr('Bezeichnung')}</label>
-              <input
+              <label className="text-[11px] text-surface-600 block mb-0.5">{tr('Bezeichnung')}</label>
+              <input aria-label={tr('Bezeichnung')}
                 type="text"
                 value={step.label}
                 onChange={e => onChange(step.id, { label: e.target.value })}
@@ -238,10 +238,10 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
 
             {step.type === 'send_homing_file' && (
               <div className="space-y-1 py-1">
-                <p className="text-[10px] text-indigo-600 font-mono">
+                <p className="text-[11px] text-indigo-600 font-mono">
                   {tr('Sendet G28 + schnelles Z200 (F3000) als Mini-Druck — die Datei wird automatisch frisch erzeugt.')}
                 </p>
-                <label className="flex items-center gap-1.5 text-[10px] text-surface-500 cursor-pointer">
+                <label className="flex items-center gap-1.5 text-[11px] text-surface-500 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={!!step.nowait}
@@ -254,27 +254,27 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
 
             {step.type === 'wait_cool' && (
               <div className="space-y-2">
-                <p className="text-[10px] text-sky-600/90 leading-relaxed">
+                <p className="text-[11px] text-sky-600/90 leading-relaxed">
                   {tr('Wartet, bis die Druckplatte abgekühlt ist. Der Magnet-Greifer hält eine warme Platte nicht — der Arm führe los, die Platte bliebe im Drucker liegen und er käme leer zurück, ohne dass es auffällt. Gehört VOR den Auswurf.')}
                 </p>
                 <div className="flex flex-wrap items-end gap-3">
                   <div>
-                    <label className="text-[10px] text-surface-600 block mb-0.5">{tr('Zieltemperatur (°C)')}</label>
-                    <input
+                    <label className="text-[11px] text-surface-600 block mb-0.5">{tr('Zieltemperatur (°C)')}</label>
+                    <input aria-label={tr('Zieltemperatur (°C)')}
                       type="number" min="0" max="120" value={step.value ?? ''}
                       onChange={e => onChange(step.id, { value: e.target.value })}
                       placeholder="30" className="w-24 text-xs font-mono"
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] text-surface-600 block mb-0.5">{tr('Zeitlimit (s)')}</label>
-                    <input
+                    <label className="text-[11px] text-surface-600 block mb-0.5">{tr('Zeitlimit (s)')}</label>
+                    <input aria-label={tr('Zeitlimit (s)')}
                       type="number" min="0" value={step.seconds ?? ''}
                       onChange={e => onChange(step.id, { seconds: e.target.value })}
                       placeholder="1800" className="w-24 text-xs font-mono"
                     />
                   </div>
-                  <p className="text-[10px] text-surface-700 flex-1 min-w-[12rem] leading-relaxed">
+                  <p className="text-[11px] text-surface-700 flex-1 min-w-[12rem] leading-relaxed">
                     {tr('Leer = Vorgabe (30 °C / 30 min). Läuft das Zeitlimit ab, geht es TROTZDEM weiter — ein Zyklus, der ewig steht, wäre schlimmer. Im Verlauf steht dann, mit welcher Temperatur.')}
                   </p>
                 </div>
@@ -282,7 +282,7 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
             )}
 
             {step.type === 'wait_homing' && (
-              <p className="text-[10px] text-indigo-600 font-mono py-1">
+              <p className="text-[11px] text-indigo-600 font-mono py-1">
                 {tr('Wartet, bis der im Hintergrund gestartete Homing-Druck fertig ist (Bett wirklich auf Z200) — gehört ans Ende des First Start, wenn beim Homing-Schritt „Nicht warten" aktiv ist.')}
               </p>
             )}
@@ -290,18 +290,18 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
             {step.type === 'send_file_fixed' && (
               <div className="space-y-2">
                 <div>
-                  <label className="text-[10px] text-surface-600 block mb-0.5">
+                  <label className="text-[11px] text-surface-600 block mb-0.5">
                     {tr('Datei-ID')}
                     <span className="text-surface-700 ml-1">{tr('· Dateiliste → ID der hochgeladenen Homing-.3mf')}</span>
                   </label>
-                  <input
+                  <input aria-label={tr('Datei-ID')}
                     type="number" min="1" value={step.value || ''}
                     onChange={e => onChange(step.id, { value: e.target.value })}
                     placeholder={tr('z.B. 3')}
                     className="w-32 text-xs font-mono"
                   />
                 </div>
-                <p className="text-[10px] text-indigo-400 font-mono">
+                <p className="text-[11px] text-indigo-400 font-mono">
                   {tr('Sendet diese Datei als echten Druckjob → Bambu meldet FINISH wenn fertig. Danach wait_print für zuverlässige Z200-Erkennung.')}
                 </p>
               </div>
@@ -309,7 +309,7 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
 
             {(step.type === 'macro' || step.type === 'gcode' || step.type === 'klipper_gcode') && (
               <div>
-                <label className="text-[10px] text-surface-600 block mb-0.5">
+                <label className="text-[11px] text-surface-600 block mb-0.5">
                   {step.type === 'macro' ? tr('Makro-Name') : step.type === 'klipper_gcode' ? tr('GCode (an OTTOeject)') : tr('G-Code (an Bambu)')}
                   {step.type === 'macro' && (
                     <span className="text-surface-700 ml-1">· {'{rack}'}/{'{slot}'} = {tr('Ziel')} · {'{stack_rack}'}/{'{stack_slot}'} = {tr('Vorrat')}</span>
@@ -318,7 +318,7 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
                     <span className="text-surface-400 ml-1">{tr('· blockiert bis Position erreicht — kein Delay nötig')}</span>
                   )}
                 </label>
-                <textarea
+                <textarea aria-label="G-code"
                   value={step.value}
                   onChange={e => onChange(step.id, { value: e.target.value })}
                   rows={step.value.includes('\n') ? 3 : 1}
@@ -334,11 +334,11 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
 
             {step.type === 'app_op' && (
               <div>
-                <label className="text-[10px] text-surface-600 block mb-0.5">
+                <label className="text-[11px] text-surface-600 block mb-0.5">
                   {tr('Printloom-Operation')}
                   <span className="text-surface-700 ml-1">{tr('· immer als Printloom-G-code (Drucker-Tab)')}</span>
                 </label>
-                <select
+                <select aria-label={tr('Printloom-Operation')}
                   value={step.value || ''}
                   onChange={e => onChange(step.id, { value: e.target.value })}
                   className="w-full text-xs font-mono"
@@ -347,7 +347,7 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
                     <option key={o.key} value={o.key}>{opLabel(o)} — {o.key}</option>
                   ))}
                 </select>
-                <p className="text-[10px] text-fuchsia-400 font-mono mt-1">
+                <p className="text-[11px] text-fuchsia-400 font-mono mt-1">
                   {tr('Nutzt Position & Geschwindigkeit aus dem Drucker-Tab. Bei „Platte holen/ablegen" liefert die Farm Regal/Fach automatisch.')}
                 </p>
               </div>
@@ -355,9 +355,9 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
 
             {step.type === 'delay' && (
               <div>
-                <label className="text-[10px] text-surface-600 block mb-0.5">{tr('Wartezeit')}</label>
+                <label className="text-[11px] text-surface-600 block mb-0.5">{tr('Wartezeit')}</label>
                 <div className="flex items-center gap-2">
-                  <input
+                  <input aria-label={tr('Wartezeit')}
                     type="number" min="0" max="600" value={step.seconds}
                     onChange={e => onChange(step.id, { seconds: Math.max(0, Number(e.target.value)) })}
                     className="w-24 text-xs font-mono"
@@ -371,23 +371,23 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
               <div className="space-y-2">
                 <div className="flex items-center gap-3">
                   <div>
-                    <label className="text-[10px] text-surface-600 block mb-0.5">{tr('Z-Höhe (mm)')}</label>
-                    <input
+                    <label className="text-[11px] text-surface-600 block mb-0.5">{tr('Z-Höhe (mm)')}</label>
+                    <input aria-label={tr('Z-Höhe (mm)')}
                       type="number" min="0" max="256" value={step.z ?? 200}
                       onChange={e => onChange(step.id, { z: Math.max(0, Number(e.target.value)) })}
                       className="w-24 text-xs font-mono"
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] text-surface-600 block mb-0.5">{tr('Feed (mm/min)')}</label>
-                    <input
+                    <label className="text-[11px] text-surface-600 block mb-0.5">{tr('Feed (mm/min)')}</label>
+                    <input aria-label={tr('Feed (mm/min)')}
                       type="number" min="60" max="6000" value={step.feed ?? 3000}
                       onChange={e => onChange(step.id, { feed: Math.max(60, Number(e.target.value)) })}
                       className="w-24 text-xs font-mono"
                     />
                   </div>
                 </div>
-                <p className="text-[10px] text-cyan-400 font-mono">
+                <p className="text-[11px] text-cyan-400 font-mono">
                   {tr('Sendet G1 Z{0} F{1} + M400 als Mini-Druck und wartet, bis der Drucker FINISH meldet — also wirklich in Position ist (kein blinder Timer).', step.z ?? 200, step.feed ?? 3000)}
                 </p>
               </div>
@@ -396,9 +396,9 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
             {step.type === 'wait_bambu_idle' && (
               <div className="space-y-2">
                 <div>
-                  <label className="text-[10px] text-surface-600 block mb-0.5">{tr('Mindestdauer G28+Z200')}</label>
+                  <label className="text-[11px] text-surface-600 block mb-0.5">{tr('Mindestdauer G28+Z200')}</label>
                   <div className="flex items-center gap-2">
-                    <input
+                    <input aria-label={tr('Mindestdauer G28+Z200')}
                       type="number" min="5" max="120" value={step.seconds || 50}
                       onChange={e => onChange(step.id, { seconds: Math.max(5, Number(e.target.value)) })}
                       className="w-24 text-xs font-mono"
@@ -406,7 +406,7 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
                     <span className="text-xs text-surface-600">{tr('Sekunden')}</span>
                   </div>
                 </div>
-                <p className="text-[10px] text-cyan-400 font-mono">
+                <p className="text-[11px] text-cyan-400 font-mono">
                   {tr('Wartet die verbleibende Zeit bis G28+Z200 fertig ist. Zeit der Zwischenschritte (Homen, Tür, Platte holen) wird automatisch abgezogen.')}
                 </p>
               </div>
@@ -415,9 +415,9 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
             {step.type === 'wait_pause' && (
               <div className="space-y-2">
                 <div>
-                  <label className="text-[10px] text-surface-600 block mb-0.5">{tr('Timeout')}</label>
+                  <label className="text-[11px] text-surface-600 block mb-0.5">{tr('Timeout')}</label>
                   <div className="flex items-center gap-2">
-                    <input
+                    <input aria-label={tr('Timeout')}
                       type="number" min="30" max="600" value={step.seconds || 120}
                       onChange={e => onChange(step.id, { seconds: Math.max(30, Number(e.target.value)) })}
                       className="w-24 text-xs font-mono"
@@ -425,7 +425,7 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
                     <span className="text-xs text-surface-600">{tr('Sekunden')}</span>
                   </div>
                 </div>
-                <p className="text-[10px] text-yellow-400 font-mono">
+                <p className="text-[11px] text-yellow-400 font-mono">
                   {tr('Pollt MQTT bis gcode_state == PAUSE (= M400 U1 fertig, Drucker auf Z200 geparkt). Crash-Schutz: bei FAILED oder Timeout → Platte NICHT einlegen, Sequenz abgebrochen.')}
                 </p>
               </div>
@@ -444,7 +444,7 @@ function StepBlock({ step, idx, total, onChange, onMove, onDelete, onTogglePar, 
                   onChange={e => onChange(step.id, { prep: e.target.checked })}
                   className="accent-blue-500"
                 />
-                <span className="text-[10px] text-surface-500">
+                <span className="text-[11px] text-surface-500">
                   {tr('Vor Druckende vorziehen — startet ~1 Min vor Druckende (OTTOeject schon mal in Position)')}
                 </span>
               </label>
@@ -603,8 +603,8 @@ function SequenceCard({ title, desc, steps, setSteps, defaults, showSlot = true,
               /* Parallel group — wrapped in blue box */
               <div className="rounded-lg border border-blue-900/30 bg-blue-950/5 overflow-hidden">
                 <div className="px-2.5 py-1 bg-blue-950/20 flex items-center gap-1.5">
-                  <span className="text-[10px] font-mono text-blue-500 font-semibold select-none">{tr('∥ gleichzeitig')}</span>
-                  <span className="text-[10px] text-surface-400">{tr('{0} Schritte', group.length)}</span>
+                  <span className="text-[11px] font-mono text-blue-500 font-semibold select-none">{tr('∥ gleichzeitig')}</span>
+                  <span className="text-[11px] text-surface-400">{tr('{0} Schritte', group.length)}</span>
                 </div>
                 <div className="p-1 space-y-1">
                   {group.map(({ step, idx }) => (
@@ -637,7 +637,7 @@ function SequenceCard({ title, desc, steps, setSteps, defaults, showSlot = true,
 
       {/* Add step buttons */}
       <div className="flex items-center gap-1.5 flex-wrap border-t border-surface-700 pt-2.5">
-        <span className="text-[10px] text-surface-700 mr-0.5">{tr('+ Hinzufügen:')}</span>
+        <span className="text-[11px] text-surface-700 mr-0.5">{tr('+ Hinzufügen:')}</span>
         {addTypes.map(type => {
           const meta = TYPE_META[type]
           return (
@@ -654,7 +654,7 @@ function SequenceCard({ title, desc, steps, setSteps, defaults, showSlot = true,
       </div>
 
       {showSlot && (
-        <p className="text-[10px] text-surface-700 font-mono -mt-1">
+        <p className="text-[11px] text-surface-700 font-mono -mt-1">
           {'{rack}'}/{'{slot}'} → {tr('Ziel-Fach des Jobs')} &nbsp;·&nbsp; {'{stack_rack}'}/{'{stack_slot}'} → {tr('Vorrat-Stapel (aus Regal-Einstellungen)')}
           <br />{tr('R1 = Regal am Drucker — RACK=… wird beim Senden automatisch in die Geräte-Zählung übersetzt (Geräte-Macro zählt vom Homing-Punkt rechts)')}
         </p>
@@ -895,7 +895,7 @@ function SequenceEditor() {
           defaults={DEFAULT_SEQ_NEW}
           addTypes={FIRST_ADD_TYPES}
           footer={firstStartGrabs ? (
-            <p className="text-[10px] font-mono text-emerald-500/90 -mt-1 select-none">
+            <p className="text-[11px] font-mono text-emerald-500/90 -mt-1 select-none">
               ⇢ {tr('Endet mit Platte im Greifer vor dem Drucker — Job 1 startet im Zyklus direkt HINTER dem Griff (alles davor entfällt).')}
             </p>
           ) : null}
@@ -909,16 +909,20 @@ function SequenceEditor() {
           addTypes={CYCLE_ADD_TYPES}
           allowPrep
           handoverId={handoverId}
-          footer={hasDoor && doorClosedAtEject(nextSteps) ? (
+          footer={bedHomedUnderPrint(nextSteps) ? (
+            <p role="alert" className="text-[12px] text-red-300 bg-red-950 border border-red-700 rounded px-3 py-2 -mt-1">
+              {tr('Schritt {0} referenziert das Druckbett (G28), während der fertige Druck noch darauf steht. So startet die Farm nicht, der Druck würde gegen die Düse fahren. Schieb den Schritt hinter „Auswerfen“ oder lösche ihn.', bedHomedUnderPrint(nextSteps))}
+            </p>
+          ) : hasDoor && doorClosedAtEject(nextSteps) ? (
             <p role="alert" className="text-[12px] text-red-300 bg-red-950 border border-red-700 rounded px-3 py-2 -mt-1">
               {tr('Beim Auswerfen ist die Tür noch zu: Vor „Auswerfen“ fehlt der Schritt „Tür öffnen“. So startet die Farm nicht, der Arm würde gegen die Tür fahren.')}
             </p>
           ) : coolMissing ? (
-            <p className="text-[10px] font-mono text-sky-300 bg-sky-950/20 border border-sky-900/40 rounded px-2 py-1.5 -mt-1">
+            <p className="text-[11px] font-mono text-sky-300 bg-sky-950/20 border border-sky-900/40 rounded px-2 py-1.5 -mt-1">
               ❄ {tr('Magnet-Greifer verbaut, aber vor dem Auswerfen wird nicht abgekühlt. Die Magnete halten eine warme Druckplatte nicht — der Arm fährt los, die Platte bleibt im Drucker liegen und er kommt leer zurück, ohne dass es auffällt. Bitte „Auf Abkühlung warten" vor den Auswurf setzen.')}
             </p>
           ) : !cycleGrabs ? (
-            <p className="text-[10px] font-mono text-amber-400 bg-amber-950/20 border border-amber-900/40 rounded px-2 py-1.5 -mt-1">
+            <p className="text-[11px] font-mono text-amber-400 bg-amber-950/20 border border-amber-900/40 rounded px-2 py-1.5 -mt-1">
               ⚠ {tr('Kein aktiver Griff-Schritt im Zyklus — ab Job 2 wird KEINE neue Platte geholt! Der Zyklus-Griff ist keine Dopplung zum First Start: Job 1 überspringt ihn automatisch, ab Job 2 holt er die Platte. Bitte „Platte holen" wieder einfügen (Makro GRAB_FROM_RACK oder Printloom-Op „Aus Magazin holen").')}
             </p>
           ) : null}

@@ -29,6 +29,7 @@ const SECTION_LABELS = {
 }
 
 function Banner({ kind, children, onClose }) {
+  const { tr } = useLanguage()
   if (!children) return null
   const cls = kind === 'error'
     ? 'bg-red-950/40 border-red-800 text-red-300'
@@ -36,7 +37,7 @@ function Banner({ kind, children, onClose }) {
   return (
     <div className={`px-4 py-2.5 rounded-lg border text-sm flex items-start justify-between gap-3 ${cls}`}>
       <span className="min-w-0">{children}</span>
-      {onClose && <button onClick={onClose} className="text-xs opacity-70 hover:opacity-100 shrink-0">×</button>}
+      {onClose && <button onClick={onClose} aria-label={tr('Schließen')} className="btn-icon -my-2 -mr-2 shrink-0">×</button>}
     </div>
   )
 }
@@ -53,18 +54,18 @@ function SectionDetail({ section, data }) {
           if (!steps.length) return null
           return (
             <div key={key}>
-              <p className="text-[10px] text-surface-600 uppercase tracking-wide mb-1.5">
+              <p className="text-[11px] text-surface-600 uppercase tracking-wide mb-1.5">
                 {key === 'seq_new' ? tr('Neuer Druck') : tr('Nächster Druck')}
               </p>
               <div className="space-y-0.5">
                 {steps.map((step, i) => (
-                  <div key={i} className="flex items-center gap-2 text-[10px] font-mono">
+                  <div key={i} className="flex items-center gap-2 text-[11px] font-mono">
                     <span className="text-surface-700 w-4 text-right shrink-0">{i + 1}</span>
                     <span className={step.enabled === false ? 'text-surface-700 line-through' : 'text-surface-300'}>
                       {step.label || step.macro || step.action || JSON.stringify(step)}
                     </span>
                     {step.enabled === false && (
-                      <span className="text-[10px] text-surface-700 ml-auto">off</span>
+                      <span className="text-[11px] text-surface-700 ml-auto">off</span>
                     )}
                   </div>
                 ))}
@@ -83,8 +84,8 @@ function SectionDetail({ section, data }) {
         <div className="grid gap-x-4 gap-y-1" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))' }}>
           {entries.map(([k, v]) => (
             <div key={k} className="flex items-center justify-between gap-2 bg-surface-800/40 rounded px-2 py-1">
-              <span className="text-[10px] text-surface-500 truncate">{k}</span>
-              <span className="text-[10px] font-mono text-surface-300 shrink-0">{JSON.stringify(v)}</span>
+              <span className="text-[11px] text-surface-500 truncate">{k}</span>
+              <span className="text-[11px] font-mono text-surface-300 shrink-0">{JSON.stringify(v)}</span>
             </div>
           ))}
         </div>
@@ -103,8 +104,8 @@ function SectionDetail({ section, data }) {
         <div className="grid gap-x-4 gap-y-1" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))' }}>
           {entries.map(([k, v]) => (
             <div key={k} className="flex items-center justify-between gap-2 bg-surface-800/40 rounded px-2 py-1">
-              <span className="text-[10px] text-surface-500 truncate">{LABELS[k] || k}</span>
-              <span className={`text-[10px] font-mono shrink-0 font-semibold ${
+              <span className="text-[11px] text-surface-500 truncate">{LABELS[k] || k}</span>
+              <span className={`text-[11px] font-mono shrink-0 font-semibold ${
                 typeof v === 'boolean' ? (v ? 'text-emerald-400' : 'text-surface-600') : 'text-surface-300'
               }`}>{JSON.stringify(v)}</span>
             </div>
@@ -144,7 +145,7 @@ function SectionTabs({ profile }) {
             {tr(SECTION_LABELS[k] || k)} <span className="opacity-50">{expanded === k ? '▲' : '▼'}</span>
           </button>
         ))}
-        {!present.length && <span className="text-[10px] text-surface-600">{tr('keine anwendbaren Daten')}</span>}
+        {!present.length && <span className="text-[11px] text-surface-600">{tr('keine anwendbaren Daten')}</span>}
       </div>
       {expanded && <SectionDetail section={expanded} data={profile?.[expanded]} />}
     </div>
@@ -156,12 +157,12 @@ function Components({ components }) {
   if (!components?.length) return null
   return (
     <div className="space-y-2">
-      <p className="text-[10px] text-surface-600 uppercase tracking-wide">{tr('Bauteile & Anleitungen')}</p>
+      <p className="text-[11px] text-surface-600 uppercase tracking-wide">{tr('Bauteile & Anleitungen')}</p>
       {components.map((c, i) => (
         <div key={i} className="rounded-lg border border-surface-700 bg-surface-900/40 p-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-surface-200">{c.name || tr('Bauteil {0}', i + 1)}</span>
-            {safeHref(c.url) && <a href={safeHref(c.url)} target="_blank" rel="noreferrer" className="text-[10px] text-blue-400 hover:underline shrink-0">Link ↗</a>}
+            {safeHref(c.url) && <a href={safeHref(c.url)} target="_blank" rel="noreferrer" className="text-[11px] text-blue-400 hover:underline shrink-0">Link ↗</a>}
           </div>
           {c.instructions && (
             <pre className="mt-1.5 text-[11px] text-surface-400 whitespace-pre-wrap font-sans leading-relaxed">{c.instructions}</pre>
@@ -282,14 +283,14 @@ function Profiles() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="text-[10px] text-surface-600 block mb-0.5">{tr('Name')}</label>
-              <input type="text" value={meta.name}
+              <label className="text-[11px] text-surface-600 block mb-0.5">{tr('Name')}</label>
+              <input aria-label={tr('Name')} type="text" value={meta.name}
                 onChange={e => setMeta(m => ({ ...m, name: e.target.value }))}
                 className="w-full text-xs" />
             </div>
             <div>
-              <label className="text-[10px] text-surface-600 block mb-0.5">{tr('Drucker-Modell')}</label>
-              <select value={meta.printer_model}
+              <label className="text-[11px] text-surface-600 block mb-0.5">{tr('Drucker-Modell')}</label>
+              <select aria-label={tr('Drucker-Modell')} value={meta.printer_model}
                 onChange={e => setMeta(m => ({ ...m, printer_model: e.target.value }))}
                 className="w-full text-xs">
                 {PRINTER_MODELS.map(([v, l]) => <option key={v} value={v}>{tr(l)}</option>)}
@@ -298,29 +299,29 @@ function Profiles() {
           </div>
 
           <div>
-            <label className="text-[10px] text-surface-600 block mb-0.5">{tr('Beschreibung')}</label>
-            <textarea value={meta.description}
+            <label className="text-[11px] text-surface-600 block mb-0.5">{tr('Beschreibung')}</label>
+            <textarea aria-label={tr('Beschreibung')} value={meta.description}
               onChange={e => setMeta(m => ({ ...m, description: e.target.value }))}
               rows={2} className="w-full text-xs resize-none" />
           </div>
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <label className="text-[10px] text-surface-600">{tr('Bauteile & Anleitungen')}</label>
+              <label className="text-[11px] text-surface-600">{tr('Bauteile & Anleitungen')}</label>
               <button onClick={addComponent} className="hit text-xs text-blue-400 hover:underline">{tr('+ Bauteil')}</button>
             </div>
             {components.map((c, i) => (
               <div key={i} className="rounded-lg border border-surface-700 p-2 space-y-1.5">
                 <div className="flex items-center gap-2">
-                  <input type="text" placeholder={tr('Name (z.B. Greifer v2)')} value={c.name}
+                  <input aria-label={tr('Name (z.B. Greifer v2)')} type="text" placeholder={tr('Name (z.B. Greifer v2)')} value={c.name}
                     onChange={e => updateComponent(i, 'name', e.target.value)}
                     className="flex-1 text-xs" />
-                  <button onClick={() => removeComponent(i)} className="text-surface-700 hover:text-red-400 text-sm shrink-0">×</button>
+                  <button onClick={() => removeComponent(i)} aria-label={tr('Entfernen')} className="btn-icon shrink-0">×</button>
                 </div>
-                <input type="text" placeholder={tr('Link (optional)')} value={c.url}
+                <input aria-label={tr('Link (optional)')} type="text" placeholder={tr('Link (optional)')} value={c.url}
                   onChange={e => updateComponent(i, 'url', e.target.value)}
                   className="w-full text-xs" />
-                <textarea placeholder={tr('Anleitung / Hinweise…')} value={c.instructions}
+                <textarea aria-label={tr('Anleitung / Hinweise…')} placeholder={tr('Anleitung / Hinweise…')} value={c.instructions}
                   onChange={e => updateComponent(i, 'instructions', e.target.value)}
                   rows={2} className="w-full text-xs resize-none" />
               </div>
@@ -370,7 +371,7 @@ function Profiles() {
                   hint={tr('Überschreibt die aktuelle Kalibrierung, Sequenzen und Regal-Konfiguration.')}>{tr('Anwenden')}</HoldButton>
                 <button onClick={() => setPreview(null)} className="btn btn-ghost btn-sm">{tr('Abbrechen')}</button>
               </div>
-              <p className="text-[10px] text-amber-600">
+              <p className="text-[11px] text-amber-600">
                 {tr('⚠ Überschreibt die aktuelle Kalibrierung/Sequenzen/Regal-Konfig. Vorher ggf. eigenes Profil sichern.')}
               </p>
             </div>
@@ -389,7 +390,7 @@ function Profiles() {
             <div key={i} className="flex items-center gap-3 rounded-lg border border-surface-700 bg-surface-900/40 p-2.5">
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-medium text-surface-200 truncate">{p.name}</p>
-                <p className="text-[10px] text-surface-600">
+                <p className="text-[11px] text-surface-600">
                   {p.printer_model}{p.description ? ` · ${p.description}` : ''}
                 </p>
                 <SectionTabs profile={p} />
@@ -405,7 +406,7 @@ function Profiles() {
                   a.click()
                   URL.revokeObjectURL(url)
                 }}
-                className="btn btn-ghost btn-sm shrink-0">↓</button>
+                aria-label={tr('Herunterladen')} className="btn btn-ghost btn-sm shrink-0">↓</button>
               <HoldButton compact className="btn-icon shrink-0" targetKey={p.name} onConfirm={() => deleteLibrary(p.name)}
                 aria-label={tr('Profil löschen')} hint={tr('„{0}“ wird gelöscht.', p.name)}>×</HoldButton>
             </div>

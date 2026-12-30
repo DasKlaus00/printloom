@@ -150,7 +150,7 @@ def test_kompakt_regal_faehrt_keine_alten_makros(makro, db, gesendet):
     kompakt_regal()
     with pytest.raises(HTTPException) as e:
         asyncio.run(control.execute_macro(MacroExecutionRequest(macro_name=makro), db))
-    assert e.value.status_code == 409 and "Kompakt" in e.value.detail
+    assert e.value.status_code == 409 and "Original-Regale" in e.value.detail
     assert gesendet == []
 
 

@@ -383,3 +383,296 @@ def test_laufender_job_steht_im_gesicherten_zustand(state, bett):
     autofarm._farm["_current_job_slot"] = "1-3"
     autofarm._persist_state()
     assert _saved(state)["job_name"] == "teil.3mf" and _saved(state)["slot"] == "1-3"
+
+
+# ── Reserviertes Fach nach einem Absturz ─────────────────────────────────────
+@pytest.fixture
+def reserviert(state, tmp_path, monkeypatch):
+    rs = autofarm.rack_store
+    monkeypatch.setattr(rs, "SLOTS_PATH", str(tmp_path / "rack.json"))
+    d = rs.default_data(1, 6)
+    d["slots"]["1-1"].update(status="printing", object_height_mm=30, file_name="teil.3mf")
+    d["slots"]["1-2"].update(status="done", object_height_mm=20)
+    d["slots"]["1-3"].update(status="locked")
+    rs.save(d)
+    for k, v in (("bed", "printing"), ("_storing", None), ("_rack_todo", None), ("_hand_plate", True),
+                 ("error_class", None), ("paused", False)):
+        monkeypatch.setitem(autofarm._farm, k, v)
+    monkeypatch.setitem(autofarm._farm, "recovery", {"running": True, "bed": "printing",
+                                                     "arm": dict(autofarm._ARM_EMPTY)})
+    return lambda: [rs.load()["slots"][f"1-{i}"]["status"] for i in (1, 2, 3)]
+
+
+def test_bestaetigt_leer_gibt_das_reservierte_fach_frei(reserviert):
+    r = asyncio.run(autofarm.dismiss_recovery({"arm_cleared": True, "bed_cleared": True}))
+    assert r["pending"] is False and r["freed_slots"] == ["1-1"]
+    assert reserviert() == ["free", "done", "locked"]
+    assert autofarm.rack_store.load()["slots"]["1-1"].get("file_name") is None    # kein alter Name im freien Fach
+    assert not autofarm._farm.get("_hand_plate")
+
+
+def test_liegt_noch_ein_druck_im_drucker_bleibt_das_fach_reserviert(reserviert):
+    r = asyncio.run(autofarm.dismiss_recovery({"arm_cleared": True, "bed_cleared": False}))
+    assert r["pending"] is True
+    assert reserviert() == ["printing", "done", "locked"]
+
+
+def test_offenes_einlagern_sperrt_das_fach(reserviert):
+    autofarm._farm["_storing"] = "1-1"
+    assert autofarm._end_recovery() == []
+    assert reserviert() == ["locked", "done", "locked"]
+
+
+@pytest.mark.parametrize("greifer", ["printed", "unknown"])
+def test_fertiger_druck_vom_greifer_genommen_sperrt_das_fach(reserviert, greifer):
+    """Er kann von Hand genau ins reservierte Fach gekommen sein."""
+    autofarm._farm["arm"] = {"holding": greifer, "from": "", "job_id": 1}
+    asyncio.run(autofarm.dismiss_recovery({"arm_cleared": True, "bed_cleared": True}))
+    assert reserviert() == ["locked", "done", "locked"]
+
+
+def test_karte_bestaetigt_beides_leer(reserviert):
+    autofarm._farm["bed"] = "empty"
+    assert autofarm._after_handgriff() == ["1-1"]
+    assert reserviert() == ["free", "done", "locked"]
+
+
+def test_leere_platte_im_drucker_sperrt_nichts(reserviert):
+    """Absturz beim Einlegen: Am Greifer hing sicher kein Druck."""
+    autofarm._farm.update(arm={"holding": "unknown", "from": "", "job_id": 1}, bed="plate")
+    asyncio.run(autofarm.dismiss_recovery({"arm_cleared": True, "bed_cleared": True}))
+    assert reserviert() == ["free", "done", "locked"]
+
+
+@pytest.mark.parametrize("fach, marke, danach", [("1-4", False, "locked"), ("1-4", True, "free")])
+def test_unterbrochenes_zuruecklegen_wird_nachtraeglich_gesperrt(reserviert, fach, marke, danach):
+    with autofarm.rack_store.edit() as d:
+        d["slots"][fach].update(status="free", empty_plate=marke)
+    autofarm._farm["_storing"] = fach
+    autofarm._end_recovery()
+    assert autofarm.rack_store.load()["slots"][fach]["status"] == danach
+    assert not autofarm._farm.get("_storing")
+
+
+@pytest.mark.parametrize("greifer, bett, laeuft, danach", [
+    ("printed", "empty", False, "locked"),      # nach Stopp
+    ("printed", "empty", True, "locked"),       # in der Pause
+    ("unknown", "empty", True, "locked"),
+    ("none", "printing", False, "free"),        # Einmessen neben einem Direktdruck
+    ("none", "empty", False, "free")])          # Einmessen mit leerer Platte
+@pytest.mark.parametrize("script, kind, slot", [("G1 Y10", "store", "1-4"),
+                                                ("STORE_TO_RACK RACK=1 SLOT=4", None, None),
+                                                ("STORE_TO_SLOT_4", None, None)])
+def test_von_hand_abgelegter_druck_sperrt_das_zielfach(reserviert, monkeypatch, greifer, bett, laeuft, danach,
+                                                       script, kind, slot):
+    from app.routers import control
+
+    class Arm:
+        ip_address, port, is_active = "arm.invalid", 7125, True
+
+    async def feuer(_url, _script):
+        return False
+    monkeypatch.setattr(control, "_klipper", lambda *a, **k: Arm())
+    monkeypatch.setattr(control, "_fire_moonraker_script", feuer)
+    monkeypatch.setattr(control, "_mirror_for_device", lambda s: s)
+    autofarm._farm.update(arm={"holding": greifer, "from": "", "job_id": 1}, bed=bett,
+                          running=laeuft, paused=laeuft, recovery=None)
+    monkeypatch.setitem(autofarm._farm, "bed_print", {"direct": True} if bett == "printing" else None)
+    asyncio.run(control._send_script(None, script, kind, slot))
+    assert autofarm.rack_store.load()["slots"]["1-4"]["status"] == danach
+    assert reserviert() == ["printing", "done", "locked"]
+
+
+@pytest.fixture
+def hand(reserviert, monkeypatch):
+    from app.routers import control
+
+    class Arm:
+        ip_address, port, is_active = "arm.invalid", 7125, True
+    gesendet = []
+
+    async def feuer(_url, script):
+        gesendet.append(script)
+        return False
+    monkeypatch.setattr(control, "_klipper", lambda *a, **k: Arm())
+    monkeypatch.setattr(control, "_fire_moonraker_script", feuer)
+    for k, v in (("jobs", []), ("_bed_load", None), ("bed_print", None), ("plate_after", None)):
+        monkeypatch.setitem(autofarm._farm, k, v)
+    autofarm._farm.update(recovery=None, _hand_plate=False)
+    return lambda *a: asyncio.run(control._send_script(None, *a)), gesendet
+
+
+def test_ausgeworfen_bett_bestaetigt_dann_abgelegt(hand):
+    """Zwischen Auswerfen und Ablegen meldet jemand das Bett als leer (das stimmt ja)."""
+    fahre, _ = hand
+    autofarm._farm.update(bed="printed", _bed_load={"job": 7, "mm": 80.0},
+                          jobs=[{"id": 7, "status": "error", "print_height_mm": 80.0, "height_exact": True}])
+    fahre("G1 Y10", "eject")
+    assert autofarm._farm["arm"]["holding"] == "unknown"
+    autofarm._set_bed("empty")
+    assert autofarm._plate_left()                   # die Farm startet so nicht
+    fahre("G1 Y10", "store", "1-4")
+    fach = autofarm.rack_store.load()["slots"]["1-4"]
+    assert fach["status"] == "locked" and fach["object_height_mm"] == 80
+
+
+def test_unbekannte_hoehe_gilt_nicht_als_null(hand):
+    fahre, _ = hand
+    autofarm._farm["arm"] = {"holding": "printed", "from": "", "job_id": 99}
+    fahre("G1 Y10", "store", "1-4")
+    assert autofarm.rack_store.load()["slots"]["1-4"]["object_height_mm"] == autofarm.end_limit_mm() > 0
+
+
+def test_ohne_regalnummer_gelten_erstes_und_letztes_regal(hand):
+    fahre, _ = hand
+    autofarm.rack_store.save(autofarm.rack_store.default_data(3, 6))
+    autofarm._farm["arm"] = {"holding": "printed", "from": "", "job_id": 1}
+    fahre("STORE_TO_SLOT_4")
+    slots = autofarm.rack_store.load()["slots"]
+    assert [k for k, s in slots.items() if s["status"] == "locked"] == ["1-4", "3-4"]
+
+
+def test_unlesbares_regal_haelt_die_handfahrt_auf(hand):
+    fahre, gesendet = hand
+    autofarm._farm["arm"] = {"holding": "printed", "from": "", "job_id": 1}
+    with open(autofarm.rack_store.SLOTS_PATH, "w", encoding="utf-8") as f:
+        f.write("{kaputt")
+    with pytest.raises(storage.BrokenFile):
+        fahre("G1 Y10", "store", "1-4")
+    assert gesendet == []
+
+
+@pytest.mark.parametrize("load, bed_job, danach", [
+    ({"job": 7, "mm": 80.0}, None, "locked"), (None, 7, "locked"),
+    (None, None, "locked")])        # Stand einer älteren Version: unbekannt, wessen Druck es ist
+def test_farmdruck_im_drucker_mit_pfeiltasten_geholt(hand, monkeypatch, load, bed_job, danach):
+    """Der Griff ging an Printloom vorbei; nur beim Direktdruck wird nichts gesperrt."""
+    fahre, _ = hand
+    autofarm._farm.update(bed="printed", _bed_load=load)
+    monkeypatch.setitem(autofarm._farm, "_bed_job", bed_job)
+    fahre("G1 Y10", "store", "1-4")
+    assert autofarm.rack_store.load()["slots"]["1-4"]["status"] == danach
+
+
+def test_hoehe_eines_anderen_drucks_zaehlt_nicht(hand):
+    fahre, _ = hand
+    autofarm._farm.update(arm={"holding": "printed", "from": "", "job_id": 1},
+                          _bed_load={"job": 2, "mm": 5.0}, bed_print={"height_mm": 5.0})
+    fahre("G1 Y10", "store", "1-4")
+    assert autofarm.rack_store.load()["slots"]["1-4"]["object_height_mm"] == autofarm.end_limit_mm()
+
+
+def test_sperre_nicht_speicherbar_dann_keine_fahrt(hand, monkeypatch):
+    fahre, gesendet = hand
+    autofarm._farm["arm"] = {"holding": "printed", "from": "", "job_id": 1}
+
+    def voll(*_a, **_k):
+        raise OSError("voll")
+    monkeypatch.setattr(autofarm.rack_store, "update_slot", voll)
+    with pytest.raises(autofarm.HTTPException) as e:
+        fahre("G1 Y10", "store", "1-4")
+    assert e.value.status_code == 507 and gesendet == []
+
+
+def test_abgelehnte_handfahrt_sperrt_nichts(hand, monkeypatch):
+    """Notaus oder laufende Farm: erst ablehnen, dann buchen."""
+    from app.routers import control
+    fahre, gesendet = hand
+    autofarm._farm["arm"] = {"holding": "printed", "from": "", "job_id": 1}
+
+    def notaus(*_a, **_k):
+        raise autofarm.HTTPException(409, "Notaus")
+    monkeypatch.setattr(control, "_klipper", notaus)
+    with pytest.raises(autofarm.HTTPException):
+        fahre("G1 Y10", None, "1-4", True)
+    assert autofarm.rack_store.load()["slots"]["1-4"]["status"] == "free" and gesendet == []
+
+
+# ── Direktdruck nach einem Farmlauf ──────────────────────────────────────────
+@pytest.fixture
+def direktdruck(hand, monkeypatch):
+    """Der 20-mm-Druck des Auftrags 7 lag im Drucker; danach startet jemand direkt."""
+    from types import SimpleNamespace
+    from app.routers import printer
+    monkeypatch.setitem(autofarm._farm, "_bed_job", None)
+    autofarm._farm.update(running=False, paused=False, arm=dict(autofarm._ARM_EMPTY), bed="printed",
+                          _bed_load={"job": 7, "mm": 20.0},
+                          jobs=[{"id": 7, "status": "error", "print_height_mm": 20.0, "height_exact": True}])
+    return hand[0], lambda mm: printer._book_direct_print(SimpleNamespace(id=1), "hoch.3mf", mm)
+
+
+@pytest.mark.parametrize("bestaetigt", [True, False])
+def test_direktdruck_erbt_nicht_die_hoehe_des_farmdrucks(direktdruck, bestaetigt):
+    fahre, drucke = direktdruck
+    if bestaetigt:
+        asyncio.run(autofarm.dismiss_recovery({"arm_cleared": True, "bed_cleared": True}))
+    drucke(130.0)
+    assert autofarm._bed_job() is None
+    fahre("G1 Y10", "eject")
+    fahre("G1 Y10", "store", "1-4")
+    fach = autofarm.rack_store.load()["slots"]["1-4"]
+    assert fach["status"] == "locked" and fach["object_height_mm"] >= 130
+
+
+def test_direktdruck_mit_pfeiltasten_sperrt_weiter_nichts(direktdruck):
+    fahre, drucke = direktdruck
+    asyncio.run(autofarm.dismiss_recovery({"arm_cleared": True, "bed_cleared": True}))
+    drucke(30.0)
+    fahre("G1 Y10", "store", "1-4")
+    assert autofarm.rack_store.load()["slots"]["1-4"]["status"] == "free"
+
+
+@pytest.mark.parametrize("bett", ["printed", "printing"])
+@pytest.mark.parametrize("load, nummer", [({"job": 7, "mm": 20.0}, None), (None, 7)])
+def test_abgelehnter_direktdruck_laesst_den_farmdruck_vermerkt(direktdruck, state, bett, load, nummer):
+    _, drucke = direktdruck
+    autofarm._farm.update(bed=bett, _bed_load=load, _bed_job=nummer)
+    drucke(130.0)()                      # der Drucker lehnt ab: zurücknehmen
+    assert autofarm._farm["bed"] == bett and autofarm._bed_job() == 7
+    assert _saved(state)["bed_job_id"] == 7 and _saved(state)["bed"] == bett
+
+
+@pytest.mark.parametrize("weg", ["direkt", "ki"])
+def test_volle_platte_laesst_den_farmdruck_vermerkt(direktdruck, monkeypatch, weg):
+    _, drucke = direktdruck
+    autofarm._farm.update(_bed_load=None, _bed_job=7)
+
+    def voll(*_a, **_k):
+        raise OSError("voll")
+    monkeypatch.setattr(storage, "write_json", voll)
+    with pytest.raises(autofarm.HTTPException) as e:
+        drucke(130.0) if weg == "direkt" else autofarm.confirm_plate_by_ai(None, lambda: 1)
+    assert e.value.status_code == 507
+    assert autofarm._farm["bed"] == "printed" and autofarm._bed_job() == 7
+
+
+@pytest.mark.parametrize("script", ["STORE_TO_RACK", "STORE_TO_RACK RACK=1", "STORE_TO_RACK SLOT=4\nSTORE_TO_RACK"])
+def test_ablegen_ohne_ziel_mit_druck_am_greifer_faehrt_nicht(hand, script):
+    fahre, gesendet = hand
+    autofarm._farm["arm"] = {"holding": "printed", "from": "", "job_id": 1}
+    with pytest.raises(autofarm.HTTPException) as e:
+        fahre(script)
+    assert e.value.status_code == 409 and gesendet == []
+    autofarm._farm.update(arm=dict(autofarm._ARM_EMPTY), bed="empty")
+    fahre(script)                        # ohne Druck bleibt alles wie bisher
+    assert len(gesendet) == 1
+
+
+def test_direktdruck_auf_unbestaetigtem_bett_sperrt_beim_ablegen(direktdruck):
+    """Zwei Drucker, ein Bett-Vermerk: Der Farmdruck liegt weiter im ersten. Auch ein zweiter
+    Direktdruck macht ihn nicht vergessen."""
+    fahre, drucke = direktdruck
+    drucke(30.0)
+    drucke(30.0)
+    fahre("G1 Y10", "store", "1-4")
+    fach = autofarm.rack_store.load()["slots"]["1-4"]
+    assert fach["status"] == "locked" and fach["object_height_mm"] == autofarm.end_limit_mm()
+
+
+def test_ruecknahme_laesst_eine_spaetere_buchung_stehen(direktdruck):
+    _, drucke = direktdruck
+    asyncio.run(autofarm.dismiss_recovery({"arm_cleared": True, "bed_cleared": True}))
+    zurueck = drucke(30.0)              # Drucker A antwortet noch nicht
+    drucke(40.0)                        # inzwischen startet Drucker B
+    zurueck()                           # A lehnt ab
+    assert autofarm._farm["bed"] == "printing"

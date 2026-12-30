@@ -35,15 +35,16 @@ def _job(**kw):
 @pytest.fixture
 def druck(monkeypatch, tmp_path):
     """_wait_print gegen eine Folge von Reports; Senden und Druckerbefehle mitgeschrieben."""
-    lage = {"reports": [], "gesendet": [], "befehle": []}
+    lage = {"reports": [], "gesendet": [], "befehle": [], "filament": 0}
 
     def last_status(device):
         if len(lage["reports"]) > 1:
             return lage["reports"].pop(0)
         return lage["reports"][0]
 
-    async def do_send(job, device, use_ams):
+    async def do_send(job, device, use_ams, check_filament=False):
         lage["gesendet"].append(job["id"])
+        lage["filament"] += check_filament
 
     async def print_cmd(cmd):
         lage["befehle"].append(cmd)
@@ -93,10 +94,10 @@ def test_failed_nach_druckbeginn_wird_nicht_wiederholt(druck):
 
 def test_failed_vor_druckbeginn_wird_einmal_wiederholt(druck):
     # PREPARE gehört dazu: Ohne gesehenen Start kann FAILED noch vom Druck davor stammen.
-    druck["reports"] = [_report("PREPARE"), _report("FAILED"), _report("FAILED"), _report("RUNNING", 50, 10),
-                        _report("FINISH", 100)]
+    druck["reports"] = [_report("PREPARE"), _report("FAILED"), _report("FAILED"), _report("PREPARE"),
+                        _report("RUNNING", 50, 10), _report("FINISH", 100)]
     _warte(druck)
-    assert druck["gesendet"] == [7]
+    assert druck["gesendet"] == [7] and druck["filament"] == 1
     assert af._farm["bed"] == "printed"
 
 

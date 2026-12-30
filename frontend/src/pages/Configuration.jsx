@@ -105,21 +105,21 @@ function FarmSettings() {
       </div>
       <div className="grid grid-cols-2 gap-3">
         <div>
-          <label className="text-[10px] text-surface-500 block mb-1">{tr('Drucker-Poll (Sekunden)')}</label>
+          <label className="text-[11px] text-surface-500 block mb-1">{tr('Drucker-Poll (Sekunden)')}</label>
           <div className="flex items-center gap-2">
-            <input type="number" min="1" max="600" value={pollInterval}
+            <input aria-label={tr('Drucker-Poll (Sekunden)')} type="number" min="1" max="600" value={pollInterval}
               onChange={e => setPollInterval(Math.max(1, Number(e.target.value)))}
               className="w-20 font-mono text-xs" />
-            <span className="text-[10px] text-surface-700">1–600 s</span>
+            <span className="text-[11px] text-surface-700">1–600 s</span>
           </div>
         </div>
         <div>
-          <label className="text-[10px] text-surface-500 block mb-1">{tr('Mindestdruckzeit (Minuten)')}</label>
+          <label className="text-[11px] text-surface-500 block mb-1">{tr('Mindestdruckzeit (Minuten)')}</label>
           <div className="flex items-center gap-2">
-            <input type="number" min="0" max="999" value={minPrintMinutes}
+            <input aria-label={tr('Mindestdruckzeit (Minuten)')} type="number" min="0" max="999" value={minPrintMinutes}
               onChange={e => setMinPrintMinutes(Math.max(0, Number(e.target.value)))}
               className="w-20 font-mono text-xs" />
-            <span className="text-[10px] text-surface-700">{minPrintMinutes === 0 ? tr('(deaktiviert)') : tr('min')}</span>
+            <span className="text-[11px] text-surface-700">{minPrintMinutes === 0 ? tr('(deaktiviert)') : tr('min')}</span>
           </div>
         </div>
       </div>
@@ -130,26 +130,26 @@ function FarmSettings() {
       {useAms && (
         <label className="flex items-center gap-3 cursor-pointer">
           <span className="text-xs text-surface-400 select-none flex-1">{tr('Nur exakte Farbe drucken')}
-            <span className="block text-[10px] text-surface-700">{tr('Keine ähnliche Ersatzfarbe — ohne exakten Treffer pausiert die Farm zur manuellen Zuordnung')}</span></span>
+            <span className="block text-[11px] text-surface-700">{tr('Keine ähnliche Ersatzfarbe — ohne exakten Treffer pausiert die Farm zur manuellen Zuordnung')}</span></span>
           <Switch on={exactColorOnly} onChange={setExactColorOnly} label={tr('Nur exakte Farbe drucken')} />
         </label>
       )}
 
       {/* Watchdog (Roadmap 1.1 / 1.7) */}
       <div className="border-t border-surface-700 pt-3 space-y-2.5">
-        <p className="text-[10px] text-surface-400 font-medium">{tr('Watchdog')}</p>
+        <p className="text-[11px] text-surface-400 font-medium">{tr('Watchdog')}</p>
         <label className="flex items-center gap-3 cursor-pointer">
           <span className="text-xs text-surface-400 select-none flex-1">{tr('Alarm bei Verbindungsverlust')}
-            <span className="block text-[10px] text-surface-700">{tr('Push, wenn der Reconnect zum Drucker mehrfach scheitert')}</span></span>
+            <span className="block text-[11px] text-surface-700">{tr('Push, wenn der Reconnect zum Drucker mehrfach scheitert')}</span></span>
           <Switch on={connAlarm} onChange={setConnAlarm} label={tr('Alarm bei Verbindungsverlust')} />
         </label>
         <div>
-          <label className="text-[10px] text-surface-500 block mb-1">{tr('Stillstand-Watchdog (Minuten ohne Fortschritt)')}</label>
+          <label className="text-[11px] text-surface-500 block mb-1">{tr('Stillstand-Watchdog (Minuten ohne Fortschritt)')}</label>
           <div className="flex items-center gap-2">
-            <input type="number" min="0" max="999" value={stallMin}
+            <input aria-label={tr('Stillstand-Watchdog (Minuten ohne Fortschritt)')} type="number" min="0" max="999" value={stallMin}
               onChange={e => setStallMin(Math.max(0, Number(e.target.value)))}
               className="w-20 font-mono text-xs" />
-            <span className="text-[10px] text-surface-700">{Number(stallMin) === 0 ? tr('(deaktiviert)') : tr('min → pausiert bei möglicher Verstopfung')}</span>
+            <span className="text-[11px] text-surface-700">{Number(stallMin) === 0 ? tr('(deaktiviert)') : tr('min → pausiert bei möglicher Verstopfung')}</span>
           </div>
         </div>
       </div>
@@ -159,8 +159,8 @@ function FarmSettings() {
             ohne korrekte Zone startet die Farm zur falschen Uhrzeit. */}
         <div className="flex items-center gap-2 flex-wrap">
           <label className="text-xs text-surface-400 flex-1 min-w-[140px]">{tr('Zeitzone')}
-            <span className="block text-[10px] text-surface-700">{tr('Maßgeblich für Betriebszeiten & Uhrzeiten.')}</span></label>
-          <select value={tz} onChange={e => setTz(e.target.value)} className="text-xs font-mono w-48">
+            <span className="block text-[11px] text-surface-700">{tr('Maßgeblich für Betriebszeiten & Uhrzeiten.')}</span></label>
+          <select aria-label={tr('Zeitzone')} value={tz} onChange={e => setTz(e.target.value)} className="text-xs font-mono w-48">
             {(TIMEZONES.includes(tz) || !tz ? TIMEZONES : [tz, ...TIMEZONES]).map(z => (
               <option key={z} value={z}>{z}</option>
             ))}
@@ -168,7 +168,7 @@ function FarmSettings() {
         </div>
         <label className="flex items-center gap-3 border-t border-surface-700 pt-2.5 cursor-pointer">
           <span className="text-xs text-surface-400 select-none flex-1">{tr('Betriebszeiten')}
-            <span className="block text-[10px] text-surface-700">{tr('Neue Drucke nur im Zeitfenster starten (Ruhezeiten / Stromtarif). Laufende Drucke werden nicht unterbrochen.')}</span></span>
+            <span className="block text-[11px] text-surface-700">{tr('Neue Drucke nur im Zeitfenster starten (Ruhezeiten / Stromtarif). Laufende Drucke werden nicht unterbrochen.')}</span></span>
           <Switch on={ophEnabled} onChange={setOphEnabled} label={tr('Betriebszeiten')} />
         </label>
         {ophEnabled && (
@@ -184,38 +184,38 @@ function FarmSettings() {
                       : 'border-line text-sub'}`}>{label}</button>
                   {day.enabled ? (
                     <>
-                      <input type="time" value={day.start} onChange={e => setDay({ start: e.target.value })}
+                      <input aria-label={`${label}, ${tr('von')}`} type="time" value={day.start} onChange={e => setDay({ start: e.target.value })}
                         className="font-mono text-xs h-7 py-0 px-1.5 w-[88px]" />
                       <span className="text-surface-600 text-xs">–</span>
-                      <input type="time" value={day.end} onChange={e => setDay({ end: e.target.value })}
+                      <input aria-label={`${label}, ${tr('bis')}`} type="time" value={day.end} onChange={e => setDay({ end: e.target.value })}
                         className="font-mono text-xs h-7 py-0 px-1.5 w-[88px]" />
-                      <span className="text-[10px] text-surface-700 w-14">{day.start > day.end ? tr('über Nacht') : ''}</span>
+                      <span className="text-[11px] text-surface-700 w-14">{day.start > day.end ? tr('über Nacht') : ''}</span>
                       <button onClick={() => setOphSchedule(s => s.map(() => ({ ...day })))}
                         title={tr('Diese Zeiten auf alle Tage übernehmen')}
                         className="ml-auto text-xs text-surface-600 hover:text-surface-300 shrink-0">⎘ {tr('auf alle')}</button>
                     </>
                   ) : (
-                    <span className="text-[10px] text-surface-600">{tr('kein Druck an diesem Tag')}</span>
+                    <span className="text-[11px] text-surface-600">{tr('kein Druck an diesem Tag')}</span>
                   )}
                 </div>
               )
             })}
-            <p className="text-[10px] text-surface-700 pt-0.5">{tr('Über-Nacht-Fenster (z. B. 22:00–06:00) erlaubt. Gilt nur für den Start neuer Drucke.')}</p>
+            <p className="text-[11px] text-surface-700 pt-0.5">{tr('Über-Nacht-Fenster (z. B. 22:00–06:00) erlaubt. Gilt nur für den Start neuer Drucke.')}</p>
           </div>
         )}
       </div>
 
       <div className="border-t border-surface-700 pt-3 space-y-2">
-        <p className="text-[10px] text-surface-400 font-medium">{tr('Homing-Datei (G28 + Z200)')}</p>
+        <p className="text-[11px] text-surface-400 font-medium">{tr('Homing-Datei (G28 + Z200)')}</p>
         <div className="flex items-center gap-2">
           {homingFile?.configured
-            ? <span className="flex-1 text-[10px] font-mono text-emerald-400 truncate">✓ {homingFile.filename}</span>
-            : <span className="flex-1 text-[10px] font-mono text-surface-600">{tr('Nicht konfiguriert')}</span>}
+            ? <span className="flex-1 text-[11px] font-mono text-emerald-400 truncate">✓ {homingFile.filename}</span>
+            : <span className="flex-1 text-[11px] font-mono text-surface-600">{tr('Nicht konfiguriert')}</span>}
           <button onClick={setupHoming} disabled={homingBusy} className="btn btn-ghost btn-sm text-xs">
             {homingBusy ? '…' : homingFile?.configured ? tr('↺ Neu erstellen') : tr('+ Erstellen')}
           </button>
         </div>
-        <p className="text-[10px] text-surface-700 font-mono">{tr('Generiert eine .3mf mit G28+Z200 — im Sequenzeditor als ⇫ Homing verwenden')}</p>
+        <p className="text-[11px] text-surface-700 font-mono">{tr('Generiert eine .3mf mit G28+Z200 — im Sequenzeditor als ⇫ Homing verwenden')}</p>
       </div>
       <div className="flex items-center gap-2">
         <button onClick={save} disabled={saving || !loaded} className="btn btn-secondary btn-sm">{tr('Speichern')}</button>
@@ -241,11 +241,13 @@ function RegalKonfiguration() {
   const [rackLoaded,     setRackLoaded]     = useState(false)
   const [rackLimits,     setRackLimits]     = useState({})
   const [status,         setStatus]         = useState(null)
+  const [mixed,          setMixed]          = useState(false)
 
   const load = async () => {
     try {
       const r = await rackManagerService.getAll()
       const d = r.data
+      setMixed(!!d.mixed)
       setNr(d.num_racks ?? 3)
       setSpr(d.slots_per_rack ?? 6)
       setH(d.slot_height_mm ?? 50)
@@ -297,6 +299,13 @@ function RegalKonfiguration() {
     } finally { setSaving(false) }
   }
 
+  // Ein Formular für alle Regale passt nicht mehr: Es schriebe die gemeinsamen Werte.
+  if (mixed) return (
+    <div className="card space-y-2">
+      <p className="section-label">{tr('Regal-Konfiguration')}</p>
+      <p className="text-sm text-surface-400">{tr('Die Regale sind verschieden gebaut. Bauart, Fächer und Inhalt änderst du im Setup-Assistenten, Schritt „Regal“.')}</p>
+    </div>
+  )
   return (
     <div className="card space-y-3">
       <div>
@@ -305,72 +314,72 @@ function RegalKonfiguration() {
       </div>
       <div className="grid grid-cols-3 gap-3">
         <div>
-          <label className="text-[10px] text-surface-500 block mb-1">{tr('Anzahl Racks')}</label>
-          <input type="number" min="1" max="10" value={nr} onChange={e => handleNrChange(e.target.value)} className="w-full font-mono text-xs" />
+          <label className="text-[11px] text-surface-500 block mb-1">{tr('Anzahl Racks')}</label>
+          <input aria-label={tr('Anzahl Racks')} type="number" min="1" max="10" value={nr} onChange={e => handleNrChange(e.target.value)} className="w-full font-mono text-xs" />
         </div>
         <div>
-          <label className="text-[10px] text-surface-500 block mb-1">{tr('Fächer/Rack')}</label>
-          <input type="number" min="1" max="20" value={spr} onChange={e => setSpr(e.target.value)} className="w-full font-mono text-xs" />
+          <label className="text-[11px] text-surface-500 block mb-1">{tr('Fächer/Rack')}</label>
+          <input aria-label={tr('Fächer/Rack')} type="number" min="1" max="20" value={spr} onChange={e => setSpr(e.target.value)} className="w-full font-mono text-xs" />
         </div>
         <div>
-          <label className="text-[10px] text-surface-500 block mb-1">{tr('Fach-Höhe (mm)')}</label>
-          <input type="number" min="10" max="500" value={h} onChange={e => setH(e.target.value)} className="w-full font-mono text-xs" />
+          <label className="text-[11px] text-surface-500 block mb-1">{tr('Fach-Höhe (mm)')}</label>
+          <input aria-label={tr('Fach-Höhe (mm)')} type="number" min="10" max="500" value={h} onChange={e => setH(e.target.value)} className="w-full font-mono text-xs" />
         </div>
       </div>
       <div>
-        <label className="text-[10px] text-surface-500 block mb-1">
+        <label className="text-[11px] text-surface-500 block mb-1">
           {tr('Höhen-Toleranz (%)')} <span className="text-surface-700">{tr('— Sicherheitspuffer')}</span>
         </label>
         <div className="flex items-center gap-2">
-          <input type="number" min="0" max="100" step="1" value={margin} onChange={e => setMargin(e.target.value)} className="w-20 font-mono text-xs" />
-          <span className="text-[10px] text-surface-500">%</span>
-          {h > 0 && <span className="text-[10px] text-surface-700 font-mono">{tr('z.B. 100 mm → {0} mm effektiv', Math.round(100 * (1 + margin/100)))}</span>}
+          <input aria-label={tr('Höhen-Toleranz (%)')} type="number" min="0" max="100" step="1" value={margin} onChange={e => setMargin(e.target.value)} className="w-20 font-mono text-xs" />
+          <span className="text-[11px] text-surface-500">%</span>
+          {h > 0 && <span className="text-[11px] text-surface-700 font-mono">{tr('z.B. 100 mm → {0} mm effektiv', Math.round(100 * (1 + margin/100)))}</span>}
         </div>
       </div>
       {/* Liegt oben schon eine Platte, braucht die einfahrende Platte mehr Luft,
           als das Objekt im Ruhezustand hoch ist (sie kommt erhöht herein). */}
       <div>
-        <label className="text-[10px] text-surface-500 block mb-1">
+        <label className="text-[11px] text-surface-500 block mb-1">
           {tr('Nutzhöhe unter belegtem Fach (%)')} <span className="text-surface-700">{tr('— z. B. unter dem Magazin')}</span>
         </label>
         <div className="flex items-center gap-2">
-          <input type="number" min="0" max="100" step="5" value={stackedPct}
+          <input aria-label={tr('Nutzhöhe unter belegtem Fach (%)')} type="number" min="0" max="100" step="5" value={stackedPct}
             onChange={e => setStackedPct(e.target.value)} className="w-20 font-mono text-xs" />
-          <span className="text-[10px] text-surface-500">%</span>
-          {h > 0 && <span className="text-[10px] text-surface-700 font-mono">
+          <span className="text-[11px] text-surface-500">%</span>
+          {h > 0 && <span className="text-[11px] text-surface-700 font-mono">
             {tr('→ max. {0} mm unter einer Platte', Math.round(h * stackedPct / 100))}
           </span>}
         </div>
-        <p className="text-[10px] text-surface-600 mt-1">
+        <p className="text-[11px] text-surface-600 mt-1">
           {tr('Die Platte fährt nicht waagerecht auf ihre Endhöhe ein, sondern kommt etwa 25 mm höher herein und wird abgesenkt — beim Holen wird sie genauso angehoben. Solange von unten nach oben gefüllt wird, ist das Fach darüber in dem Moment noch leer. Über dem Magazin (immer belegt) und unter einem schon belegten Fach fehlt diese Luft, deshalb zählt dort nur ein Teil der Fachhöhe.')}
         </p>
       </div>
       <div className="border-t border-surface-700 pt-2 space-y-2">
         <div className="flex items-center gap-2">
-          <p className="text-[10px] text-surface-500 flex-1">{tr('Magazin-Fach')}</p>
-          <span className="text-[10px] text-surface-700 font-mono">{'{stack_slot}'} = {magazineSlot}</span>
+          <p className="text-[11px] text-surface-500 flex-1">{tr('Magazin-Fach')}</p>
+          <span className="text-[11px] text-surface-700 font-mono">{'{stack_slot}'} = {magazineSlot}</span>
         </div>
         <div className="flex items-center gap-2">
-          <input type="number" min="1" max="99" value={magazineSlot}
+          <input aria-label={tr('Magazin-Fach')} type="number" min="1" max="99" value={magazineSlot}
             onChange={e => setMagazineSlot(e.target.value)} className="w-20 font-mono text-xs" />
-          <span className="text-[10px] text-surface-600">{tr('Fach in jedem Rack (Standard: 7)')}</span>
+          <span className="text-[11px] text-surface-600">{tr('Fach in jedem Rack (Standard: 7)')}</span>
         </div>
       </div>
       <div className="border-t border-surface-700 pt-2 space-y-2">
-        <p className="text-[10px] text-surface-500">{tr('Platten pro Magazin')} <span className="text-surface-700">{tr('— feste Sollzahl')}</span></p>
-        <p className="text-[10px] text-surface-700">{tr('Fest je Magazin. „↺ Reset" (Regal-Ansicht) und Auffüllen stellen genau diese Zahl wieder her; sie bildet auch die Obergrenze im Magazin-Badge. Farm leert Rack 1 zuerst, dann 2, dann 3 usw.')}</p>
+        <p className="text-[11px] text-surface-500">{tr('Platten pro Magazin')} <span className="text-surface-700">{tr('— feste Sollzahl')}</span></p>
+        <p className="text-[11px] text-surface-700">{tr('Fest je Magazin. „↺ Reset" (Regal-Ansicht) und Auffüllen stellen genau diese Zahl wieder her; sie bildet auch die Obergrenze im Magazin-Badge. Farm leert Rack 1 zuerst, dann 2, dann 3 usw.')}</p>
         <div className="flex items-center gap-2 flex-wrap">
           {magazineCounts.map((cnt, ri) => (
             <div key={ri} className="flex items-center gap-1.5">
-              <span className="text-[10px] text-surface-600 font-mono">R{ri + 1}</span>
-              <input
+              <span className="text-[11px] text-surface-600 font-mono">R{ri + 1}</span>
+              <input aria-label={tr('Magazin Regal {0}', ri + 1)}
                 type="number" min="0" max="20" value={cnt}
                 onChange={e => setMagazineCounts(prev => prev.map((c, i) => i === ri ? +e.target.value : c))}
                 className="w-14 font-mono text-xs"
               />
             </div>
           ))}
-          <span className="text-[10px] text-surface-700 font-mono ml-1">
+          <span className="text-[11px] text-surface-700 font-mono ml-1">
             {tr('= {0} gesamt', magazineCounts.reduce((s, c) => s + (+c || 0), 0))}
           </span>
         </div>
@@ -517,8 +526,8 @@ function PowerSettings() {
     catch (e) { setStatus({ ok: false, msg: apiError(e) }) }
   }
 
-  const num = (key, step = '0.01') => (
-    <input type="number" step={step} min="0" value={cost[key]}
+  const num = (key, label, step = '0.01') => (
+    <input aria-label={label} type="number" step={step} min="0" value={cost[key]}
       onChange={e => setCost(c => ({ ...c, [key]: e.target.value }))}
       className="w-24 font-mono text-xs" />
   )
@@ -532,8 +541,8 @@ function PowerSettings() {
 
       {/* Steckdosen-Typ */}
       <div>
-        <label className="text-[10px] text-surface-500 block mb-1">{tr('Steckdosen-Typ')}</label>
-        <select value={cfg.plug_type} onChange={e => setCfg(c => ({ ...c, plug_type: e.target.value }))}
+        <label className="text-[11px] text-surface-500 block mb-1">{tr('Steckdosen-Typ')}</label>
+        <select aria-label={tr('Steckdosen-Typ')} value={cfg.plug_type} onChange={e => setCfg(c => ({ ...c, plug_type: e.target.value }))}
           className="text-xs h-8 py-0 px-2 bg-surface-900 border border-surface-700 rounded">
           <option value="none">{tr('Keine')}</option>
           <option value="ha">{tr('Home Assistant')}</option>
@@ -546,25 +555,25 @@ function PowerSettings() {
         const tokenAvailable = !!cfg.plug_token.trim() || cfg.plug_token_set || cfg.cam_ha_token_set
         return (
         <div className="space-y-2">
-          <p className="text-[10px] text-surface-600">{tr('Eigene Home-Assistant-URL + Long-Lived-Token eintragen. Leer lassen funktioniert nur, wenn HA bereits für die Kamera eingerichtet ist (dann werden dessen URL + Token genutzt).')}</p>
-          <label className="text-[10px] text-surface-500 block">{tr('Home-Assistant-URL')}
+          <p className="text-[11px] text-surface-600">{tr('Eigene Home-Assistant-URL + Long-Lived-Token eintragen. Leer lassen funktioniert nur, wenn HA bereits für die Kamera eingerichtet ist (dann werden dessen URL + Token genutzt).')}</p>
+          <label className="text-[11px] text-surface-500 block">{tr('Home-Assistant-URL')}
             <input value={cfg.plug_url} onChange={e => setCfg(c => ({ ...c, plug_url: e.target.value }))}
               placeholder="http://192.168.1.60:8123" className="text-xs h-8 py-0 px-2 mt-0.5 font-mono w-full" /></label>
-          <label className="text-[10px] text-surface-500 block">{tr('Long-Lived-Token')}
+          <label className="text-[11px] text-surface-500 block">{tr('Long-Lived-Token')}
             <input type="password" value={cfg.plug_token} onChange={e => setCfg(c => ({ ...c, plug_token: e.target.value }))}
               placeholder={cfg.plug_token_set || cfg.cam_ha_token_set ? '•••••• ' + tr('(gesetzt)') : tr('Token aus HA → Profil → Sicherheit')}
               className="text-xs h-8 py-0 px-2 mt-0.5 font-mono w-full" /></label>
           {!tokenAvailable && (
-            <p className="text-[10px] text-amber-400">{tr('⚠ Kein Token vorhanden — bitte Long-Lived-Token eintragen (deine Kamera nutzt kein Home Assistant).')}</p>
+            <p className="text-[11px] text-amber-400">{tr('⚠ Kein Token vorhanden — bitte Long-Lived-Token eintragen (deine Kamera nutzt kein Home Assistant).')}</p>
           )}
           <div className="grid grid-cols-1 gap-2">
-            <label className="text-[10px] text-surface-500">{tr('Schalter-Entität (switch.…)')}
+            <label className="text-[11px] text-surface-500">{tr('Schalter-Entität (switch.…)')}
               <input value={cfg.plug_switch_entity} onChange={e => setCfg(c => ({ ...c, plug_switch_entity: e.target.value }))}
                 placeholder="switch.drucker_steckdose" className="text-xs h-8 py-0 px-2 mt-0.5 font-mono w-full" /></label>
-            <label className="text-[10px] text-surface-500">{tr('Leistungs-Sensor (W, sensor.…)')}
+            <label className="text-[11px] text-surface-500">{tr('Leistungs-Sensor (W, sensor.…)')}
               <input value={cfg.plug_power_entity} onChange={e => setCfg(c => ({ ...c, plug_power_entity: e.target.value }))}
                 placeholder="sensor.drucker_power" className="text-xs h-8 py-0 px-2 mt-0.5 font-mono w-full" /></label>
-            <label className="text-[10px] text-surface-500">{tr('Energie-Zähler (kWh, sensor.…)')}
+            <label className="text-[11px] text-surface-500">{tr('Energie-Zähler (kWh, sensor.…)')}
               <input value={cfg.plug_energy_entity} onChange={e => setCfg(c => ({ ...c, plug_energy_entity: e.target.value }))}
                 placeholder="sensor.drucker_energy" className="text-xs h-8 py-0 px-2 mt-0.5 font-mono w-full" /></label>
           </div>
@@ -573,11 +582,11 @@ function PowerSettings() {
 
       {isHttp && (
         <div className="space-y-2">
-          <label className="text-[10px] text-surface-500 block">{tr('Geräte-URL')}
+          <label className="text-[11px] text-surface-500 block">{tr('Geräte-URL')}
             <input value={cfg.plug_url} onChange={e => setCfg(c => ({ ...c, plug_url: e.target.value }))}
               placeholder="http://192.168.1.61" className="text-xs h-8 py-0 px-2 mt-0.5 font-mono w-full" /></label>
           {cfg.plug_type === 'tasmota' && (
-            <label className="text-[10px] text-surface-500 block">{tr('Passwort (optional)')}
+            <label className="text-[11px] text-surface-500 block">{tr('Passwort (optional)')}
               <input type="password" value={cfg.plug_password} onChange={e => setCfg(c => ({ ...c, plug_password: e.target.value }))}
                 placeholder={cfg.plug_password_set ? '•••••• ' + tr('(gesetzt)') : ''} className="text-xs h-8 py-0 px-2 mt-0.5 font-mono w-full" /></label>
           )}
@@ -593,7 +602,7 @@ function PowerSettings() {
             <>
               <span className="text-[11px] font-mono text-surface-300">{live.watts != null ? `${Math.round(live.watts)} W` : '— W'}</span>
               {live.energy_kwh != null && <span className="text-[11px] font-mono text-surface-500">{live.energy_kwh} kWh</span>}
-              {live.on != null && <span className={`text-[10px] font-mono ${live.on ? 'text-emerald-400' : 'text-surface-600'}`}>{live.on ? tr('AN') : tr('AUS')}</span>}
+              {live.on != null && <span className={`text-[11px] font-mono ${live.on ? 'text-emerald-400' : 'text-surface-600'}`}>{live.on ? tr('AN') : tr('AUS')}</span>}
               <button onClick={() => switchPlug(true)} className="btn btn-ghost btn-sm text-xs">{tr('Ein')}</button>
               <button onClick={() => switchPlug(false)} className="btn btn-ghost btn-sm text-xs">{tr('Aus')}</button>
             </>
@@ -604,15 +613,15 @@ function PowerSettings() {
 
       {/* Auto-Abschaltung + Kosten */}
       <div className="border-t border-surface-700 pt-3 grid grid-cols-2 gap-3">
-        <label className="text-[10px] text-surface-500">{tr('Auto-Abschaltung nach Leerlauf (min)')}
+        <label className="text-[11px] text-surface-500">{tr('Auto-Abschaltung nach Leerlauf (min)')}
           <div className="flex items-center gap-2 mt-0.5">
             <input type="number" min="0" step="1" value={cost.idle_off_min}
               onChange={e => setCost(c => ({ ...c, idle_off_min: e.target.value }))} className="w-20 font-mono text-xs" />
-            <span className="text-[10px] text-surface-700">{Number(cost.idle_off_min) > 0 ? tr('min') : tr('(aus)')}</span>
+            <span className="text-[11px] text-surface-700">{Number(cost.idle_off_min) > 0 ? tr('min') : tr('(aus)')}</span>
           </div></label>
-        <label className="text-[10px] text-surface-500">{tr('Strompreis (€/kWh)')}<div className="mt-0.5">{num('power_price_eur_kwh')}</div></label>
-        <label className="text-[10px] text-surface-500">{tr('Maschinenstundensatz (€/h)')}<div className="mt-0.5">{num('machine_rate_eur_h')}</div></label>
-        <label className="text-[10px] text-surface-500">{tr('Filamentpreis (€/kg)')}<div className="mt-0.5">{num('filament_price_eur_kg', '0.5')}</div></label>
+        <label className="text-[11px] text-surface-500">{tr('Strompreis (€/kWh)')}<div className="mt-0.5">{num('power_price_eur_kwh', tr('Strompreis (€/kWh)'))}</div></label>
+        <label className="text-[11px] text-surface-500">{tr('Maschinenstundensatz (€/h)')}<div className="mt-0.5">{num('machine_rate_eur_h', tr('Maschinenstundensatz (€/h)'))}</div></label>
+        <label className="text-[11px] text-surface-500">{tr('Filamentpreis (€/kg)')}<div className="mt-0.5">{num('filament_price_eur_kg', tr('Filamentpreis (€/kg)'), '0.5')}</div></label>
       </div>
 
       <div className="flex items-center gap-2">
@@ -636,10 +645,11 @@ const ERROR_CATALOG = [
   // Seit v1.1.60: Die Farm druckt eine Datei mit Crash-Risiko nicht mehr unbeaufsichtigt.
   { key: 'crash_risk',      label: 'Kollisionsgefahr für den Arm',  desc: 'Datei ragt in die Bahn des OTTOeject oder lässt sich nicht prüfen — Vorgabe: nicht drucken', actions: ['skip', 'pause', 'stop', 'ignore'] },
   { key: 'move_timeout',    label: 'Bewegung hängt',               desc: 'OTTOeject meldet die Bewegung nicht als beendet — Arm steht an unbekannter Stelle', actions: ['pause', 'skip', 'stop'] },
+  { key: 'camera_warning',  label: 'Möglicher Fehldruck (Versuch)', desc: 'Die Kamera des Druckers vermutet Spaghetti oder eine schlechte erste Schicht', actions: ['ignore', 'warn', 'pause'] },
 ]
 // Die Vorgaben kommen vom Backend (farm_settings.ERROR_DEFAULTS, eine Quelle). Bis
 // v1.1.44 stand hier eine eigene Kopie, die mit der Zeit auseinanderlief.
-const ACTION_LABEL = { pause: 'Pausieren', skip: 'Job überspringen', stop: 'Farm stoppen', ignore: 'Ignorieren', eject: 'Platte auswerfen & weiter', defer: 'Job zurückstellen' }
+const ACTION_LABEL = { pause: 'Pausieren', skip: 'Job überspringen', stop: 'Farm stoppen', ignore: 'Ignorieren', eject: 'Platte auswerfen & weiter', defer: 'Job zurückstellen', warn: 'Nur warnen' }
 
 function ErrorStrategy() {
   const { tr } = useLanguage()
@@ -648,6 +658,9 @@ function ErrorStrategy() {
   const [retries, setRetries]   = useState(0)
   // Zeitlimit EINER OTTOeject-Bewegung — danach gilt sie als hängend (Phase 3.3).
   const [moveTimeout, setMoveTimeout] = useState(180)
+  // Höchster Druck, den der Arm holt; `endLimit` = was mit der Auswurf-Sequenz wirklich gilt.
+  const [endZ, setEndZ]         = useState(200)
+  const [endLimit, setEndLimit] = useState(null)
   const [saving, setSaving]     = useState(false)
   const [status, setStatus]     = useState(null)
   const [loaded, setLoaded]     = useState(false)
@@ -662,10 +675,13 @@ function ErrorStrategy() {
       setStrategy({ ...d, ...saved })
       setRetries(r.data.failed_retries ?? 0)
       setMoveTimeout(r.data.move_timeout_s ?? 180)
+      setEndZ(r.data.end_z_mm ?? 200)
+      setEndLimit(r.data.end_limit_mm ?? null)
       setLoaded(true)
     }).catch(e => setStatus({ ok: false, msg: tr('Nicht geladen: {0} — „Speichern“ bleibt gesperrt.', apiError(e)) }))
   }, []) // eslint-disable-line react-hooks/exhaustive-deps -- einmal laden
 
+  const endZmm = Math.max(50, Math.min(350, Math.round(Number(endZ) || 200)))
   const save = async () => {
     setSaving(true); setStatus(null)
     try {
@@ -673,7 +689,11 @@ function ErrorStrategy() {
         error_strategy: strategy,
         failed_retries: Math.max(0, Math.round(Number(retries) || 0)),
         move_timeout_s: Math.max(30, Math.min(900, Math.round(Number(moveTimeout) || 180))),
+        end_z_mm: endZmm,
       })
+      setEndZ(endZmm)
+      autofarmService.getSettings().then(r => setEndLimit(r.data.end_limit_mm ?? null))
+        .catch(e => console.warn('Wirksame Höhengrenze nicht geladen:', e?.message || e))
       setStatus({ ok: true, msg: tr('Gespeichert.') })
     } catch (e) {
       setStatus({ ok: false, msg: apiError(e) })
@@ -688,52 +708,78 @@ function ErrorStrategy() {
       </div>
       <div className="space-y-2">
         {ERROR_CATALOG.map(err => (
-          <div key={err.key} className="flex items-center gap-3 py-1.5 border-b border-surface-700 last:border-0">
-            <div className="min-w-0 flex-1">
+          <div key={err.key} className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 py-2 border-b border-surface-700 last:border-0">
+            <div className="min-w-0 sm:flex-1">
               <p className="text-xs text-surface-200">{tr(err.label)}</p>
-              <p className="text-[10px] text-surface-600">{tr(err.desc)}</p>
+              <p className="text-[11px] text-surface-600">{tr(err.desc)}</p>
               {err.key === 'print_failed' && (
                 <>
                   <div className="flex items-center gap-1.5 mt-1">
-                    <span className="text-[10px] text-surface-500">{tr('Wiederholungen:')}</span>
-                    <input type="number" min="0" max="9" value={retries}
+                    <span className="text-[11px] text-surface-500">{tr('Wiederholungen:')}</span>
+                    <input aria-label={tr('Wiederholungen:')} type="number" min="0" max="9" value={retries}
                       onChange={e => setRetries(Math.max(0, Number(e.target.value)))}
-                      className="w-12 font-mono text-xs h-6 py-0" />
+                      className="!w-20 font-mono text-xs h-6 py-0" />
                   </div>
-                  <p className="text-[10px] text-surface-400 mt-1 leading-snug">
+                  <p className="text-[11px] text-surface-400 mt-1 leading-snug">
                     {tr('„Platte auswerfen & weiter": Bett auf Z200, Tür öffnen, Platte auswerfen und ins Fach einlagern — dann startet der nächste Job automatisch. „Job überspringen" lässt die fehlgeschlagene Platte im Drucker; die Farm hält dann vor dem nächsten Einlegen an, bis du sie entnommen hast.')}
                   </p>
-                  <p className="text-[10px] text-surface-600 mt-1 leading-snug">
+                  <p className="text-[11px] text-surface-600 mt-1 leading-snug">
                     {tr('Wiederholt wird nur, solange noch nichts gedruckt wurde (sonst druckt der zweite Versuch auf die Reste des ersten). Vorgabe: 0.')}
                   </p>
                 </>
               )}
               {err.actions.includes('defer') && (
-                <p className="text-[10px] text-surface-400 mt-1 leading-snug">
+                <p className="text-[11px] text-surface-400 mt-1 leading-snug">
                   {tr('„Job zurückstellen": Der Job rückt ans Ende der Warteschlange und die Farm druckt den nächsten, der jetzt geht — entschieden wird, bevor sich etwas bewegt.')}
+                </p>
+              )}
+              {err.key === 'camera_warning' && (
+                <p className="text-[11px] text-surface-400 mt-1 leading-snug">
+                  {tr('Das Bild wertet der Drucker selbst aus, nicht Printloom. Nur für Bambu-Drucker, die das melden; am Drucker muss die Spaghetti-Erkennung an sein (Seite Drucker). Fehlalarme sind möglich, vor allem bei lockerem Infill.')}
                 </p>
               )}
               {err.key === 'move_timeout' && (
                 <>
                   <div className="flex items-center gap-1.5 mt-1">
-                    <span className="text-[10px] text-surface-500">{tr('Zeitlimit je Bewegung (s):')}</span>
-                    <input type="number" min="30" max="900" step="10" value={moveTimeout}
+                    <span className="text-[11px] text-surface-500">{tr('Zeitlimit je Bewegung (s):')}</span>
+                    <input aria-label={tr('Zeitlimit je Bewegung (s):')} type="number" min="30" max="900" step="10" value={moveTimeout}
                       onChange={e => setMoveTimeout(Number(e.target.value))}
-                      className="w-16 font-mono text-xs h-6 py-0" />
+                      className="!w-24 font-mono text-xs h-6 py-0" />
                   </div>
-                  <p className="text-[10px] text-surface-600 mt-1 leading-snug">
+                  <p className="text-[11px] text-surface-600 mt-1 leading-snug">
                     {tr('Ein Griff über mehrere Regale darf dauern — großzügig einstellen. Nach dem Zeitlimit gilt die Position des Arms als unbekannt: die nächste Bewegung referenziert automatisch zuerst.')}
                   </p>
                 </>
               )}
             </div>
-            <select value={strategy[err.key] ?? defaults[err.key] ?? err.actions[0]}
+            <select aria-label={tr(err.label)} value={strategy[err.key] ?? defaults[err.key] ?? err.actions[0]}
               onChange={e => setStrategy(s => ({ ...s, [err.key]: e.target.value }))}
               className="w-44 text-xs h-8 py-0 px-2 bg-surface-900 border border-surface-700 rounded shrink-0">
               {err.actions.map(a => <option key={a} value={a}>{tr(ACTION_LABEL[a])}</option>)}
             </select>
           </div>
         ))}
+        <div className="flex items-center gap-3 py-1.5">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs text-surface-200">{tr('Höchster Druck, den der Arm holt')}</p>
+            <p className="text-[11px] text-surface-400 leading-snug">
+              {tr('Höhere Drucke werden gedruckt, aber nicht ausgeworfen: Nichts fährt, die Farm wartet und meldet sich, bis du den Druck herausgenommen hast. Erst nach eigenen Testdrucken höher stellen.')}
+            </p>
+            <p className="text-[11px] text-surface-400 leading-snug">
+              {tr('Ab etwa 140 mm kann ein Druck oben im Drucker anstoßen, wenn der Arm die Platte anhebt. Der Wert ist für den X1C berechnet, nicht gemessen. Miss vorher den freien Platz: leere Platte vom Arm anheben lassen, an der höchsten Stelle von der Platte bis zum tiefsten Teil darüber messen, 10 mm abziehen und hier eintragen. Bleib beim ersten hohen Druck daneben.')}
+            </p>
+            {endLimit != null && endLimit < endZmm && (
+              <p className="text-[11px] text-amber-300 leading-snug">
+                {tr('Es gelten {0} mm: Tiefer fährt das Bett in deiner Auswurf-Sequenz nicht.', Math.round(endLimit))}
+              </p>
+            )}
+          </div>
+          <label className="flex items-center gap-1.5 shrink-0 text-[11px] text-surface-400">
+            <input type="number" min="50" max="350" step="5" value={endZ} disabled={!loaded}
+              aria-label={tr('Höchster Druck, den der Arm holt')}
+              onChange={e => setEndZ(e.target.value)} className="w-20 font-mono text-xs" /> mm
+          </label>
+        </div>
       </div>
       <div className="flex items-center gap-2">
         <button onClick={save} disabled={saving || !loaded} className="btn btn-secondary btn-sm">{tr('Speichern')}</button>
@@ -1030,9 +1076,9 @@ function Configuration() {
                   {tr('Printloom läuft in einem Docker-Bridge-Netz und sieht dein LAN nicht automatisch (die erkannte IP ist die Container-Adresse 172.x). Gib dein LAN-Subnetz ein und suche erneut — oder nutze „network_mode: host".')}
                 </p>
                 <div className="flex items-center gap-2">
-                  <input type="text" value={scanSubnet} onChange={e => setScanSubnet(e.target.value)}
+                  <input aria-label={tr('LAN-Subnetz')} type="text" value={scanSubnet} onChange={e => setScanSubnet(e.target.value)}
                     placeholder="192.168.1" className="text-xs font-mono py-1 w-32" />
-                  <span className="text-[10px] text-surface-600">{tr('(erste drei Zahlen deiner LAN-IP)')}</span>
+                  <span className="text-[11px] text-surface-600">{tr('(erste drei Zahlen deiner LAN-IP)')}</span>
                   <button onClick={() => runDiscover(scanSubnet)} disabled={discovering || !scanSubnet.trim()}
                     className="btn btn-secondary btn-sm disabled:opacity-50">{tr('Erneut suchen')}</button>
                 </div>
@@ -1085,11 +1131,11 @@ function Configuration() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-xs text-surface-500 block mb-1">{tr('Gerätename')}</label>
-                <input name="name" value={form.name} onChange={handleChange} placeholder={tr('z. B. Bambu Lab X1C')} required />
+                <input aria-label={tr('Gerätename')} name="name" value={form.name} onChange={handleChange} placeholder={tr('z. B. Bambu Lab X1C')} required />
               </div>
               <div>
                 <label className="text-xs text-surface-500 block mb-1">{tr('Gerätetyp')}{editId != null ? ` (${tr('nicht änderbar')})` : ''}</label>
-                <select name="device_type" value={form.device_type} onChange={handleChange} disabled={editId != null}
+                <select aria-label={tr('Gerätetyp')} name="device_type" value={form.device_type} onChange={handleChange} disabled={editId != null}
                   className={editId != null ? 'opacity-60 cursor-not-allowed' : ''}>
                   <option value="bambu_lab">Bambu Lab X1C</option>
                   <option value="moonraker">Snapmaker U1</option>
@@ -1098,11 +1144,11 @@ function Configuration() {
               </div>
               <div>
                 <label className="text-xs text-surface-500 block mb-1">{tr('IP-Adresse')}</label>
-                <input name="ip_address" value={form.ip_address} onChange={handleChange} placeholder="192.168.1.100" required />
+                <input aria-label={tr('IP-Adresse')} name="ip_address" value={form.ip_address} onChange={handleChange} placeholder="192.168.1.100" required />
               </div>
               <div>
                 <label className="text-xs text-surface-500 block mb-1">Port</label>
-                <input name="port" type="number" value={form.port} onChange={handleChange} required />
+                <input aria-label="Port" name="port" type="number" value={form.port} onChange={handleChange} required />
               </div>
             </div>
 
@@ -1113,7 +1159,7 @@ function Configuration() {
                     bisher selbst — mit Angabe ohne Umweg und ohne Netz-Probe. */}
                 <div className="col-span-2">
                   <label className="text-xs text-surface-500 block mb-1">{tr('Modell')}</label>
-                  <select name="model" value={form.model} onChange={handleChange}>
+                  <select aria-label={tr('Modell')} name="model" value={form.model} onChange={handleChange}>
                     <option value="">{tr('Nicht angegeben (automatisch erkennen)')}</option>
                     {models.filter(m => (m.driver || 'bambu') === 'bambu').map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
                   </select>
@@ -1132,11 +1178,11 @@ function Configuration() {
                 </div>
                 <div>
                   <label className="text-xs text-surface-500 block mb-1">{tr('Seriennummer')}</label>
-                  <input name="serial_number" value={form.serial_number} onChange={handleChange} placeholder={tr('z. B. 00M…')} required />
+                  <input aria-label={tr('Seriennummer')} name="serial_number" value={form.serial_number} onChange={handleChange} placeholder={tr('z. B. 00M…')} required />
                 </div>
                 <div>
                   <label className="text-xs text-surface-500 block mb-1">{tr('Zugangscode')}</label>
-                  <input name="access_code" type="password" value={form.access_code} onChange={handleChange}
+                  <input aria-label={tr('Zugangscode')} name="access_code" type="password" value={form.access_code} onChange={handleChange}
                     required={editId == null}
                     placeholder={editId != null ? tr('leer lassen = unverändert') : ''} />
                 </div>
@@ -1151,7 +1197,7 @@ function Configuration() {
               <div className="grid grid-cols-2 gap-3">
                 <div className="col-span-2">
                   <label className="text-xs text-surface-500 block mb-1">{tr('Modell')}</label>
-                  <select name="model" value={form.model || 'u1'} onChange={handleChange}>
+                  <select aria-label={tr('Modell')} name="model" value={form.model || 'u1'} onChange={handleChange}>
                     {models.filter(m => m.driver === 'moonraker').map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
                   </select>
                   <p className="text-[11px] text-surface-600 mt-1">
@@ -1160,7 +1206,7 @@ function Configuration() {
                 </div>
                 <div className="col-span-2">
                   <label className="text-xs text-surface-500 block mb-1">{tr('API-Schlüssel (optional)')}</label>
-                  <input name="access_code" type="password" value={form.access_code} onChange={handleChange}
+                  <input aria-label={tr('API-Schlüssel (optional)')} name="access_code" type="password" value={form.access_code} onChange={handleChange}
                     placeholder={editId != null ? tr('leer lassen = unverändert') : tr('nur nötig, wenn am Drucker eine Anmeldung eingerichtet ist')} />
                 </div>
               </div>
@@ -1274,7 +1320,7 @@ function Configuration() {
               <div className="mb-1 pb-2 border-b border-surface-700 space-y-1.5">
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-surface-600 w-32 shrink-0">{tr('Eingebaute Kamera')}</span>
-                  <select
+                  <select aria-label={tr('Eingebaute Kamera')}
                     value={camTypes[bambu.id] ?? 'auto'}
                     onChange={e => setCamType(bambu.id, e.target.value)}
                     className="flex-1 text-xs py-1">
@@ -1284,20 +1330,20 @@ function Configuration() {
                     <option value="none">{tr('Aus (keine eingebaute Kamera)')}</option>
                   </select>
                 </div>
-                <p className="text-[10px] text-surface-600">
+                <p className="text-[11px] text-surface-600">
                   {tr('Der P1S/A1 liefert nur ~1–wenige Bilder/s (Hardware-Limit), kein flüssiges Video. „Automatisch" prüft den Drucker selbst — nur ändern, wenn die Erkennung danebenliegt.')}
                 </p>
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-xs text-surface-600 w-32 shrink-0">{tr('Oben (Bambu / quer)')}</span>
-                <input type="text" placeholder="http://192.168.1.50:8889/bambu  (WebRTC/HLS/MJPEG)"
+                <input aria-label={tr('Oben (Bambu / quer)')} type="text" placeholder="http://192.168.1.50:8889/bambu  (WebRTC/HLS/MJPEG)"
                   value={webcamTopUrls[bambu.id] ?? ''}
                   onChange={e => setWebcamTopUrls(prev => ({ ...prev, [bambu.id]: e.target.value }))}
                   className="flex-1 text-xs font-mono py-1" />
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-xs text-surface-600 w-32 shrink-0">{tr('Unten (hochkant)')}</span>
-                <input type="text" placeholder="http://192.168.1.50:8889/stream  (WebRTC/HLS/MJPEG)"
+                <input aria-label={tr('Unten (hochkant)')} type="text" placeholder="http://192.168.1.50:8889/stream  (WebRTC/HLS/MJPEG)"
                   value={webcamUrls[bambu.id] ?? ''}
                   onChange={e => setWebcamUrls(prev => ({ ...prev, [bambu.id]: e.target.value }))}
                   className="flex-1 text-xs font-mono py-1" />
@@ -1311,21 +1357,21 @@ function Configuration() {
                 </p>
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-surface-600 w-32 shrink-0">{tr('HA-URL')}</span>
-                  <input type="text" placeholder="http://192.168.1.60:8123"
+                  <input aria-label={tr('HA-URL')} type="text" placeholder="http://192.168.1.60:8123"
                     value={haCams[bambu.id]?.url ?? ''}
                     onChange={e => setHaCams(prev => ({ ...prev, [bambu.id]: { ...prev[bambu.id], url: e.target.value } }))}
                     className="flex-1 text-xs font-mono py-1" />
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-surface-600 w-32 shrink-0">{tr('Entity-ID')}</span>
-                  <input type="text" placeholder="camera.x1c_..._kamera"
+                  <input aria-label={tr('Entity-ID')} type="text" placeholder="camera.x1c_..._kamera"
                     value={haCams[bambu.id]?.entity ?? ''}
                     onChange={e => setHaCams(prev => ({ ...prev, [bambu.id]: { ...prev[bambu.id], entity: e.target.value } }))}
                     className="flex-1 text-xs font-mono py-1" />
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-surface-600 w-32 shrink-0">{tr('Token')}</span>
-                  <input type="password" autoComplete="off"
+                  <input aria-label={tr('Token')} type="password" autoComplete="off"
                     placeholder={haCams[bambu.id]?.tokenSet ? tr('•••••• (gesetzt — leer lassen zum Behalten)') : tr('Long-Lived Access Token aus HA')}
                     value={haCams[bambu.id]?.token ?? ''}
                     onChange={e => setHaCams(prev => ({ ...prev, [bambu.id]: { ...prev[bambu.id], token: e.target.value } }))}
@@ -1338,10 +1384,10 @@ function Configuration() {
                     catch (e) { setHaTest(prev => ({ ...prev, [bambu.id]: { ok: false, detail: apiError(e) } })) }
                   }} className="btn btn-ghost btn-sm text-xs">{tr('Testen')}</button>
                   {haTest[bambu.id] === 'loading'
-                    ? <span className="text-[10px] text-surface-500">{tr('prüfe …')}</span>
+                    ? <span className="text-[11px] text-surface-500">{tr('prüfe …')}</span>
                     : haTest[bambu.id]
-                      ? <span className={`text-[10px] ${haTest[bambu.id].ok ? 'text-green-400' : 'text-red-400'}`}>{haTest[bambu.id].detail}</span>
-                      : <span className="text-[10px] text-surface-600">{tr('erst speichern, dann testen')}</span>}
+                      ? <span className={`text-[11px] ${haTest[bambu.id].ok ? 'text-green-400' : 'text-red-400'}`}>{haTest[bambu.id].detail}</span>
+                      : <span className="text-[11px] text-surface-600">{tr('erst speichern, dann testen')}</span>}
                   <HoldButton onConfirm={async () => {
                     // HA komplett entfernen (inkl. gespeichertem Token → ha_token: null löscht serverseitig).
                     try {
@@ -1358,7 +1404,7 @@ function Configuration() {
               </div>
 
               <div className="flex items-center justify-between gap-2">
-                <p className="text-[10px] text-surface-600">{tr('Typ wird automatisch erkannt — Port 8889 = WebRTC (<1 s), 8888/.m3u8 = HLS, sonst MJPEG.')}</p>
+                <p className="text-[11px] text-surface-600">{tr('Typ wird automatisch erkannt — Port 8889 = WebRTC (<1 s), 8888/.m3u8 = HLS, sonst MJPEG.')}</p>
                 <button onClick={async () => {
                   setSavingWebcam(bambu.id)
                   try {
@@ -1381,7 +1427,7 @@ function Configuration() {
                 </button>
               </div>
               {!camLoaded[bambu.id] && (
-                <p className="text-[10px] text-red-400">{tr('Kamera-Einstellungen nicht geladen — „Speichern“ bleibt gesperrt.')}</p>
+                <p className="text-[11px] text-red-400">{tr('Kamera-Einstellungen nicht geladen — „Speichern“ bleibt gesperrt.')}</p>
               )}
             </>
           )}

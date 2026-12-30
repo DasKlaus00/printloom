@@ -1,84 +1,16 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { pushToast } from '../services/toast'
-import { rackManagerService } from '../services/api'
+import { autofarmService, rackManagerService } from '../services/api'
 import { apiError } from '../services/apiError'
 import { parseNumber, parseRackForm, rackSaveError } from '../services/rackForm'
-import { slotForRow, isCompact } from '../services/rackUtils'
+import { isCompact } from '../services/rackUtils'
 import { useAutoRefresh } from '../services/useAutoRefresh'
 import { useLanguage } from '../services/i18n'
 import HoldButton from '../components/HoldButton'
+import PageHeader from '../components/PageHeader'
+import RackBoard from '../components/RackBoard'
 import RackPreview from '../components/RackPreview'
 import BusyButton from '../components/BusyButton'
-
-const STATUS_META = {
-  free:     { label: 'Leer',     dot: 'dot-gray',  bg: 'bg-surface-800',    border: 'border-surface-700' },
-  ready:    { label: 'Bereit',   dot: 'dot-green', bg: 'bg-emerald-950/30', border: 'border-emerald-800/50' },
-  printing: { label: 'Druckt',   dot: 'dot-blue',  bg: 'bg-blue-950/30',    border: 'border-blue-800/50' },
-  done:     { label: 'Fertig',   dot: 'dot-amber', bg: 'bg-amber-950/20',   border: 'border-amber-800/40' },
-  locked:   { label: 'Gesperrt', dot: 'dot-red',   bg: 'bg-red-950/20',     border: 'border-red-900/40' },
-}
-
-// Freies Fach, in dem Nachschub liegt (nur ohne Magazin).
-const PLATE_META = { label: 'Leerplatte', dot: 'dot-green', bg: 'bg-emerald-950/30', border: 'border-emerald-800/50' }
-
-function SlotCard({ id, slotLabel, slot, slotH, onReset, onLock, onPlate }) {
-  const { tr } = useLanguage()
-  const meta = slot.status === 'free' && slot.empty_plate ? PLATE_META : STATUS_META[slot.status] ?? STATUS_META.free
-  const fits = slot.object_height_mm != null && slot.object_height_mm > 0
-    ? slot.object_height_mm <= slotH
-    : null
-
-  return (
-    <div className={`rounded-lg border p-2.5 flex flex-col gap-1.5 ${meta.bg} ${meta.border}`}>
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-mono text-surface-500">{slotLabel ?? tr('Fach {0}', id)}</span>
-        <div className="flex items-center gap-2">
-          <span className={`dot ${meta.dot} ${slot.status === 'printing' ? 'animate-pulse' : ''}`} />
-          <span className="text-[10px] text-surface-400">{tr(meta.label)}</span>
-          {onPlate && slot.status === 'free' && (
-            <button onClick={() => onPlate(id)} aria-pressed={!!slot.empty_plate} aria-label={`${tr('Leerplatte')} ${id}`}
-              title={slot.empty_plate ? tr('Hier liegt KEINE leere Platte mehr')
-                : tr('Hier liegt eine leere Platte — die Farm holt sie von hier und legt nichts darauf ab')}
-              className={`hit text-xs leading-none ${slot.empty_plate ? 'text-emerald-500' : 'text-surface-500 hover:text-emerald-400'}`}>▭</button>
-          )}
-          {/* Gesperrt wird auch nach einem gescheiterten Einlagern: Da kann eine Platte
-              liegen, deshalb Entsperren halten. Sperren schadet nie und bleibt ein Tipp. */}
-          {slot.status === 'locked' ? (
-            <HoldButton compact targetKey={id} onConfirm={() => onLock(id)} aria-label={`${tr('Entsperren')} ${id}`}
-              hint={tr('Nur bestätigen, wenn die Platte wirklich heraus ist. Das Fach gilt danach als frei.')}
-              className="hit text-xs leading-none text-red-400 hover:text-surface-400">⊘</HoldButton>
-          ) : slot.status !== 'printing' && (
-            <button onClick={() => onLock(id)} title={tr('Sperren')} aria-label={`${tr('Sperren')} ${id}`}
-              className="hit text-xs leading-none transition-colors text-surface-700 hover:text-amber-400">⊙</button>
-          )}
-          {slot.status !== 'free' && slot.status !== 'locked' && (
-            <HoldButton compact className="btn-icon" targetKey={id} onConfirm={() => onReset(id)}
-              aria-label={`${tr('Auf Leer zurücksetzen')} ${id}`}
-              hint={tr('Nur bestätigen, wenn die Platte wirklich heraus ist. Das Fach gilt danach als frei.')}>✕</HoldButton>
-          )}
-        </div>
-      </div>
-
-      {slot.file_name && (
-        <p className="text-xs text-surface-300 truncate" title={slot.file_name}>{slot.file_name}</p>
-      )}
-
-      {slot.object_height_mm != null && slot.object_height_mm > 0 && (
-        <div className="flex items-center gap-1.5">
-          <div className="flex-1 bg-surface-700 rounded-full h-1 overflow-hidden">
-            <div
-              className={`h-1 rounded-full ${fits ? 'bg-emerald-500' : 'bg-red-500'}`}
-              style={{ width: `${Math.min(100, (slot.object_height_mm / slotH) * 100)}%` }}
-            />
-          </div>
-          <span className={`text-[10px] font-mono ${fits ? 'text-emerald-400' : 'text-red-400'}`}>
-            {slot.object_height_mm}mm
-          </span>
-        </div>
-      )}
-    </div>
-  )
-}
 
 /* ── Main Component ───────────────────────────────────────────────── */
 function RackManager() {
@@ -89,6 +21,8 @@ function RackManager() {
   const [slotH, setSlotH]           = useState(50)
   const [slotTol, setSlotTol]       = useState(20)   // Fächer-Toleranz (mm)
   const [saving, setSaving]         = useState(false)
+  // Ohne Auskunft gilt die Farm als laufend: Ein Fach, in das gedruckt wird, bleibt gesperrt.
+  const [farm, setFarm]             = useState({ running: true, jobs: [] })
 
   const showFeedback = (msg, ok = true) => pushToast(msg, ok ? 'success' : 'error')
 
@@ -117,6 +51,13 @@ function RackManager() {
     } catch {}
   }, [])
   useAutoRefresh(refreshData, 12000)
+  const refreshFarm = useCallback(async () => {
+    try {
+      const { data: s } = await autofarmService.getStatus(true)
+      setFarm({ running: !!s.running, jobs: s.jobs ?? [] })
+    } catch (e) { console.warn('Farm-Status nicht geladen:', e?.message || e) }
+  }, [])
+  useAutoRefresh(refreshFarm, 12000)
 
   const handleResetSlot = async (slotId) => {
     try {
@@ -157,19 +98,17 @@ function RackManager() {
     }
   }
 
-  // Bestand eines Magazins eintragen (Verlassen des Felds oder Enter).
-  const saveMagazine = async (rack, el) => {
-    const old = data?.magazine_counts?.[rack - 1] ?? 0
-    const { value, error } = parseNumber(el.value, 'magazine_count', data?.limits || {})
-    if (error) { el.value = old; showFeedback(tr('Magazin R{0}: {1}', rack, error), false); return }
-    if (value === old) return
+  // Bestand eines Magazins eintragen; `ri` zählt ab 0.
+  const saveMagazine = async (ri, text) => {
+    const { value, error } = parseNumber(text, 'magazine_count', data?.limits || {})
+    if (error) return showFeedback(tr('Magazin R{0}: {1}', ri + 1, error), false)
+    if (value === (data?.magazine_counts?.[ri] ?? 0)) return
     try {
-      await rackManagerService.setMagazine(rack, value)
+      await rackManagerService.setMagazine(ri + 1, value)
       await refreshData()
       window.dispatchEvent(new CustomEvent('printloom:rackConfigSaved'))
-      showFeedback(tr('Magazin R{0}: {1} Platten', rack, value))
+      showFeedback(tr('Magazin R{0}: {1} Platten', ri + 1, value))
     } catch (e) {
-      el.value = old
       showFeedback(rackSaveError(e) || tr('Magazin-Zähler speichern fehlgeschlagen'), false)
     }
   }
@@ -207,12 +146,10 @@ function RackManager() {
 
   const slots = data?.slots ?? {}
   const doneIds = Object.keys(slots).filter(k => slots[k].status === 'done')
-  const noMagazine = !!data && (data.magazine_slot ?? 7) <= 0
-  const nr    = data?.num_racks      ?? 3
-  const spr   = data?.slots_per_rack  ?? 6
   // Kompakt-Regal: Fachabstand und Armbewegung hängen zusammen (CompactRackPlan
   // speichert beides). Hier geändert, liefen sie auseinander — deshalb nur lesen.
   const compact = isCompact(data)
+  const locked = compact || !!data?.mixed       // verschieden gebaut: nur im Setup
 
   const counts = Object.values(slots).reduce((acc, s) => {
     acc[s.status] = (acc[s.status] ?? 0) + 1
@@ -227,23 +164,30 @@ function RackManager() {
 
   return (
     <div className="space-y-6">
+      <PageHeader title={tr('Regal')} />
 
       {/* ── Config ───────────────────────────────────────── */}
       <div className="card">
         <p className="section-label">{tr('Regal-Konfiguration')}</p>
-        {compact && (
+        {data?.mixed && (
+          <p className="text-xs text-surface-500 mb-3">
+            {tr('Die Regale sind verschieden gebaut. Bauart, Fächer und Inhalt änderst du im Setup-Assistenten, Schritt „Regal“.')}
+          </p>
+        )}
+        {compact && !data?.mixed && (
           <p className="text-xs text-surface-500 mb-3">
             {tr('Kompakt-Regal: Regale, Fächer, Fachabstand und leere Platten änderst du im Setup-Assistenten (Schritt „Regal“) — dort werden Regal und Armbewegung zusammen gespeichert.')}
           </p>
         )}
+        {!data?.mixed && <>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
           <div>
             <label className="text-xs text-surface-500 block mb-1">
               {tr('Anzahl Racks')}
               <span className="text-surface-700 ml-1">{tr('(nebeneinander)')}</span>
             </label>
-            <input
-              type="number" min="1" max={data?.limits?.num_racks?.[1]} value={numRacks} disabled={compact}
+            <input aria-label={tr('Anzahl Racks')}
+              type="number" min="1" max={data?.limits?.num_racks?.[1]} value={numRacks} disabled={locked}
               onChange={e => setNumRacks(e.target.value)}
               className="font-mono w-full"
             />
@@ -253,16 +197,16 @@ function RackManager() {
               {tr('Fächer pro Rack')}
               <span className="text-surface-700 ml-1">{tr('(übereinander)')}</span>
             </label>
-            <input
-              type="number" min="1" max={data?.limits?.slots_per_rack?.[1]} value={slotsPerRack} disabled={compact}
+            <input aria-label={tr('Fächer pro Rack')}
+              type="number" min="1" max={data?.limits?.slots_per_rack?.[1]} value={slotsPerRack} disabled={locked}
               onChange={e => setSlotsPerRack(e.target.value)}
               className="font-mono w-full"
             />
           </div>
           <div>
             <label className="text-xs text-surface-500 block mb-1">{tr('Fachhöhe (mm)')}</label>
-            <input
-              type="number" min="10" max="500" step="1" value={slotH} disabled={compact}
+            <input aria-label={tr('Fachhöhe (mm)')}
+              type="number" min="10" max="500" step="1" value={slotH} disabled={locked}
               onChange={e => setSlotH(e.target.value)}
               className="font-mono w-full"
             />
@@ -272,12 +216,12 @@ function RackManager() {
               {tr('Fächer-Toleranz (mm)')}
               <span className="text-surface-700 ml-1">{tr('(Überstand nach oben)')}</span>
             </label>
-            <input
+            <input aria-label={tr('Fächer-Toleranz (mm)')}
               type="number" min="0" max="100" step="1" value={slotTol}
               onChange={e => setSlotTol(e.target.value)}
               className="font-mono w-full"
             />
-            <p className="text-[10px] text-surface-600 mt-1">
+            <p className="text-[11px] text-surface-600 mt-1">
               {tr('Wie weit ein Objekt über sein oberstes Fach ragen darf, bevor ein weiteres reserviert wird. Höher = weniger Fächer, aber Kollisionsgefahr.')}
             </p>
           </div>}
@@ -288,13 +232,14 @@ function RackManager() {
           topDown={compact} limits={data?.limits} />
 
         <div className="flex items-center gap-4">
-          <BusyButton busy={saving} busyLabel={tr('Speichert...')} onClick={handleSave} disabled={saving || !hasChanges || compact} className="btn btn-primary">{tr('Speichern')}</BusyButton>
+          <BusyButton busy={saving} busyLabel={tr('Speichert...')} onClick={handleSave} disabled={saving || !hasChanges || locked} className="btn btn-primary">{tr('Speichern')}</BusyButton>
           {data && (
             <span className="text-xs text-surface-600 font-mono">
               {tr('Aktuell: {0} Racks × {1} Fächer = {2} gesamt · {3} mm', data.num_racks, data.slots_per_rack, data.num_racks * data.slots_per_rack, data.slot_height_mm)}
             </span>
           )}
         </div>
+        </>}
       </div>
 
       {/* ── Stats ────────────────────────────────────────── */}
@@ -328,61 +273,9 @@ function RackManager() {
           </div>
         </div>
 
-        <div
-          className="grid gap-3"
-          style={{ gridTemplateColumns: `repeat(${nr}, minmax(0, 1fr))` }}
-        >
-          {Array.from({length: nr}, (_, r) => (
-            <div key={r+1}>
-              <p className="text-xs font-semibold text-center text-surface-400 mb-2 font-mono tracking-wide">
-                {tr('Rack {0}', r+1)}
-              </p>
-              {data && !noMagazine && (
-                <label className="flex items-center justify-center gap-2 mb-2 text-xs text-surface-400">
-                  {tr('Magazin')}
-                  {/* key: ein neuer Bestand vom Server ersetzt den Feldinhalt */}
-                  <input key={data.magazine_counts?.[r] ?? 0} type="number" min="0" defaultValue={data.magazine_counts?.[r] ?? 0}
-                    onBlur={e => saveMagazine(r+1, e.target)} onKeyDown={e => { if (e.key === 'Enter') e.target.blur() }}
-                    aria-label={tr('Magazin R{0} — Bestand nach dem Auffüllen hier setzen', r+1)}
-                    className="w-16 text-sm font-mono text-center" />
-                </label>
-              )}
-              <div className="space-y-2">
-                {Array.from({length: spr}, (_, s) => {
-                  const s2   = slotForRow(data, s, spr) - 1  // oben: höchstes Fach bzw. Kompakt Fach 1
-                  const id   = `${r+1}-${s2+1}`
-                  const slot = slots[id]
-                  if (!slot) return null
-                  return (
-                    <SlotCard
-                      key={id}
-                      id={id}
-                      slotLabel={tr('Fach {0}', s2+1)}
-                      slot={slot}
-                      slotH={data?.slot_height_mm ?? 50}
-                      onReset={handleResetSlot}
-                      onLock={handleLockSlot}
-                      onPlate={noMagazine ? togglePlate : undefined}
-                    />
-                  )
-                })}
-              </div>
-            </div>
-          ))}
-        </div>
-
-        {/* Legend */}
-        <div className="mt-4 pt-3 border-t border-surface-700 flex gap-5 flex-wrap">
-          {Object.entries(STATUS_META).map(([key, meta]) => (
-            <div key={key} className="flex items-center gap-1.5 text-xs text-surface-500">
-              <span className={`dot ${meta.dot}`} />
-              {tr(meta.label)}
-            </div>
-          ))}
-          <span className="ml-auto text-xs text-surface-700">
-            {tr('Status wird von Auto Farm verwaltet')}
-          </span>
-        </div>
+        <RackBoard rackData={data} jobs={farm.jobs} running={farm.running}
+          onClear={handleResetSlot} onLock={handleLockSlot} onPlate={togglePlate} onMagazine={saveMagazine} />
+        <p className="mt-4 pt-3 border-t border-surface-700 text-xs text-surface-500">{tr('Status wird von Auto Farm verwaltet')}</p>
       </div>
 
     </div>

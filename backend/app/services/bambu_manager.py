@@ -152,6 +152,12 @@ def steady(device) -> bool:
     return bool(c and c.connected and getattr(c, "synced", False))
 
 
+def connection_no(device) -> tuple:
+    """Kennung der jetzigen Verbindung. Bleibt sie gleich, war der Drucker nicht aus."""
+    c = _clients.get(_key(device))
+    return id(c), getattr(c, "connects", 0)
+
+
 def fresh_report(device, wait_s: float = 5.0) -> bool:
     """Jetzt einen Vollreport holen und abwarten. False = keiner gekommen. Blockiert."""
     if not ensure(device):

@@ -32,7 +32,7 @@ function UploadedAt({ iso }) {
   const datum = d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit', year: 'numeric' })
   const zeit  = d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })
   return (
-    <span className="text-[10px] text-surface-600 font-mono whitespace-nowrap"
+    <span className="text-[11px] text-surface-600 font-mono whitespace-nowrap"
           title={tr('Hochgeladen am {0} um {1} Uhr', datum, zeit)}>
       <Icon name="clock" size={11} /> {datum} {zeit}
     </span>
@@ -151,8 +151,8 @@ function AmsInfoPanel({ fileId, fileType }) {
             <>
               {info.warning && (
                 <div className="flex items-start gap-1.5 px-2 py-1.5 rounded bg-amber-950/40 border border-amber-800/60">
-                  <span className="text-amber-400 text-[10px] mt-0.5">⚠</span>
-                  <p className="text-[10px] text-amber-300">{info.warning}</p>
+                  <span className="text-amber-400 text-[11px] mt-0.5">⚠</span>
+                  <p className="text-[11px] text-amber-300">{info.warning}</p>
                 </div>
               )}
               <div className="space-y-1">
@@ -169,7 +169,7 @@ function AmsInfoPanel({ fileId, fileType }) {
                 ))}
               </div>
               <div className="flex items-center gap-2 pt-1 border-t border-surface-700">
-                <span className="text-[10px] text-surface-600">ams_mapping:</span>
+                <span className="text-[11px] text-surface-600">ams_mapping:</span>
                 <code className="text-[11px] text-emerald-400 font-mono">{info.ams_mapping_str}</code>
                 <button
                   onClick={async () => {
@@ -241,22 +241,22 @@ function FileFilaments({ fileId, amsSlots }) {
       </button>
       {open && (
         <div className="mt-2 pl-2 border-l border-surface-700 space-y-1.5">
-          {fils === null && <p className="text-[10px] text-surface-600 animate-pulse">{tr('Lese…')}</p>}
-          {fils && fils.length === 0 && <p className="text-[10px] text-surface-600">{tr('Keine Filament-Info in der Datei')}</p>}
+          {fils === null && <p className="text-[11px] text-surface-600 animate-pulse">{tr('Lese…')}</p>}
+          {fils && fils.length === 0 && <p className="text-[11px] text-surface-600">{tr('Keine Filament-Info in der Datei')}</p>}
           {fils && fils.length > 0 && amsSlots.length === 0 && (
-            <p className="text-[10px] text-surface-600">{tr('Kein AMS erkannt — Drucker offline?')}</p>
+            <p className="text-[11px] text-surface-600">{tr('Kein AMS erkannt — Drucker offline?')}</p>
           )}
           {(fils ?? []).map((f, i) => {
             const slot = amsSlots.find(s => s.gid === map[i])
             const mism = slot && materialBase(f.type) && materialBase(slot.type) && materialBase(f.type) !== materialBase(slot.type)
             return (
-              <div key={i} className="flex items-center gap-1.5 text-[10px]">
+              <div key={i} className="flex items-center gap-1.5 text-[11px]">
                 <ColorDot hex={f.color} size="w-3.5 h-3.5" />
                 <span className="text-surface-300 w-14 truncate" title={f.color ? colorLabel(f.color) : ''}>{f.type || '?'}</span>
                 <span className="text-surface-700">→</span>
                 {amsSlots.length > 0 ? (
-                  <select value={map[i] ?? ''} onChange={e => { const n = [...map]; n[i] = +e.target.value; save(n) }}
-                    className={`flex-1 text-[10px] font-mono h-6 py-0 ${mism ? 'border-red-700 text-red-300' : ''}`}>
+                  <select aria-label={tr('AMS-Fach für {0}', f.type || '?')} value={map[i] ?? ''} onChange={e => { const n = [...map]; n[i] = +e.target.value; save(n) }}
+                    className={`flex-1 text-[11px] font-mono h-6 py-0 ${mism ? 'border-red-700 text-red-300' : ''}`}>
                     {amsSlots.map(s => (
                       <option key={s.gid} value={s.gid}>[{s.gid}] {s.type}{s.color ? ` · ${colorLabel(s.color)}` : ''}</option>
                     ))}
@@ -265,16 +265,16 @@ function FileFilaments({ fileId, amsSlots }) {
                   <span className="text-surface-500 font-mono">{f.color ? colorLabel(f.color) : ''}</span>
                 )}
                 {slot && <ColorDot hex={slot.color} size="w-3.5 h-3.5" />}
-                {mism && <span className="text-red-400 text-[10px] shrink-0" title={tr('Anderes Material — Druck pausiert')}>⚠</span>}
+                {mism && <span className="text-red-400 text-[11px] shrink-0" title={tr('Anderes Material — Druck pausiert')}>⚠</span>}
               </div>
             )
           })}
           {saveErr && (
-            <p className="text-[10px] text-red-400" role="alert">{tr('AMS-Zuordnung nicht gespeichert: {0}', saveErr)}</p>
+            <p className="text-[11px] text-red-400" role="alert">{tr('AMS-Zuordnung nicht gespeichert: {0}', saveErr)}</p>
           )}
           {fils && fils.length > 0 && amsSlots.length > 0 && (
             <div className="flex items-center gap-3 pt-0.5">
-              <span className="text-[10px] text-surface-600">{manual ? tr('Manuell — wird beim Druck verwendet') : tr('Automatisch (Material + Farbe)')}</span>
+              <span className="text-[11px] text-surface-600">{manual ? tr('Manuell — wird beim Druck verwendet') : tr('Automatisch (Material + Farbe)')}</span>
               {manual && <button onClick={resetAuto} className="text-xs text-blue-400 hover:text-blue-300">{tr('↺ Automatisch')}</button>}
             </div>
           )}
@@ -305,9 +305,9 @@ function ColHeader({ label, width, sortable, sortActive, sortDir, onSort, values
           filtered || sortActive ? 'text-blue-300 bg-blue-950/30' : 'text-surface-200 hover:bg-surface-700/50'}`}
         title={tr('Sortieren / filtern')}>
         <span className="truncate">{label}</span>
-        {sortActive && <span className="text-[10px]">{sortDir === 'asc' ? '↑' : '↓'}</span>}
+        {sortActive && <span className="text-[11px]">{sortDir === 'asc' ? '↑' : '↓'}</span>}
         {filtered && <span className="w-1.5 h-1.5 rounded-full bg-blue-400 shrink-0" />}
-        <span className="ml-auto text-[10px] opacity-60">▼</span>
+        <span className="ml-auto text-[11px]" aria-hidden="true">▼</span>
       </button>
       {open && (
         <div className="absolute left-0 top-full mt-1 z-menu min-w-[11rem] card p-1 shadow-xl border border-surface-700 max-h-72 overflow-y-auto">
@@ -321,7 +321,7 @@ function ColHeader({ label, width, sortable, sortActive, sortDir, onSort, values
           {values && (
             <>
               <button onClick={() => { onPick('all'); setOpen(false) }} className={`${item} ${!filtered ? 'text-blue-300' : 'text-surface-300'}`}>{tr('Alle anzeigen')}</button>
-              {values.length === 0 && <p className="px-2 py-1 text-[10px] text-surface-600">{tr('(keine Werte)')}</p>}
+              {values.length === 0 && <p className="px-2 py-1 text-[11px] text-surface-600">{tr('(keine Werte)')}</p>}
               {values.map(v => (
                 <button key={v} onClick={() => { onPick(v); setOpen(false) }}
                   className={`${item} font-mono ${activeValue === v ? 'text-blue-300' : 'text-surface-300'}`}>{v}</button>
@@ -346,8 +346,8 @@ function PlateList({ file, onQueuePlate, onSendPlate, bambuId, enqueuing, sendin
       .catch(() => { if (alive) setPlates([]) })
     return () => { alive = false }
   }, [file.id])
-  if (plates === null) return <p className="text-[10px] text-surface-600 mt-1.5">{tr('Lade Platten…')}</p>
-  if (!plates.length)  return <p className="text-[10px] text-surface-600 mt-1.5">{tr('Keine Platten-Infos in der Datei gefunden')}</p>
+  if (plates === null) return <p className="text-[11px] text-surface-600 mt-1.5">{tr('Lade Platten…')}</p>
+  if (!plates.length)  return <p className="text-[11px] text-surface-600 mt-1.5">{tr('Keine Platten-Infos in der Datei gefunden')}</p>
   return (
     <div className="mt-1.5 space-y-1 border-t border-surface-700 pt-1.5">
       {plates.map(p => (
@@ -400,8 +400,10 @@ function CrashWarning({ fileId, plate = null }) {
   return (
     <>
       <button onClick={() => setOpen(true)}
-        className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-red-600 text-white text-xs font-bold hover:bg-red-500 shrink-0 animate-pulse"
-        title={tr('Mögliche Kollision mit dem OTTOeject-Arm — klicken für Details')}>!</button>
+        className="hit group shrink-0" aria-label={tr('Mögliche Kollision mit dem OTTOeject-Arm — klicken für Details')}
+        title={tr('Mögliche Kollision mit dem OTTOeject-Arm — klicken für Details')}>
+        <span aria-hidden="true" className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-red-600 text-white text-xs font-bold group-hover:bg-red-500 animate-pulse">!</span>
+      </button>
       {open && (
         <Sheet title={tr('Wahrscheinliche Kollision mit dem OTTOeject-Arm')} onClose={() => setOpen(false)}
           footer={<button onClick={() => setOpen(false)} className="btn btn-secondary btn-sm">{tr('Verstanden')}</button>}>
@@ -444,7 +446,7 @@ function FileRow({ file, meta, folderOptions, folderById, searching, selected, o
 
   return (
     <div className={`px-3 py-2.5 rounded-xl border transition-colors group ${selected ? 'bg-blue-950/20 border-blue-800/50' : 'bg-surface-900 border-surface-700/60 hover:border-surface-600'}`}>
-      <div className="flex items-start gap-2.5">
+      <div className="flex flex-wrap sm:flex-nowrap items-start gap-2.5">
         {isPrintable && (
           <label className="hit -m-2 shrink-0 cursor-pointer" title={tr('Für Queue auswählen')}>
             <input type="checkbox" checked={selected} onChange={onToggleSelect} aria-label={tr('Für Queue auswählen')}
@@ -456,7 +458,7 @@ function FileRow({ file, meta, folderOptions, folderById, searching, selected, o
 
         <div className="min-w-0 flex-1 space-y-1.5">
           {/* Name */}
-          <input value={nameF.value} onChange={e => nameF.set(e.target.value)}
+          <input aria-label={tr('Dateiname')} value={nameF.value} onChange={e => nameF.set(e.target.value)}
             onBlur={() => save(nameF, 'original_filename', file.original_filename)}
             className="text-sm font-medium h-7 py-0 px-2" />
 
@@ -470,7 +472,7 @@ function FileRow({ file, meta, folderOptions, folderById, searching, selected, o
               <input type="color" value={colorVal}
                 onChange={e => { colorF.set(e.target.value); colorF.commit(); onSaveField(file.id, { color: e.target.value }) }}
                 className="w-11 h-[var(--hit-sm)] p-0.5 cursor-pointer shrink-0" title={tr('Farbe')} />
-              <input value={colorF.value} onChange={e => colorF.set(e.target.value)} onBlur={() => save(colorF, 'color', file.color)}
+              <input aria-label={tr('#Farbe')} value={colorF.value} onChange={e => colorF.set(e.target.value)} onBlur={() => save(colorF, 'color', file.color)}
                 placeholder={tr('#Farbe')} className={`${fld} font-mono w-20`} />
             </span>
             <input value={tagsF.value} onChange={e => tagsF.set(e.target.value)} onBlur={() => save(tagsF, 'tags', file.tags)}
@@ -483,14 +485,15 @@ function FileRow({ file, meta, folderOptions, folderById, searching, selected, o
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-[10px] text-surface-600 font-mono">{(file.file_size / 1024).toFixed(1)} KB · ID {file.id}</span>
+            <span className="text-[11px] text-surface-600 font-mono">{(file.file_size / 1024).toFixed(1)} KB · ID {file.id}</span>
             <UploadedAt iso={file.uploaded_at} />
             {isPrintable && <MetaChips meta={meta} />}
             {isPrintable && <CrashWarning fileId={file.id} />}
             {/* Multi-Plate-Badge: aufklappen → Platten einzeln (Zeit/Höhe/Druck/Queue) */}
             {isPrintable && (meta?.plate_count ?? 0) > 1 && (
               <button onClick={() => setShowPlates(s => !s)}
-                className={`text-xs px-1.5 py-0.5 rounded border font-mono transition-colors ${
+                aria-expanded={showPlates}
+                className={`hit gap-1 text-xs px-2 rounded border font-mono transition-colors ${
                   showPlates ? 'border-blue-600 bg-blue-950/50 text-blue-200'
                              : 'border-blue-800/50 bg-blue-950/30 text-blue-300 hover:border-blue-600'}`}
                 title={tr('Diese Datei enthält {0} Platten — aufklappen für Einzeldruck', meta.plate_count)}>
@@ -498,7 +501,7 @@ function FileRow({ file, meta, folderOptions, folderById, searching, selected, o
               </button>
             )}
             {searching && file.folder_id != null && folderById[file.folder_id] && (
-              <span className="text-[10px] text-surface-600"><Icon name="folder" size={11} /> {folderById[file.folder_id].name}</span>
+              <span className="text-[11px] text-surface-600"><Icon name="folder" size={11} /> {folderById[file.folder_id].name}</span>
             )}
           </div>
           {isPrintable && <FileFilaments fileId={file.id} amsSlots={amsSlots} />}
@@ -508,7 +511,7 @@ function FileRow({ file, meta, folderOptions, folderById, searching, selected, o
           )}
         </div>
 
-        <div className="flex items-center gap-2 flex-shrink-0">
+        <div className="flex items-center justify-end gap-2 flex-shrink-0 w-full sm:w-auto">
           {isPrintable && (
             <button onClick={() => onQueue([file], 1)} disabled={enqueuing}
               className="btn btn-primary btn-sm" title={tr('In die Auto-Farm-Queue legen')}>{tr('+ Queue')}</button>
@@ -941,8 +944,9 @@ function FileLibrary() {
         <p className="section-label">
           {tr('Upload')}{breadcrumb.length > 0 && <span className="text-surface-600 normal-case font-normal"> → {breadcrumb.map(b => b.name).join(' / ')}</span>}
         </p>
-        <div
+        <div role="button" tabIndex={0} aria-label={tr('Dateien auswählen')}
           onClick={() => inputRef.current?.click()}
+          onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); inputRef.current?.click() } }}
           onDragOver={(e) => { e.preventDefault(); setDrag(true) }}
           onDragLeave={() => setDrag(false)}
           onDrop={handleDrop}
@@ -1004,7 +1008,7 @@ function FileLibrary() {
               <Switch on={useAms} onChange={toggleAms} label="AMS" />
             </label>
             <div className="w-52">
-              <input type="text" placeholder={tr('Alle Ordner durchsuchen…')} value={search} onChange={e => setSearch(e.target.value)} />
+              <input aria-label={tr('Alle Ordner durchsuchen…')} type="text" placeholder={tr('Alle Ordner durchsuchen…')} value={search} onChange={e => setSearch(e.target.value)} />
             </div>
           </div>
         </div>
@@ -1012,7 +1016,7 @@ function FileLibrary() {
         {/* New folder */}
         {!searching && (
           <div className="flex items-center gap-2 mb-4">
-            <input ref={newFolderRef} type="text" placeholder={tr('Neuer Ordner…')} value={newFolder}
+            <input aria-label={tr('Neuer Ordner…')} ref={newFolderRef} type="text" placeholder={tr('Neuer Ordner…')} value={newFolder}
               onChange={e => setNewFolder(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && createFolder()}
               className="text-sm h-8 py-0 max-w-xs" />
@@ -1032,10 +1036,10 @@ function FileLibrary() {
             <span className="text-sm text-blue-200 font-medium">{tr('{0} ausgewählt', selectedFiles.length)}</span>
             <div className="flex items-center gap-1">
               <span className="text-[11px] text-surface-400">{tr('Menge je Datei')}</span>
-              <button onClick={() => setQty(c => Math.max(1, c - 1))}
+              <button aria-label={tr('Menge verringern')} onClick={() => setQty(c => Math.max(1, c - 1))}
                 className="btn btn-ghost btn-sm !px-2">−</button>
               <span className="text-[11px] font-mono text-surface-200 w-5 text-center">{qty}</span>
-              <button onClick={() => setQty(c => Math.min(50, c + 1))}
+              <button aria-label={tr('Menge erhöhen')} onClick={() => setQty(c => Math.min(50, c + 1))}
                 className="btn btn-ghost btn-sm !px-2">+</button>
             </div>
             <BusyButton busy={enqueuing} busyLabel={tr('Füge hinzu…')} onClick={() => enqueueFiles(selectedFiles, qty)} disabled={enqueuing}
@@ -1075,7 +1079,7 @@ function FileLibrary() {
             <ColHeader label={tr('Größe')} width="6rem" sortable sortActive={sortBy === 'size'} sortDir={sortDir} onSort={sortByCol('size')} tr={tr} />
             <ColHeader label={tr('Druckzeit')} width="7rem" sortable sortActive={sortBy === 'time'} sortDir={sortDir} onSort={sortByCol('time')} tr={tr} />
             <ColHeader label={tr('Datum')} width="7rem" sortable sortActive={sortBy === 'date'} sortDir={sortDir} onSort={sortByCol('date')} tr={tr} />
-            <span className="ml-auto pr-1 text-[10px] text-surface-600 font-mono shrink-0">{tr('{0} Datei(en)', visibleFiles.length)}</span>
+            <span className="ml-auto pr-1 text-[11px] text-surface-600 font-mono shrink-0">{tr('{0} Datei(en)', visibleFiles.length)}</span>
           </div>
         )}
 
@@ -1105,7 +1109,7 @@ function FileLibrary() {
                 </svg>
                 <div className="min-w-0 flex-1">
                   {renamingId === folder.id ? (
-                    <input autoFocus defaultValue={folder.name}
+                    <input aria-label={tr('Ordnername')} autoFocus defaultValue={folder.name}
                       onClick={e => e.stopPropagation()}
                       onKeyDown={e => { if (e.key === 'Enter') renameFolder(folder, e.target.value); if (e.key === 'Escape') setRenamingId(null) }}
                       onBlur={e => renameFolder(folder, e.target.value)}
@@ -1119,7 +1123,7 @@ function FileLibrary() {
                   </p>
                 </div>
                 <button onClick={(e) => { e.stopPropagation(); setRenamingId(folder.id) }}
-                  className="btn-icon opacity-0 group-hover:opacity-100 transition-opacity" title={tr('Ordner umbenennen')}>
+                  className="btn-icon opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity" title={tr('Ordner umbenennen')}>
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>
                   </svg>

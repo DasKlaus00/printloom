@@ -8,7 +8,7 @@ import { apiError } from '../services/apiError'
 import { printerState, finishStep } from '../services/printerState'
 import { amsClimate } from '../services/amsUtils'
 import { controlService, printerService, deviceSettingsService, klipperConfigService, rackManagerService } from '../services/api'
-import { isCompact } from '../services/rackUtils'
+import { racksOf } from '../services/rackUtils'
 import { grabFromMagazine } from '../services/magazineGrab'
 import { useLanguage, locale } from '../services/i18n'
 import HoldButton from '../components/HoldButton'
@@ -56,8 +56,8 @@ function TempGauge({ label, current, target }) {
   return (
     <div className="bg-surface-900/80 rounded-xl border border-surface-700/50 p-2.5 space-y-1.5">
       <div className="flex items-center justify-between">
-        <span className="text-[10px] text-surface-500">{label}</span>
-        <span className={`text-[10px] font-mono ${target > 0 ? 'text-amber-400' : 'text-surface-600'}`}>
+        <span className="text-[11px] text-surface-500">{label}</span>
+        <span className={`text-[11px] font-mono ${target > 0 ? 'text-amber-400' : 'text-surface-600'}`}>
           {target > 0 ? `↗ ${target}°` : '—'}
         </span>
       </div>
@@ -108,7 +108,7 @@ function AmsPanel({ units, activeSlot, deviceId }) {
       <div className="space-y-3">
         {units.map(unit => (
           <div key={unit.id}>
-            <p className="text-[10px] text-surface-500 mb-1.5">
+            <p className="text-[11px] text-surface-500 mb-1.5">
               AMS {unit.id + 1} · {amsClimate(unit)}
             </p>
             <div className="grid grid-cols-4 gap-1.5">
@@ -121,22 +121,22 @@ function AmsPanel({ units, activeSlot, deviceId }) {
                     isActive ? 'border-blue-500 bg-blue-950/30' : empty ? 'border-surface-700 bg-surface-950 opacity-60' : 'border-surface-700 bg-surface-900'
                   }`}>
                     <ColorDot hex={slot.color} size="w-5 h-5" title={empty ? tr('Leer') : undefined} />
-                    <p className="text-[10px] font-mono text-surface-300 leading-none">{slot.type || '—'}</p>
-                    <p className="text-[10px] text-surface-600">S{gid + 1}</p>
+                    <p className="text-[11px] font-mono text-surface-300 leading-none">{slot.type || '—'}</p>
+                    <p className="text-[11px] text-surface-600">S{gid + 1}</p>
                     {slot.remain >= 0 && (
                       <div className="w-full bg-surface-800 rounded-full h-px">
                         <div className="h-px rounded-full bg-emerald-500" style={{ width: `${slot.remain}%` }} />
                       </div>
                     )}
-                    {isActive && <span className="text-[10px] text-blue-400 animate-pulse">{tr('aktiv')}</span>}
+                    {isActive && <span className="text-[11px] text-blue-400 animate-pulse">{tr('aktiv')}</span>}
                     <div className="flex items-center gap-1 pt-0.5">
                       <button onClick={() => readSlot(unit.id, slot.id)} disabled={busy || !deviceId}
-                        className="w-5 h-5 flex items-center justify-center rounded border border-surface-700 text-xs text-surface-400 hover:text-surface-100 hover:border-surface-500 disabled:opacity-30 transition-colors"
-                        title={tr('Slot neu einlesen (RFID) — wenn die Spule nicht erkannt wurde')}>⟳</button>
+                        className="hit rounded border border-surface-700 text-xs text-surface-400 hover:text-surface-100 hover:border-surface-500 disabled:opacity-30 transition-colors"
+                        aria-label={tr('Slot neu einlesen (RFID) — wenn die Spule nicht erkannt wurde')} title={tr('Slot neu einlesen (RFID) — wenn die Spule nicht erkannt wurde')}>⟳</button>
                       {!empty && !isActive && (
                         <button onClick={() => loadSlot(gid)} disabled={busy || !deviceId}
-                          className="w-5 h-5 flex items-center justify-center rounded border border-surface-700 text-xs text-surface-400 hover:text-emerald-300 hover:border-emerald-700 disabled:opacity-30 transition-colors"
-                          title={tr('Dieses Filament in den Extruder laden')}><Icon name="arrowUp" /></button>
+                          className="hit rounded border border-surface-700 text-xs text-surface-400 hover:text-emerald-300 hover:border-emerald-700 disabled:opacity-30 transition-colors"
+                          aria-label={tr('Dieses Filament in den Extruder laden')} title={tr('Dieses Filament in den Extruder laden')}><Icon name="arrowUp" /></button>
                       )}
                     </div>
                   </div>
@@ -147,9 +147,9 @@ function AmsPanel({ units, activeSlot, deviceId }) {
         ))}
       </div>
       {msg && (
-        <p className={`mt-2 text-[10px] font-mono ${msg.err ? 'text-red-400' : 'text-emerald-400'}`}>{msg.text}</p>
+        <p className={`mt-2 text-[11px] font-mono ${msg.err ? 'text-red-400' : 'text-emerald-400'}`}>{msg.text}</p>
       )}
-      <p className="mt-1 text-[10px] text-surface-600">
+      <p className="mt-1 text-[11px] text-surface-600">
         {tr('Laden/Entladen heizt die Düse und dauert ~1 Minute — Fortschritt am Drucker. Während eines Drucks gesperrt (Pause ist ok).')}
       </p>
     </div>
@@ -164,7 +164,7 @@ function PositionDisplay({ pos, loading }) {
       X <span className="text-surface-100">{pos.x}</span>{' '}
       Y <span className="text-surface-100">{pos.y}</span>{' '}
       Z <span className="text-cyan-400 font-semibold">{pos.z}</span>
-      {pos.homed_axes && <span className="ml-2 text-surface-500 text-[10px]">homed: {pos.homed_axes}</span>}
+      {pos.homed_axes && <span className="ml-2 text-surface-500 text-[11px]">homed: {pos.homed_axes}</span>}
     </span>
   )
 }
@@ -204,7 +204,7 @@ function KlipperConfigViewer() {
       <div className="flex items-center justify-between">
         <div>
           <p className="section-label">{tr('Klipper Konfiguration')}</p>
-          <p className="text-[10px] text-surface-600 mt-0.5">{tr('Nur lesend — Mainsail config/')}</p>
+          <p className="text-[11px] text-surface-600 mt-0.5">{tr('Nur lesend — Mainsail config/')}</p>
         </div>
         <button onClick={loadList} disabled={loading} className="btn btn-ghost btn-sm">
           {loading ? '…' : files === null ? tr('Laden') : '↺'}
@@ -212,7 +212,7 @@ function KlipperConfigViewer() {
       </div>
 
       {error && (
-        <p className="text-[10px] text-red-400 font-mono px-2 py-1 bg-red-950/20 border border-red-900/40 rounded">{error}</p>
+        <p className="text-[11px] text-red-400 font-mono px-2 py-1 bg-red-950/20 border border-red-900/40 rounded">{error}</p>
       )}
 
       {files === null && !error && (
@@ -243,8 +243,8 @@ function KlipperConfigViewer() {
 
       {selected && content !== null && (
         <div className="space-y-1.5">
-          <p className="text-[10px] text-surface-500 font-mono">{selected}</p>
-          <pre className="text-[10px] font-mono text-surface-400 bg-surface-950 border border-surface-700 rounded-lg p-3 max-h-64 overflow-auto whitespace-pre-wrap break-words leading-relaxed">
+          <p className="text-[11px] text-surface-500 font-mono">{selected}</p>
+          <pre className="text-[11px] font-mono text-surface-400 bg-surface-950 border border-surface-700 rounded-lg p-3 max-h-64 overflow-auto whitespace-pre-wrap break-words leading-relaxed">
             {content}
           </pre>
         </div>
@@ -377,7 +377,8 @@ export default function Steuerung() {
     window.addEventListener('printloom:rackConfigSaved', loadRack)
     return () => window.removeEventListener('printloom:rackConfigSaved', loadRack)
   }, [loadRack])
-  const compact = isCompact(rack)
+  // Die Makros kennen nur Original-Regale: Steht irgendwo ein Kompakt-Regal, sperrt sie das Backend.
+  const compact = racksOf(rack).some(r => r.compact)
   const slotBlocked = busy || !rack
   const hasMagazine = (rack?.magazine_slot || 0) > 0
   const magazineEmpty = hasMagazine && !((rack?.magazine_counts?.[0] ?? 0) > 0)
@@ -558,20 +559,20 @@ export default function Steuerung() {
                 </div>
                 {fileName && (
                   <div className="px-2.5 py-1 rounded-lg bg-surface-900 border border-surface-700">
-                    <p className="text-[10px] text-surface-500">{tr('Druckt')}</p>
+                    <p className="text-[11px] text-surface-500">{tr('Druckt')}</p>
                     <p className="text-xs text-surface-200 truncate max-w-[200px]">{fileName}</p>
                   </div>
                 )}
               </div>
               <div className="flex items-center gap-2">
                 <div className="flex items-center gap-1">
-                  <span className="text-[10px] text-surface-600">{tr('Warnschwelle')}</span>
-                  <input type="number" min="1" max="100" value={tempThreshold}
+                  <span className="text-[11px] text-surface-600">{tr('Warnschwelle')}</span>
+                  <input aria-label={tr('Warnschwelle')} type="number" min="1" max="100" value={tempThreshold}
                     onChange={e => { const v = Math.max(1, Number(e.target.value)); setTempThreshold(v); localStorage.setItem('ottomat3d_temp_threshold', String(v)) }}
                     className="w-12 font-mono text-xs" />
-                  <span className="text-[10px] text-surface-600">°C</span>
+                  <span className="text-[11px] text-surface-600">°C</span>
                 </div>
-                {lastUpdated && <p className="text-[10px] text-surface-600 font-mono">{lastUpdated.toLocaleTimeString(locale())}</p>}
+                {lastUpdated && <p className="text-[11px] text-surface-600 font-mono">{lastUpdated.toLocaleTimeString(locale())}</p>}
                 <button onClick={() => setAutoRefresh(v => !v)}
                   title={farmRunning ? tr('Live über die Verbindung der laufenden Farm') : tr('Auto-Aktualisierung alle 15 s')}
                   className={`btn btn-sm ${autoRefresh ? 'btn-primary' : 'btn-ghost'}`}>
@@ -585,8 +586,8 @@ export default function Steuerung() {
 
             {tempWarnings.length > 0 && (
               <div className="mt-2 px-3 py-2 rounded-lg bg-red-950/40 border border-red-800 text-red-300">
-                <p className="text-[10px] font-semibold mb-1">{tr('Temperaturwarnung')}</p>
-                {tempWarnings.map((w, i) => <p key={i} className="text-[10px] font-mono">{w}</p>)}
+                <p className="text-[11px] font-semibold mb-1">{tr('Temperaturwarnung')}</p>
+                {tempWarnings.map((w, i) => <p key={i} className="text-[11px] font-mono">{w}</p>)}
               </div>
             )}
 
@@ -599,7 +600,7 @@ export default function Steuerung() {
                 <div className="w-full bg-surface-900 rounded-full h-2.5 overflow-hidden">
                   <div className="h-2.5 rounded-full bg-gradient-to-r from-blue-700 to-blue-400 transition-all" style={{ width: `${progress ?? 0}%` }} />
                 </div>
-                <div className="flex justify-between text-[10px] text-surface-500 font-mono">
+                <div className="flex justify-between text-[11px] text-surface-500 font-mono">
                   <span>{tr('Schicht {0} / {1}', layer ?? '—', totalLayer ?? '—')}</span>
                   {remMin > 0 && <span>{tr('{0} verbleibend', fmtDur(remMin * 60))}</span>}
                 </div>
@@ -627,11 +628,11 @@ export default function Steuerung() {
             </div>
             {editWebcam ? (
               <div className="space-y-2">
-                <input type="text" placeholder="http://192.168.x.x:8080/mjpeg"
+                <input aria-label={tr('Webcam-URL')} type="text" placeholder="http://192.168.x.x:8080/mjpeg"
                   value={editWebcamUrl} onChange={e => setEditWebcamUrl(e.target.value)}
                   className="w-full font-mono text-sm" />
                 <button onClick={saveWebcam} className="btn btn-primary btn-sm">{tr('Speichern')}</button>
-                <p className="text-[10px] text-surface-600">
+                <p className="text-[11px] text-surface-600">
                   {tr('Externe Kamera (MJPEG/HTTP). Für die eingebaute X1C-Kamera einfach „Live (X1C)“.')}
                 </p>
               </div>
@@ -640,8 +641,8 @@ export default function Steuerung() {
                 {liveCamErr ? (
                   <div className="absolute inset-0 flex flex-col items-center justify-center text-surface-600 gap-2 px-4 text-center">
                     <p className="text-xs">{tr('X1C-Kamera nicht erreichbar')}</p>
-                    {liveCamMsg && <p className="text-[10px] font-mono text-red-400/80 break-all max-w-full">{liveCamMsg}</p>}
-                    <p className="text-[10px] text-surface-700">{tr('„LAN-Modus Liveview" am Drucker aktivieren (Einstellungen → Allgemein), im selben Netz sein und sicherstellen, dass keine andere App (Bambu Studio / Handy-App) die Kamera belegt.')}</p>
+                    {liveCamMsg && <p className="text-[11px] font-mono text-red-400/80 break-all max-w-full">{liveCamMsg}</p>}
+                    <p className="text-[11px] text-surface-700">{tr('„LAN-Modus Liveview" am Drucker aktivieren (Einstellungen → Allgemein), im selben Netz sein und sicherstellen, dass keine andere App (Bambu Studio / Handy-App) die Kamera belegt.')}</p>
                     <button onClick={connectLiveCam} className="btn btn-ghost btn-sm mt-1">{tr('Neu verbinden')}</button>
                   </div>
                 ) : camReady ? (
@@ -650,27 +651,27 @@ export default function Steuerung() {
                       onError={() => { setLiveCamErr(true); if (!liveCamMsg) setLiveCamMsg(tr('Stream-Verbindung abgebrochen')) }}
                       className="w-full h-full object-contain" />
                   ) : (
-                    <div className="absolute inset-0 flex items-center justify-center text-surface-600 text-[10px]">{tr('Pausiert (Seite im Hintergrund)')}</div>
+                    <div className="absolute inset-0 flex items-center justify-center text-surface-600 text-[11px]">{tr('Pausiert (Seite im Hintergrund)')}</div>
                   )
                 ) : (
                   <div className="absolute inset-0 flex items-center justify-center text-surface-500 text-xs">
                     {tr('Verbinde mit Kamera …')}
                   </div>
                 )}
-                <span className="absolute top-2 left-2 text-[10px] font-mono px-1.5 py-0.5 rounded bg-red-600/80 text-white">● LIVE</span>
+                <span className="absolute top-2 left-2 text-[11px] font-mono px-1.5 py-0.5 rounded bg-red-600/80 text-white">● LIVE</span>
               </div>
             ) : webcamUrl ? (
               <div className="relative bg-black rounded-xl overflow-hidden" style={{ aspectRatio: '16/9' }}>
                 {imgErr ? (
                   <div className="absolute inset-0 flex flex-col items-center justify-center text-surface-600 gap-2">
                     <p className="text-xs">{tr('Webcam nicht erreichbar')}</p>
-                    <p className="text-[10px] font-mono text-surface-700">{webcamUrl}</p>
+                    <p className="text-[11px] font-mono text-surface-700">{webcamUrl}</p>
                   </div>
                 ) : camVisible ? (
                   <img src={webcamUrl} alt="Webcam" onError={() => setImgErr(true)} onLoad={() => setImgErr(false)}
                     className="w-full h-full object-contain" />
                 ) : (
-                  <div className="absolute inset-0 flex items-center justify-center text-surface-600 text-[10px]">{tr('Pausiert (Seite im Hintergrund)')}</div>
+                  <div className="absolute inset-0 flex items-center justify-center text-surface-600 text-[11px]">{tr('Pausiert (Seite im Hintergrund)')}</div>
                 )}
               </div>
             ) : (
@@ -697,7 +698,7 @@ export default function Steuerung() {
           <div className="card space-y-3">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <p className="section-label">{tr('Drucker')}</p>
-              <select value={activePrId} onChange={e => { setActivePrId(e.target.value); localStorage.setItem('activePrinter', e.target.value) }} className="text-xs py-1">
+              <select aria-label={tr('Drucker')} value={activePrId} onChange={e => { setActivePrId(e.target.value); localStorage.setItem('activePrinter', e.target.value) }} className="text-xs py-1">
                 {PRINTER_PROFILES.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
               </select>
             </div>
@@ -738,20 +739,20 @@ export default function Steuerung() {
                 <HoldButton onConfirm={() => runMacro('TEST_STORAGE_RACK_CONFIGURATION', 'Test Rack')} disabled={slotBlocked} hint={armHint}>Test Rack</HoldButton>
               )}
             </div>
-            {!rack && <p className="text-[10px] text-amber-400">{tr('Regal-Aufbau nicht geladen — Fach-Makros gesperrt.')}</p>}
+            {!rack && <p className="text-[11px] text-amber-400">{tr('Regal-Aufbau nicht geladen — Fach-Makros gesperrt.')}</p>}
             {compact ? (
-              <p className="text-[11px] text-surface-500">{tr('Kompakt-Regal: Die alten Fach-Makros passen nicht dazu. Regal-Bewegungen im Tab „Drucker & Regale“ testen.')}</p>
+              <p className="text-[11px] text-surface-500">{tr('Kompakt-Regal: Die alten Fach-Makros passen nicht dazu. Regal-Bewegungen testest du unter „Kalibrierung“.')}</p>
             ) : (<>
             <div>
               {/* Holen NUR aus dem Magazin — Vorrat an leeren Platten.
                   Aus den Lager-Fächern (1–6) wird nie geholt, dort liegen fertige Drucke. */}
-              <p className="text-[10px] text-surface-500 mb-1.5">{tr('Holen aus dem Magazin (Regal 1)')}</p>
+              <p className="text-[11px] text-surface-500 mb-1.5">{tr('Holen aus dem Magazin (Regal 1)')}</p>
               <HoldButton onConfirm={grabMagazine} disabled={slotBlocked || !hasMagazine || magazineEmpty} hint={armHint}>{tr('Aus Magazin holen')}</HoldButton>
               {magazineEmpty && <p className="text-[11px] text-amber-400 mt-1">{tr('Magazin leer — Bestand im Regal eintragen')}</p>}
             </div>
             <div>
               {/* Einlagern NUR in die Lager-Fächer (1–6), nie ins Magazin. */}
-              <p className="text-[10px] text-surface-500 mb-1.5">{tr('Einlagern in Fach')}</p>
+              <p className="text-[11px] text-surface-500 mb-1.5">{tr('Einlagern in Fach')}</p>
               <div className="flex gap-1.5 flex-wrap">{slotBtns('STORE_TO_SLOT')}</div>
             </div>
             </>)}
@@ -767,7 +768,7 @@ export default function Steuerung() {
           <div className="card space-y-3">
             <div className="flex items-center justify-between">
               <p className="section-label">{tr('Z Kalibrierung')}</p>
-              <button onClick={fetchPos} disabled={posLoading} className="btn-icon">
+              <button onClick={fetchPos} disabled={posLoading} className="btn-icon" aria-label={tr('Position neu lesen')} title={tr('Position neu lesen')}>
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/>
                   <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
@@ -776,7 +777,7 @@ export default function Steuerung() {
             </div>
             <PositionDisplay pos={pos} loading={posLoading} />
             <div>
-              <p className="text-[10px] text-surface-500 mb-1.5">{tr('Schrittweite (mm)')}</p>
+              <p className="text-[11px] text-surface-500 mb-1.5">{tr('Schrittweite (mm)')}</p>
               <GlideTabs label={tr('Schrittweite (mm)')} value={jogStep} onChange={setJogStep} className="!flex w-full [&>button]:flex-1 font-mono"
                 options={[0.1, 0.5, 1, 5, 10].map(s => ({ id: s, label: String(s) }))} />
             </div>
@@ -785,7 +786,7 @@ export default function Steuerung() {
               <button onClick={() => jogZ(-jogStep)} disabled={busy} className="btn btn-ghost btn-sm">Z −{jogStep}</button>
             </div>
             <div className="flex gap-2">
-              <input type="number" step="0.1" placeholder={tr('Z Zielwert mm')} value={targetZ}
+              <input aria-label={tr('Z Zielwert mm')} type="number" step="0.1" placeholder={tr('Z Zielwert mm')} value={targetZ}
                 onChange={e => setTargetZ(e.target.value)}
                 className="flex-1 text-xs font-mono" />
               <HoldButton onConfirm={moveToZ} disabled={busy || !targetZ} hint={armHint}>{tr('Fahren')}</HoldButton>

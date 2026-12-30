@@ -16,6 +16,7 @@ pytest.importorskip("fastapi")
 pytest.importorskip("httpx")
 
 
+from height_mock import masse  # noqa: E402
 from app.routers import autofarm as af  # noqa: E402
 
 
@@ -37,7 +38,7 @@ def test_stopp_waehrend_der_hoehenanalyse_verliert_den_job_nicht(farm, monkeypat
     async def hoehe(job):
         af._farm["running"] = False          # Farm wird gestoppt, während wir warten
         return 12.5, 0.2
-    monkeypatch.setattr(af, "_job_height", hoehe)
+    monkeypatch.setattr(af, "_measure_job", masse(hoehe))
     out = asyncio.run(af.enqueue_job(_req()))
     gespeichert = json.loads(farm.read_text(encoding="utf-8"))["jobs"]
     assert [j["id"] for j in gespeichert] == [out["id"]]
@@ -50,7 +51,7 @@ def test_scheitert_platte_2_wird_keine_eingereiht(monkeypatch):
         if job["plate"] == 2:
             raise RuntimeError("Platte 2 nicht lesbar")
         return 10.0, 0.2
-    monkeypatch.setattr(af, "_job_height", hoehe)
+    monkeypatch.setattr(af, "_measure_job", masse(hoehe))
     with pytest.raises(RuntimeError):
         asyncio.run(af.add_library_jobs(3, "teil.3mf", [(1, 2, "A"), (2, 2, "B")]))
     assert af._farm["jobs"] == []
@@ -59,7 +60,7 @@ def test_scheitert_platte_2_wird_keine_eingereiht(monkeypatch):
 def test_alle_platten_bekommen_eigene_ids(monkeypatch):
     async def hoehe(job):
         return 10.0, 0.2
-    monkeypatch.setattr(af, "_job_height", hoehe)
+    monkeypatch.setattr(af, "_measure_job", masse(hoehe))
     af._farm["jobs"] = [{"id": 4, "fileName": "alt.3mf"}]
     ids = asyncio.run(af.add_library_jobs(3, "teil.3mf", [(1, 2, "A"), (2, 2, "B")]))
     assert ids == [5, 6]
@@ -70,7 +71,7 @@ def test_alle_platten_bekommen_eigene_ids(monkeypatch):
 def test_id_vom_client_wird_ignoriert(monkeypatch):
     async def hoehe(job):
         return 10.0, 0.2
-    monkeypatch.setattr(af, "_job_height", hoehe)
+    monkeypatch.setattr(af, "_measure_job", masse(hoehe))
     af._farm["jobs"] = [{"id": 9, "fileName": "alt.3mf", "status": "pending"}]
     out = asyncio.run(af.enqueue_job(_req(id=9)))
     assert out["id"] == 10 and [j["id"] for j in af._farm["jobs"]] == [9, 10]
@@ -81,7 +82,7 @@ def test_gleichzeitig_eingereiht_ergibt_zwei_ids(monkeypatch):
     async def hoehe(job):
         await asyncio.sleep(0)
         return 10.0, 0.2
-    monkeypatch.setattr(af, "_job_height", hoehe)
+    monkeypatch.setattr(af, "_measure_job", masse(hoehe))
 
     async def beide():
         return await asyncio.gather(af.enqueue_job(_req()), af.enqueue_job(_req()))
@@ -93,7 +94,7 @@ def test_gleichzeitig_eingereiht_ergibt_zwei_ids(monkeypatch):
 def test_ohne_laufende_farm_geht_es_in_die_gespeicherte_warteschlange(farm, monkeypatch):
     async def hoehe(job):
         return 10.0, 0.2
-    monkeypatch.setattr(af, "_job_height", hoehe)
+    monkeypatch.setattr(af, "_measure_job", masse(hoehe))
     af._farm["running"] = False
     farm.write_text(json.dumps({"jobs": [{"id": 2, "fileId": 1, "fileName": "x.3mf"}]}),
                     encoding="utf-8")

@@ -127,6 +127,11 @@ async def _receive(request: Request, dest: Path) -> int:
 _units = print_file.print_units   # eine Quelle (seit v1.1.58 in print_file)
 
 
+def _end_limit() -> float:
+    from app.routers.autofarm import end_limit_mm
+    return end_limit_mm()
+
+
 def _analyze(path: str, ftype: str, plate, ams_raw: dict, x_max: Optional[float]) -> dict:
     """Crash-Zone, Fachhöhe und Spulen für EINE Druck-Einheit. `x_max` = Bettbreite des
     Farm-Druckers (None = unbekannt → „nicht geprüft")."""
@@ -147,9 +152,12 @@ def _analyze(path: str, ftype: str, plate, ams_raw: dict, x_max: Optional[float]
     height_mm = h.get("computed_height_mm") or 0.0
     # Höhe unbekannt (keine Z-Angaben) ist nicht „passt ins Regal" (bis v1.1.59 kam
     # dann gar kein Urteil, und das Plugin sagte „Farm-Check ok").
-    height = {"max_z_mm": h.get("max_z_mm"), "height_mm": height_mm or None, "ok": None}
+    height = {"max_z_mm": h.get("max_z_mm"), "height_mm": height_mm or None, "ok": None,
+              "print_height_mm": h.get("print_height_mm") or None, "by_hand": None}
     if height_mm > 0:
         height.update(rack_logic.storable(height_mm, rack))
+        # Gedruckt wird er, aber der Arm holt ihn nicht: Jemand nimmt ihn von Hand heraus.
+        height["by_hand"] = h["print_height_mm"] > _end_limit()
     usage = print_file.filament_usage(path, ftype, plate)
     exact = bool(farm_settings.read().get("exact_color_only", False))
     return {"plate": plate, "crash": crash, "height": height,
@@ -183,15 +191,19 @@ def info():
     finally:
         db.close()
     rack = rack_store.load()
+    # Verschieden gebaut: die Werte des ersten Regals, in das Drucke kommen.
+    first = next((r for r in rack_logic.rack_numbers(rack) if rack_logic.takes_prints(rack, r)), 1)
+    shape = rack_logic.rack_cfg(rack, first)
     return {
         "api": API_VERSION,
         "version": _get_current_version(),
         "printers": printers,
         "limits": {
             "crash": crash_check.limits(x_max),
-            "rack": {"slot_height_mm": rack.get("slot_height_mm"),
+            "end_z_mm": _end_limit(),
+            "rack": {"slot_height_mm": shape.get("slot_height_mm"),
                      "slot_tolerance_mm": rack_logic.tolerance_of(rack),
-                     "slots_per_rack": rack.get("slots_per_rack"),
+                     "slots_per_rack": shape.get("slots_per_rack"),
                      "num_racks": rack.get("num_racks"),
                      "max_height_mm": rack_logic.storable(0, rack)["max_height_mm"]},
         },

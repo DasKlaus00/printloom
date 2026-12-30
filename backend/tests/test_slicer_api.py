@@ -195,7 +195,9 @@ def test_upload_legt_in_bibliothek_und_warteschlange(client, db, farm, x1c, tmp_
     assert jobs == [{"id": 1, "fileId": row.id, "fileName": "Halter.gcode.3mf", "slot": "1-0",
                      "status": "pending", "progress": 0, "remaining": 0, "estimatedMinutes": None,
                      "amsMap": "", "layerHeightMm": 0.0, "object_height_mm": None, "plate": None,
-                     "plateTotal": None, "plateName": "", "tag": "", "reason": ""}]
+                     "plateTotal": None, "plateName": "", "tag": "", "reason": ""}
+                    | {k: jobs[0][k] for k in ("print_height_mm", "height_exact")} | {"object_height_mm": 69.0}]
+    assert jobs[0]["print_height_mm"] == 69.0 and jobs[0]["height_exact"] is False
     assert autofarm._farm["jobs"] == jobs
     assert r["job_ids"] == [1]
     assert r["checks"][0]["crash"]["crash_risk"] is False

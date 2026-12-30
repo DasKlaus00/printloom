@@ -44,7 +44,7 @@ FARM_LOG_SHOWN = 40
 BAMBU_VALUE_KEYS = ("gcode_state", "mc_print_stage", "stg_cur", "print_error", "mc_percent",
                     "mc_remaining_time", "layer_num", "total_layer_num", "subtask_name",
                     "nozzle_diameter", "nozzle_type", "nozzle_temper", "nozzle_target_temper",
-                    "bed_temper", "bed_target_temper", "chamber_temper", "home_flag", "sdcard",
+                    "bed_temper", "bed_target_temper", "chamber_temper", "home_flag", "gcode_start_time", "sdcard",
                     "wifi_signal", "spd_lvl", "print_type", "lifecycle", "fail_reason")
 
 

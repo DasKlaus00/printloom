@@ -48,6 +48,7 @@ class BambuLabMQTT:
         # Kam auf DIESER Verbindung schon ein Vollreport? Sonst kann der Cache noch den Stand
         # von vor dem Abriss zeigen, auch wenn schon Teil-Telegramme eintrafen.
         self.synced = False
+        self.connects = 0            # ein neu gestarteter Drucker heißt immer: neue Verbindung
         self.full_reports = 0        # gezählt statt gestoppt: Die Uhr von Windows ist zu grob
         self._connected_event = threading.Event()
         # Persistenter Modus (bambu_manager): einmal verbinden, danach hält paho die
@@ -300,6 +301,7 @@ class BambuLabMQTT:
         self.synced = False
         if rc == 0:
             self.connected = True
+            self.connects += 1
             logger.info(f"{getattr(self.device, 'name', '?')}: Bambu Lab MQTT connected to "
                         f"{credentials.mask_address(self.device.ip_address)}")
             self.subscribe()

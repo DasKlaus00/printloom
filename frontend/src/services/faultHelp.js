@@ -15,6 +15,8 @@ export const FAULT_ACTIONS = {
   open_ams:              { label: 'AMS öffnen', page: 'steuerung' },
   open_files:            { label: 'Datei-Bibliothek öffnen', page: 'files' },
   open_drucker:          { label: 'Drucker-Tab öffnen', page: 'drucker' },
+  plate_clean:           { label: 'Platte ist sauber: neu drucken', hold: true, hint: 'Nur bestätigen, wenn du nachgesehen hast: Auf der Platte liegen keine Reste.' },
+  swap_plate:            { label: 'Platte tauschen: neu drucken', hold: true, hint: 'Der Fehldruck wird ausgeworfen und eingelagert, dann beginnt der Job auf einer leeren Platte. Der OTTOeject-Arm fährt sofort los.' },
   skip_job:              { label: 'Job überspringen', hold: true, hint: 'Der Job wird ausgelassen, die Farm macht mit dem nächsten weiter.' },
   stop:                  { label: '■ Stopp', hold: true, hint: 'Die Farm stoppt. Ein laufender Druck wird abgebrochen.' },
 }
@@ -23,9 +25,14 @@ export const visibleActions = (help) => (help?.actions || []).filter(a => Object
 
 /* Hier ist Fortsetzen selbst die Bestätigung: „trotzdem drucken“ bzw. „nachgesehen,
    die Platte ist weg“ (die Farm bucht danach leer). */
-const RESUME_CONFIRMS = ['crash_risk', 'gripper_unknown', 'gripper_full', 'gripper_empty', 'bed_unknown', 'move_timeout', 'eject_failed']
+const RESUME_CONFIRMS = ['crash_risk', 'gripper_unknown', 'gripper_full', 'gripper_empty', 'bed_unknown', 'move_timeout', 'eject_failed', 'too_tall', 'too_tall_end', 'bed_lost', 'door_shut']
 export const needsHold = (action, cls) =>
   !!FAULT_ACTIONS[action]?.hold || (action === 'resume' && RESUME_CONFIRMS.includes(cls))
+
+/* Muss erst die Karte beantwortet werden? Dann hielte die Farm nach „Fortsetzen“ sofort
+   wieder an oder lehnte es ab. */
+export const choiceFirst = (help) => !!help && !(help.actions || []).includes('resume')
+  && (help.actions || []).some(a => a === 'plate_clean' || a.startsWith('confirm_'))
 
 /* Ersetzt die Karte den älteren Abbruch-Hinweis? Nur wenn sie selbst den Zustand klären
    kann — sonst verschwände die einzige Möglichkeit zum Quittieren. */
@@ -39,6 +46,10 @@ export function trFarmText(text) {
   let m
   if ((m = s.match(/^(\d+) mm ist zu hoch für das Regal — nicht gedruckt$/))) return tr('{0} mm ist zu hoch für das Regal — nicht gedruckt', m[1])
   if ((m = s.match(/^(\d+) mm ist zu hoch für das Regal$/))) return tr('{0} mm ist zu hoch für das Regal', m[1])
+  if ((m = s.match(/^(\d+) mm hoch, der Arm holt höchstens (\d+) mm$/)))
+    return tr('{0} mm hoch, der Arm holt höchstens {1} mm', m[1], m[2])
+  if ((m = s.match(/^Auswurf nach Druckfehler misslungen \((.*)\) — Platte manuell entnehmen, dann fortsetzen$/s)))
+    return tr('Auswurf nach Druckfehler misslungen ({0}) — Platte manuell entnehmen, dann fortsetzen', m[1])
   if ((m = s.match(/^kein freies Fach für (\d+) mm$/))) return tr('kein freies Fach für {0} mm', m[1])
   if ((m = s.match(/^Fach (\S+) ist belegt, der Druck für Fach (\S+) ragt dort hinein$/)))
     return tr('Fach {0} ist belegt, der Druck für Fach {1} ragt dort hinein', m[1], m[2])

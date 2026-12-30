@@ -5,14 +5,14 @@ Vorlage (z. B. Tür bei Geräte-Macros) darf eine laufende Anlage nicht aussperr
 Und unlesbar heißt nicht in Ordnung: Was sich nicht erzeugen oder prüfen lässt,
 ist ein Fehler.
 """
-from app.services import geometry_check, stress_test
+from app.services import end_height, geometry_check, rack_logic, stress_test
 from app.services import ottoeject_motion as motion
 
 # Fach-Fahrten, die Werte des Regals brauchen
 _RACK_OPS = ("grab", "grab_magazine", "store")
 
 
-def _step_op(step: dict, kind_of):
+def step_op(step: dict, kind_of):
     t, v = step.get("type"), str(step.get("value") or "")
     if t == "app_op":
         return motion.canon_op(v)
@@ -24,10 +24,10 @@ def driven_ops(steps: list, geom: dict, printer, kind_of) -> set:
     `steps` sind die aktiven Schritte, `kind_of` erkennt die Art eines Geräte-Macros."""
     ops = set()
     for st in steps:
-        op = _step_op(st, kind_of)
+        op = step_op(st, kind_of)
         if op and (st.get("type") == "app_op" or motion.op_uses_gcode(geom, op, printer)):
             ops.add(op)
-    if motion.is_compact(geom):     # Greifen und Ablegen fahren dort immer als G-code
+    if motion.only_gcode(geom):     # Greifen und Ablegen fahren dort immer als G-code
         ops |= {"grab", "store"}
     return ops
 
@@ -37,19 +37,21 @@ def calls_for(ops: set, geom: dict) -> list:
 
     Bewusst alle statt nur der gerade freien: Ein unerreichbares Fach fiele sonst
     erst mit der fertigen Platte im Greifer auf."""
-    racks = motion.rack_numbers(geom)
-    spr = int(geom.get("storage_slots") or 0)
-    mag = motion.magazine_slot(geom)
-    stock = [s for s in range(1, spr + 1) if s != mag]
-    calls = []
+    source, target, calls = [], [], []
+    for r in motion.real_racks(geom):
+        view, content = motion.for_rack(geom, r), motion.content_of(geom, r)
+        mag = motion.magazine_slot(view)
+        stock = [s for s in range(1, int(view.get("storage_slots") or 0) + 1) if s != mag]
+        if content != rack_logic.CONTENT_PRINTS:
+            # ohne Magazin liegen die leeren Platten in den Lagerfächern
+            source += [(None, r, mag)] if mag > 0 else [("grab", r, s) for s in stock]
+        if content != rack_logic.CONTENT_EMPTY:
+            target += [(r, s) for s in stock]
     for op in sorted(ops):
         if op in ("grab", "grab_magazine"):
-            if mag > 0:
-                calls += [(op, r, mag) for r in racks]
-            else:       # ohne Magazin liegen die leeren Platten in den Lagerfächern
-                calls += [("grab", r, s) for r in racks for s in stock]
+            calls += [(fixed or op, r, s) for fixed, r, s in source]
         elif op == "store":
-            calls += [(op, r, s) for r in racks for s in stock]
+            calls += [(op, r, s) for r, s in target]
         else:
             calls.append((op, 1, 1))
     return calls
@@ -58,7 +60,8 @@ def calls_for(ops: set, geom: dict) -> list:
 def _count_variants(geom: dict, op: str) -> list:
     """Beim Klemm-Greifer hängt die Magazin-Höhe vom Füllstand ab: eine und volle
     Belegung prüfen, damit nicht der zufällige Bestand beim Start entscheidet."""
-    if op not in ("grab", "grab_magazine") or motion.magazine_slot(geom) <= 0:
+    if op not in ("grab", "grab_magazine") or not any(
+            motion.magazine_slot(motion.for_rack(geom, r)) > 0 for r in motion.real_racks(geom)):
         return [geom]
     from app.services import rack_store
     data = rack_store.load()
@@ -106,9 +109,65 @@ def structure_problems(geom: dict, ops: set, printer) -> list:
     return out
 
 
+def rack_problems(geom: dict, data: dict, ops: set = None) -> list:
+    """Verschieden gebaute Regale: Was die Achsprüfung nicht sehen kann. `ops`: was gefahren
+    wird (None = auch Regale). Fahren Geräte-Makros, zählen unsere Regal-Werte nicht.
+
+    Eine Verwechslung der Bauart bleibt oft innerhalb der Achsen (eine Original-Ablage fährt
+    am Kompakt-Regal zwei Platten zu hoch ein). Darum muss hier alles belegt sein."""
+    if not rack_logic.is_mixed(data):
+        if ops is not None and not ops & {"grab", "grab_magazine", "store"}:
+            return []
+        # Auch lauter gleiche Regale: Nach einem Umbau gelten die alten Werte nicht mehr.
+        out = [f"Regal {r} ist noch nicht eingemessen (Kalibrierung)"
+               for r in motion.real_racks(geom) if r in (geom.get("remeasure") or [])]
+        # Regal-Datei und Geometrie werden nacheinander gespeichert: Bricht es dazwischen ab,
+        # plante die Farm mit einem anderen Abstand, als der Arm fährt.
+        wrong = next((p for r in motion.real_racks(geom) if (p := _pitch_problem(geom, data, r))), None)
+        return out or ([wrong] if wrong else [])
+    out = []
+    if motion.gripper_motion(geom) != "magnet":
+        out.append("Verschieden gebaute Regale gehen nur mit dem Magnet-Greifer")
+    if not geometry_check.limits_known(geometry_check.limits_from(geom)):
+        out.append("Achsgrenzen unbekannt — im Drucker-Tab „Grenzen vom Gerät holen“")
+    racks = motion.real_racks(geom)
+    if not any(rack_logic.takes_prints(data, r) for r in racks):
+        out.append("Kein Regal nimmt Drucke auf")
+    if not any(rack_logic.holds_empty_plates(data, r) for r in racks):
+        out.append("In keinem Regal liegen leere Platten")
+    store_z = motion._magnet_z(geom)[1]
+    for r in racks:
+        if f"rack:{r}" not in (geom.get("calibrated") or {}) or r in (geom.get("remeasure") or []):
+            out.append(f"Regal {r} ist noch nicht eingemessen (Kalibrierung)")
+            continue
+        driven = _driven_pitch(geom, r)
+        if not rack_logic.is_compact(rack_logic.rack_cfg(data, r)) and driven < store_z + 4:
+            out.append(f"Regal {r}: Fachabstand {driven:g} mm ist zu klein für ein Original-Regal, "
+                       f"die Platte fährt {store_z:g} mm über dem Fach ein")
+        wrong = _pitch_problem(geom, data, r)
+        if wrong:
+            out.append(wrong)
+    return out
+
+
+def _driven_pitch(geom: dict, r: int) -> float:
+    return motion.rack_block(geom, r)["slot_gap"] + motion.SLOT_Z_EXTRA
+
+
+def _pitch_problem(geom: dict, data: dict, r: int):
+    """Passt der geplante Platz je Fach zu dem Abstand, den der Arm fährt? Kompakt genau;
+    beim Original-Regal darf der Arm weiter fahren als geplant, nie enger."""
+    planned, driven = rack_logic.slot_height_of(data, r), _driven_pitch(geom, r)
+    compact = rack_logic.is_compact(rack_logic.rack_cfg(data, r))
+    if planned <= driven + 0.5 and (not compact or planned >= driven - 0.5):
+        return None
+    return (f"Regal {r}: Der Platz je Fach ist mit {planned:g} mm eingetragen, "
+            f"der Arm fährt aber {driven:g} mm von Fach zu Fach")
+
+
 def closes_door(steps: list, kind_of) -> bool:
     """Schließt überhaupt ein Schritt die Tür? Ohne das gibt es nichts zu prüfen."""
-    return any(_step_op(st, kind_of) == "close_door" for st in steps)
+    return any(step_op(st, kind_of) == "close_door" for st in steps)
 
 
 def door_at_eject(seq_new: list, seq_next: list, geom: dict, printer, kind_of):
@@ -125,7 +184,7 @@ def door_at_eject(seq_new: list, seq_next: list, geom: dict, printer, kind_of):
     result = None
     for st in [*seq_new, *seq_next, *seq_next]:
         t = st.get("type")
-        op = _step_op(st, kind_of)
+        op = step_op(st, kind_of)
         ours = bool(op) and (t == "app_op" or motion.op_uses_gcode(geom, op, printer))
         override = ours and bool(motion.op_override(geom, op, printer))
         maybe = bool((st.get("condition") or {}).get("check"))
@@ -146,6 +205,29 @@ def door_at_eject(seq_new: list, seq_next: list, geom: dict, printer, kind_of):
                 st.get("value") or "").strip().upper() not in ("OTTOEJECT_HOME", "PARK_OTTOEJECT"))):
             unsure = True       # könnte die Tür öffnen
     return result
+
+
+def bed_homed_under_print(cycle: list, kind_of):
+    """Der erste Schritt, der das Bett referenziert, solange der fertige Druck darauf steht,
+    als (Nummer im Editor, Schritt), sonst None. `cycle` mit abgeschalteten Schritten, damit
+    die Nummer stimmt.
+
+    G28 hebt das Bett bis zur Düse, der Druck führe dagegen. Hinter einem unbekannten Macro
+    oder eigenem Arm-G-code endet die Suche: Es könnte ausgeworfen haben, und auf Verdacht
+    darf eine laufende Anlage nicht ausgesperrt werden (dafür bleibt die Warnung im Log)."""
+    printed = False
+    for nr, st in enumerate(cycle or [], 1):
+        if st.get("disabled"):
+            continue
+        t, op = st.get("type"), step_op(st, kind_of)
+        if t == "wait_print":
+            printed = True
+        elif printed and end_height.homes_bed(st):
+            return nr, st
+        elif printed and (op == "eject" or t == "klipper_gcode" or (t == "macro" and not op and str(
+                st.get("value") or "").strip().upper() not in ("OTTOEJECT_HOME", "PARK_OTTOEJECT"))):
+            return None
+    return None
 
 
 def stress_calls(geom: dict, printer, moves: list, include_printer: bool) -> list:

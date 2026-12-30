@@ -65,8 +65,8 @@ OLD_RACK_MACROS = {m for m in VALID_MACROS
 PRINTER_TOUCHING_KINDS = ("eject", "place", "open_door", "close_door")
 ASSIGN_DEVICE_HINT = "Gerät im Drucker-Tab zuordnen, dann zählt nur dieser Drucker."
 
-NO_OLD_MACRO_FOR_COMPACT = ("Makro {0} fährt die Bewegung des Original-Regals und passt nicht zum "
-                            "Kompakt-Regal — Platten im Drucker-Tab holen und ablegen.")
+NO_OLD_RACK_MACRO = ("Makro {0} kennt nur lauter gleiche Original-Regale — Platten im "
+                     "Drucker-Tab holen und ablegen.")
 
 
 # ── Klipper / Moonraker ──────────────────────────────────────────────────────
@@ -250,11 +250,41 @@ async def _fire_moonraker_script(url: str, script: str) -> bool:
         raise HTTPException(502, f"Verbindung zu Moonraker fehlgeschlagen: {e}")
 
 
-async def _send_script(db: Session, script: str) -> tuple:
-    """Script an den OTTOeject (Notaus-Sperre, RACK=-Spiegelung) → (gesendet, läuft)."""
+def _store_slots(script: str) -> list:
+    """Zielfächer der Ablege-Macros in einem Script, gezählt wie in Printloom (vor dem Spiegeln).
+    Ohne RACK= nimmt das Gerät sein Regal 1. Das zählt vom Homing-Punkt, in Printloom ist es das
+    letzte; sicher ist das nicht, darum gelten beide. Nennt ein Ablegen kein Fach, ist das Ziel
+    des ganzen Scripts unbekannt: leer."""
+    from app.routers import autofarm
+    last = int(_rack_config().get("num_racks") or 1)
+    out = []
+    for line in str(script or "").upper().splitlines():
+        line = line.split(";", 1)[0]
+        if any(autofarm._macro_kind(n) == "store" for n in _command_names(line)):
+            rack, slot = re.search(r"\bRACK\s*=\s*(\d+)", line), re.search(r"\bSLOT\s*=\s*(\d+)", line)
+            alt = re.search(r"STORE_TO_SLOT_(\d+)", line)       # altes Makro: nur Regal 1
+            if not (slot or alt):
+                return []
+            for r in ([int(rack.group(1))] if rack else sorted({1, last})):
+                out.append(f"{r}-{int((slot or alt).group(1))}")
+    return out
+
+
+async def _send_script(db: Session, script: str, kind: Optional[str] = None,
+                       slot: Optional[str] = None, stores: bool = False) -> tuple:
+    """Script an den OTTOeject (Notaus-Sperre, RACK=-Spiegelung) → (gesendet, läuft).
+    `kind`, `slot`: Operation und Fach dahinter, wenn der G-code sie nicht selbst nennt.
+    `stores`: Die Platte ragt schon ins Fach, ist aber noch nicht abgelegt (Einzelschritt)."""
+    from app.routers import autofarm
     klipper = _klipper(db, bewegt=True, greift=not _only_xz(script), faehrt=_moves(script))
+    kinds = [kind, *(autofarm._macro_kind(name) for name in _command_names(script))]
+    autofarm.hand_plate(kinds)
+    if stores or "store" in kinds:
+        autofarm.hand_store([slot] if slot else _store_slots(script))
     script = _mirror_for_device(script)
     running = await _fire_moonraker_script(f"{_base(klipper)}/printer/gcode/script", script)
+    if not running:             # fährt er noch, kann das Ablegen noch scheitern
+        autofarm.hand_plate(kinds, done=True)
     # Support-Log: was der Arm von Hand bekam (G-code enthält keine Geheimnisse).
     lines = [ln.strip() for ln in script.splitlines() if ln.strip()]
     logger.info(f"OTTOeject script sent ({len(lines)} lines, still running={running}): "
@@ -272,13 +302,17 @@ async def execute_macro(request: MacroExecutionRequest, db: Session = Depends(ge
     if (request.macro_name in BAMBU_PRINTER_MACROS
             and db.query(Device).filter(Device.device_type == PrinterType.BAMBU_LAB).first() is None):
         raise HTTPException(409, NO_BAMBU_FOR_MACRO.format(request.macro_name))
-    if request.macro_name in OLD_RACK_MACROS and rack_logic.is_compact(_rack_config()):
-        raise HTTPException(409, NO_OLD_MACRO_FOR_COMPACT.format(request.macro_name))
+    if request.macro_name in OLD_RACK_MACROS and rack_logic.only_gcode(_rack_config()):
+        raise HTTPException(409, NO_OLD_RACK_MACRO.format(request.macro_name))
     if request.macro_name in BAMBU_PRINTER_MACROS:
         await _assert_printer_free(db, types=(PrinterType.BAMBU_LAB,))
     from app.routers import autofarm
     klipper = _klipper(db, bewegt=True)
     stand = autofarm.hand_moves()
+    kinds = [autofarm._macro_kind(request.macro_name)]
+    autofarm.hand_plate(kinds)
+    if "store" in kinds:
+        autofarm.hand_store(_store_slots(request.macro_name))
     # Wie jedes Script absolut (G90), und mit dem globalen Vorschub: Das Makro setzt
     # beides nicht selbst und führe sonst relativ bzw. im Tempo der letzten Operation.
     script = _force_absolute(f"{_motion.speed_line(_load_geometry())}\n{request.macro_name}")
@@ -296,6 +330,7 @@ async def execute_macro(request: MacroExecutionRequest, db: Session = Depends(ge
     except Exception as e:
         return antwort(False, f"Moonraker nicht erreichbar: {e}")
     if response.status_code == 200:
+        autofarm.hand_plate(kinds, done=True)
         if request.macro_name == "OTTOEJECT_HOME":
             autofarm.homed_by_hand(stand)
         return antwort(True, f"Makro {request.macro_name} ausgeführt")
@@ -530,8 +565,8 @@ async def _guard_gcode_macros(db: Session, script: str) -> None:
     kinds = [(name, autofarm._macro_kind(name)) for name in _command_names(script)]
     old = [name for name, kind in kinds
            if kind in ("grab", "store") or name == "TEST_STORAGE_RACK_CONFIGURATION"]
-    if old and rack_logic.is_compact(_rack_config()):
-        raise HTTPException(409, NO_OLD_MACRO_FOR_COMPACT.format(old[0]))
+    if old and rack_logic.only_gcode(_rack_config()):
+        raise HTTPException(409, NO_OLD_RACK_MACRO.format(old[0]))
     touching = [name for name, kind in kinds if kind in PRINTER_TOUCHING_KINDS]
     if not touching:
         return
@@ -645,12 +680,25 @@ def _load_geometry() -> dict:
     return _motion.expand(_motion.apply_layout(g, None))
 
 
+def _whole(request: dict, key: str, default: int = 1) -> int:
+    """Ganze Zahl aus dem Request; leer oder 0 = Vorgabe, alles andere 422."""
+    v = request.get(key, default) or default
+    try:
+        n = int(v)
+        float(n)                 # riesige Zahlen scheiterten erst beim Rechnen
+        return n
+    except (TypeError, ValueError, OverflowError):
+        raise HTTPException(422, f"{key}: keine ganze Zahl")
+
+
 def _geometry_from_request(request: dict) -> dict:
     """Geometrie aus dem Request (Vorschau/Test mit ungespeicherten Werten) ODER die
     gespeicherte — in beiden Fällen Regalzahl/Fächer/Magazin global überlagern."""
     geom = request.get("geometry")
     if geom is None:
         return _load_geometry()
+    if not isinstance(geom, dict):
+        raise HTTPException(422, "geometry: falsche Form")
     return _motion.apply_layout(_motion.apply_rack_config(geom, _rack_config()), None)
 
 
@@ -824,15 +872,16 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
     `printer` = id des Druckers bei Drucker-Operationen (ohne Angabe: der erste).
     `force` = Achsprüfung übergehen (nur für den bewussten Ausnahmefall).
     """
-    op = (request.get("op") or "").strip()
+    op = str(request.get("op") or "").strip()
     if not op:
         raise HTTPException(400, "Keine Operation angegeben")
+    rack, slot = _whole(request, "rack"), _whole(request, "slot")
     geom = _geometry_from_request(request)
     try:
         script = _motion.build_op(
             geom, op,
-            rack=int(request.get("rack", 1) or 1),
-            slot=int(request.get("slot", 1) or 1),
+            rack=rack,
+            slot=slot,
             nolift=request.get("nolift"),
             check=not request.get("force"),
             printer=request.get("printer"),
@@ -850,7 +899,9 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
     # Falls ein gcode_override ein Geräte-Macro mit RACK=… aufruft: Nummer spiegeln.
     from app.routers import autofarm
     stand = autofarm.hand_moves() + 1                  # _send_script zählt diese Fahrt mit
-    script, running = await _send_script(db, script)
+    script, running = await _send_script(
+        db, script, _motion.canon_op(op),
+        f"{rack}-{slot}")
     # Eine selbst geschriebene Referenzfahrt darf danach weiterfahren, auch in den Drucker.
     if not running and [z.upper() for z in _move_lines(script)] == ["OTTOEJECT_HOME"]:
         autofarm.homed_by_hand(stand)
@@ -860,12 +911,11 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
 @router.post("/ottoeject/preview")
 async def preview_ottoeject_op(request: dict):
     """Nur die G-code-Sequenz zeigen (ohne zu senden) — für die Anzeige."""
-    op = (request.get("op") or "").strip()
+    op = str(request.get("op") or "").strip()
     if not op:
         raise HTTPException(400, "Keine Operation angegeben")
     geom = _geometry_from_request(request)
-    rack = int(request.get("rack", 1) or 1)
-    slot = int(request.get("slot", 1) or 1)
+    rack, slot = _whole(request, "rack"), _whole(request, "slot")
     printer = request.get("printer")
     # `template` = die eingebaute Bewegung MIT Platzhaltern statt fertiger
     # Koordinaten — Startpunkt zum Bearbeiten, der über alle Regale/Fächer gilt.

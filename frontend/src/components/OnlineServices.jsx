@@ -103,7 +103,7 @@ export default function OnlineServices({ setCurrentPage }) {
             {tr('Alles freiwillig. Ist hier nichts eingeschaltet, verbindet sich Printloom mit KEINEM Server außerhalb deines Netzwerks — die App funktioniert vollständig offline.')}
           </p>
         </div>
-        <span className={`text-[10px] px-2 py-0.5 rounded shrink-0 ${anyOn ? 'bg-blue-950/50 text-blue-300' : 'bg-surface-800 text-surface-400'}`}>
+        <span className={`text-[11px] px-2 py-0.5 rounded shrink-0 ${anyOn ? 'bg-blue-950/50 text-blue-300' : 'bg-surface-800 text-surface-400'}`}>
           {anyOn ? tr('teilweise aktiv') : tr('komplett aus')}
         </span>
       </div>
@@ -115,7 +115,7 @@ export default function OnlineServices({ setCurrentPage }) {
             <Switch on={!!cfg[f.key]} disabled={busy} onChange={() => toggleFeature(f.key)} label={tr(f.label)} />
             <span className="min-w-0">
               <span className={`block text-[12px] ${cfg[f.key] ? 'text-surface-200' : 'text-surface-400'}`}>{tr(f.label)}</span>
-              <span className="block text-[10px] text-surface-600 leading-relaxed">{tr(f.desc)}</span>
+              <span className="block text-[11px] text-surface-600 leading-relaxed">{tr(f.desc)}</span>
             </span>
           </label>
         ))}
@@ -123,7 +123,7 @@ export default function OnlineServices({ setCurrentPage }) {
 
       {cfg.consented && (
         <div className="flex items-center gap-2 flex-wrap pt-1 border-t border-surface-700">
-          <span className="text-[10px] text-surface-600">
+          <span className="text-[11px] text-surface-600">
             {tr('Server')}: <span className="font-mono text-surface-500">{cfg.server_url}</span>
           </span>
           <button onClick={revoke} disabled={busy}
@@ -141,21 +141,21 @@ export default function OnlineServices({ setCurrentPage }) {
               {tr('Hinweise zu Version {0}', notices?.version || '—')}
             </p>
             <div className="flex items-center gap-2">
-              <span className="text-[10px] text-surface-600">{tr('Stand')}: {timeAgo(notices?.fetched_at, tr)}</span>
+              <span className="text-[11px] text-surface-600">{tr('Stand')}: {timeAgo(notices?.fetched_at, tr)}</span>
               <button onClick={() => loadNotices(true)} className="btn btn-ghost btn-sm">{tr('⟳ prüfen')}</button>
             </div>
           </div>
-          {notices?.error && <p className="text-[10px] text-amber-400">{tr('Abruf fehlgeschlagen')}: {notices.error}</p>}
+          {notices?.error && <p className="text-[11px] text-amber-400">{tr('Abruf fehlgeschlagen')}: {notices.error}</p>}
           {notices && !notices.notices?.length && !notices.error && (
-            <p className="text-[10px] text-emerald-400/90">{tr('✓ Keine bekannten Probleme für diese Version.')}</p>
+            <p className="text-[11px] text-emerald-400/90">{tr('✓ Keine bekannten Probleme für diese Version.')}</p>
           )}
           {notices?.notices?.map(n => (
             <div key={n.id} className={`rounded-lg border px-3 py-2 ${SEV_STYLE[n.severity] || SEV_STYLE.info}`}>
               <p className="text-[11px] font-medium">{SEV_ICON[n.severity] || 'ℹ'} {n.title}</p>
-              {n.text && <p className="text-[10px] opacity-90 mt-0.5 leading-relaxed">{n.text}</p>}
+              {n.text && <p className="text-[11px] opacity-90 mt-0.5 leading-relaxed">{n.text}</p>}
               {n.url && (
                 <a href={n.url} target="_blank" rel="noopener noreferrer"
-                  className="text-[10px] underline opacity-80 hover:opacity-100">{tr('Mehr dazu')}</a>
+                  className="text-[11px] underline opacity-80 hover:opacity-100">{tr('Mehr dazu')}</a>
               )}
             </div>
           ))}
@@ -166,7 +166,7 @@ export default function OnlineServices({ setCurrentPage }) {
           der Verweis, damit es nicht zwei Ansichten für dasselbe gibt. */}
       {cfg.consented && cfg.library && (
         <div className="pt-2 border-t border-surface-700 flex items-center justify-between gap-3">
-          <p className="text-[10px] text-surface-500 min-w-0">
+          <p className="text-[11px] text-surface-500 min-w-0">
             {tr('Bibliothek freigeschaltet — Einträge mit Autor, Version und Vorschau findest du im Tab „Bibliothek".')}
             {library?.items?.length ? ' ' + tr('({0} Einträge)', library.items.length) : ''}
           </p>
@@ -182,7 +182,7 @@ export default function OnlineServices({ setCurrentPage }) {
           <a href={systemService.diagnosticsUrl()} download
             className="btn-secondary text-[11px] shrink-0">{tr('⤓ Herunterladen')}</a>
         </div>
-        <p className="text-[10px] text-surface-600 leading-relaxed">
+        <p className="text-[11px] text-surface-600 leading-relaxed">
           {tr('ZIP mit Konfiguration, Geometrie, Sequenzen, Versions-Infos und den letzten Log-Zeilen — für die Fehlersuche zum Verschicken. Access-Codes, Tokens und Passwörter sind NICHT enthalten, Druckdateien und Kamerabilder auch nicht. Es wird nichts automatisch verschickt: die Datei landet nur in deinem Download-Ordner.')}
         </p>
       </div>
@@ -207,7 +207,7 @@ export default function OnlineServices({ setCurrentPage }) {
               <li>{tr('Alles wird lokal zwischengespeichert und funktioniert danach auch offline.')}</li>
               <li>{tr('Du kannst das jederzeit wieder abschalten und den Zwischenspeicher löschen.')}</li>
             </ul>
-            <p className="text-[10px] text-amber-400/90">
+            <p className="text-[11px] text-amber-400/90">
               {tr('Die Update-Prüfung geht zusätzlich an GitHub (github.com / ghcr.io), da dort die Versionen liegen.')}
             </p>
           </div>

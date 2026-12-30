@@ -437,7 +437,7 @@ def anlage(tmp_path, monkeypatch):
         return {"toolhead": {"position": st["pos"], "homed_axes": st["homed"]},
                 "idle_timeout": {"state": st["state"]}}
 
-    async def send(_db, script):
+    async def send(_db, script, _kind=None, *_rest):
         st["sent"].append(script)
         return script, False
 
@@ -516,6 +516,90 @@ async def test_api_in_den_drucker_nur_wenn_frei(anlage):
     assert anlage["checked"] and len(anlage["sent"]) == 2
 
 
+ECHTER_BESITZER = __import__("app.routers.autofarm", fromlist=["x"]).motion_owner
+
+
+@pytest.mark.parametrize("lage", ["printed", "empty", "unknown", "pausiert"])
+@run
+async def test_schnelltest_nur_mit_leerem_greifer(anlage, monkeypatch, lage):
+    """Der Halt vor dem Regal gilt dem leeren Arm: Eine Platte daran steckte schon im Fach."""
+    from app.routers import autofarm as af
+    if lage == "pausiert":
+        monkeypatch.setattr(af, "motion_owner", ECHTER_BESITZER)      # die Anlage oben ersetzt ihn
+        monkeypatch.setitem(af._farm, "running", True)
+        monkeypatch.setitem(af._farm, "paused", True)
+    else:
+        monkeypatch.setitem(af._farm, "arm", {"holding": lage})
+    with pytest.raises(HTTPException) as e:
+        await api.goto({"key": "rack", "empty": True}, None)
+    assert e.value.status_code == 409 and not anlage["sent"]
+    monkeypatch.setitem(af._farm, "running", False)
+    monkeypatch.setitem(af._farm, "paused", False)
+    monkeypatch.setitem(af._farm, "arm", {"holding": "none"})
+    await api.goto({"key": "rack", "empty": True}, None)
+    assert len(anlage["sent"]) == 1
+
+
+@pytest.fixture
+def moonraker(monkeypatch):
+    """Handfahrten bis zum HTTP-Aufruf: echtes _send_script, nur die Leitung ist ersetzt."""
+    class Arm:
+        ip_address, port, is_active = "arm.invalid", 7125, True
+
+    async def feuer(url, script):
+        return False
+    monkeypatch.setattr(control, "_klipper", lambda db, **kw: Arm())
+    monkeypatch.setattr(control, "_fire_moonraker_script", feuer)
+    monkeypatch.setitem(autofarm._farm, "arm", {"holding": "none"})
+    monkeypatch.setitem(autofarm._farm, "_hand_plate", False)
+
+
+@pytest.mark.parametrize("script, kind, davor, danach", [
+    ("G1 Y10", "grab", False, True), ("G1 Y10", "eject", False, True), ("G1 Y10", "grab_magazine", False, True),
+    ("GRAB_FROM_RACK RACK=1 SLOT=2", None, False, True), ("G1 Y10", "store", True, False),
+    ("STORE_TO_RACK RACK=1 SLOT=2", None, True, False), ("G1 X10", None, True, True), ("G1 X10", None, False, False)])
+@run
+async def test_von_hand_gegriffen_wird_gemerkt(moonraker, script, kind, davor, danach):
+    autofarm._farm["_hand_plate"] = davor
+    await control._send_script(None, script, kind)
+    assert bool(autofarm._farm.get("_hand_plate")) is danach
+
+
+@run
+async def test_schnelltest_nach_griff_von_hand_erst_nach_bestaetigung(anlage, monkeypatch):
+    monkeypatch.setitem(autofarm._farm, "arm", {"holding": "none"})
+    monkeypatch.setitem(autofarm._farm, "_hand_plate", True)
+    assert (await api.get_calibration())["hand_plate"] is True
+    with pytest.raises(HTTPException) as e:
+        await api.goto({"key": "rack", "empty": True}, None)
+    assert e.value.status_code == 409 and not anlage["sent"]
+    await api.goto({"key": "rack"}, None)            # gewöhnliches Anfahren bleibt möglich
+    await api.gripper_empty()
+    await api.goto({"key": "rack", "empty": True}, None)
+    assert len(anlage["sent"]) == 2
+
+
+@run
+async def test_ablegen_in_schritten_gilt_erst_nach_dem_letzten(anlage, monkeypatch):
+    g, kinds = control._load_geometry(), []
+    if not motion.is_compact(g):
+        pytest.skip("nur Kompakt-Regal")
+    ids, gesperrt = ["carry", "drop", "leave"], []
+    monkeypatch.setattr(cal, "step_script", lambda *a: ("G1 Y10", {"id": ids[a[4]]}))
+
+    async def senden(db, script, kind=None, slot=None, stores=False):
+        if stores:
+            gesperrt.append([slot])
+        kinds.append(kind)
+        return script, False
+    monkeypatch.setattr(control, "_send_script", senden)
+    for i in range(3):
+        await api.step({"op": "store", "index": i, "rack": 1, "slot": 1}, None)
+    assert gesperrt == [["1-1"], ["1-1"]]           # schon, sobald die Platte ins Fach ragt
+    await api.step({"op": "grab", "index": 0, "rack": 1, "slot": 1}, None)
+    assert kinds == [None, None, "store", "grab"]
+
+
 @run
 async def test_api_achse_ohne_wirkung(anlage):
     await api.teach({"key": "rack"}, None)
@@ -558,7 +642,18 @@ def test_warnungen():
     codes = [p["code"] for p in geometry_check.check_geometry(g)["warnings"]]
     assert "compact_high_near_plate" in codes
     g["gcode_override"] = {"grab": "G1 X1"}
-    assert [w["code"] for w in cal.warnings(g)] == ["own_gcode"]
+    assert [w["code"] for w in cal.warnings(g)] == ["own_gcode", "lift_not_taught"]
+
+
+def test_ohne_eingemessenes_anheben_gibt_es_einen_hinweis():
+    """In der Simulation holte der Arm nichts, weil das Regal 0,5 mm zu tief eingemessen war."""
+    g = taught()
+    assert [w["code"] for w in cal.warnings(g)] == ["lift_not_taught"]
+    g["calibrated"]["path:grab_lift"] = {"at": "x"}
+    assert cal.warnings(g) == []
+    g["calibrated"].pop("path:grab_lift")
+    g["compact_path"]["on"] = False              # „Klassisch“ hebt immer an
+    assert cal.warnings(g) == []
 
 
 @pytest.mark.parametrize("path", [{"store_high": float("inf")}, {"store_high": "x"}, {"store_high": -5}, [], "x"])

@@ -12,7 +12,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { apiError } from '../services/apiError'
 import { calibrationService, controlService } from '../services/api'
 import { untilStill } from '../services/armStill'
-import { DOOR_POINTS, FLOW, PRINTER_POINTS, farSlot, farmOps, nextStep, signed, stagesOf, stepPoint } from '../services/calibrationFlow'
+import { compactRacks, DOOR_POINTS, FLOW, PRINTER_POINTS, farSlot, farmOps, nextStep, pitchGroups, quickStops, rackSlots, realRacks,
+         signed, stagesOf, stepPoint } from '../services/calibrationFlow'
 import { useLanguage, trProblem } from '../services/i18n'
 import { usePageActive } from '../services/useAutoRefresh'
 import { CompactRackMeasure } from './CompactRack'
@@ -26,6 +27,7 @@ import Switch from './Switch'
 import { STEPS_MM } from './TeachIn'
 
 const FINE_MM = [0.1, 0.5, 1, 5]
+const LOOK_MS = 3000        // so lange steht der Arm beim Schnelltest an jedem Halt
 const fmt = (p, axes = ['x', 'y', 'z']) =>
   axes.filter(a => p?.[a] != null).map(a => `${a.toUpperCase()} ${Math.round(p[a] * 100) / 100}`).join(' · ') || '—'
 
@@ -104,18 +106,25 @@ function Point({ title, text, value, done, estimated, active, onOpen, children }
   )
 }
 
-function SlotPicker({ data, rack, slot, onRack, onSlot, busy, tr }) {
+function SlotPicker({ data, rack, slot, onRack, onSlot, busy, tr, racks = realRacks(data) }) {
+  const own = rackSlots(data, rack)
+  const count = Math.max(own.slots, own.magazine)
+  const pickRack = (nr) => {
+    const next = rackSlots(data, nr)
+    onSlot(Math.min(slot, Math.max(next.slots, next.magazine)))   // ein Original-Regal hat weniger Fächer
+    onRack(nr)
+  }
   return (
     <div className="flex flex-wrap items-end gap-3">
-      {data.racks.length > 1 && (
+      {racks.length > 1 && (
         <GlideTabs label={tr('Regal')} value={rack} className={busy ? 'opacity-50 pointer-events-none' : ''}
-          options={data.racks.map(r => ({ id: r.nr, label: tr('Regal {0}', r.nr) }))} onChange={onRack} />
+          options={racks.map(r => ({ id: r.nr, label: tr('Regal {0}', r.nr) }))} onChange={pickRack} />
       )}
       <label className="block">
-        <span className="block text-[11px] text-surface-500">{data.compact ? tr('Fach (1 ist oben)') : tr('Fach (1 ist unten)')}</span>
+        <span className="block text-[11px] text-surface-500">{own.compact ? tr('Fach (1 ist oben)') : tr('Fach (1 ist unten)')}</span>
         <select value={slot} disabled={busy} onChange={e => onSlot(+e.target.value)} className="text-sm min-h-[44px]">
-          {Array.from({ length: Math.max(data.slots, data.magazine_slot || 0) }, (_, i) => i + 1).map(s => (
-            <option key={s} value={s}>{s === data.magazine_slot ? tr('{0} (Magazin)', s) : s}</option>
+          {Array.from({ length: count }, (_, i) => i + 1).map(s => (
+            <option key={s} value={s}>{s === own.magazine ? tr('{0} (Magazin)', s) : s}</option>
           ))}
         </select>
       </label>
@@ -139,7 +148,7 @@ function FineRow({ label, value, axes, onNudge, busy, note }) {
             <button type="button" disabled={busy || value === null} onClick={() => onNudge(axis, flip ? 1 : -1)}
               aria-label={`${label}, ${name} −`} className="btn btn-secondary btn-sm w-11 min-h-[44px]">−</button>
             <span className="font-mono text-sm text-center w-20 text-surface-100">
-              <span className="block text-[10px] text-surface-500">{name}</span>{val ?? '—'}
+              <span className="block text-[11px] text-surface-500">{name}</span>{val ?? '—'}
             </span>
             <button type="button" disabled={busy || value === null} onClick={() => onNudge(axis, flip ? -1 : 1)}
               aria-label={`${label}, ${name} +`} className="btn btn-secondary btn-sm w-11 min-h-[44px]">+</button>
@@ -166,8 +175,12 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState(null)                      // { text, err }
   const [classic, setClassic] = useState(false)
+  const [tour, setTour] = useState(null)                    // Schnelltest: { n, of, stop, moving, ended }
+  const halt = useRef(false)
   const alive = useRef(true)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+  // Besuchte Seiten bleiben eingehängt: Beim Wechsel (auch Handy gesperrt) hält der Schnelltest an.
+  useEffect(() => { if (!active) halt.current = true }, [active])
 
   const say = (text, err = false) => alive.current && setMsg({ text, err })
   const readPos = useCallback(async () => {
@@ -188,6 +201,11 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
   }, [rack, slot, tr])
   useEffect(() => { if (active) load() }, [active, load])
   useEffect(() => { if (active) readPos() }, [active, readPos])
+  // Regal 1 kann „Kein Regal“ sein: dann das erste nehmen, das wirklich dasteht.
+  useEffect(() => {
+    const real = realRacks(data)
+    if (real.length && !real.some(r => r.nr === rack)) setRack(real[0].nr)
+  }, [data, rack])
 
   /* Alles, was den Arm bewegt oder speichert, läuft hier durch: eins nach dem anderen,
      erst fertig, wenn der Arm wirklich steht. */
@@ -247,9 +265,13 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
   const p = data.printers.find(x => x.id === pid)
   const stages = stagesOf(data, pid)
   const cur = stages.find(s => s.id === stage) || stages[0]
+  const real = realRacks(data)
   const goStage = (id) => {
     setStage(id); setMsg(null); setAt({ grab: -1, store: -1 })
-    setOpen(id === 'racks' ? `rack:${data.racks.find(r => !r.calibrated)?.nr ?? 1}`
+    // Diese Stufen fahren den Ablauf am Kompakt-Regal; ein gewähltes Original-Regal passt nicht.
+    const own = compactRacks(data)
+    if (FLOW[id] && !own.some(r => r.nr === rack)) { setRack(own[0].nr); setSlot(1) }
+    setOpen(id === 'racks' ? `rack:${real.find(r => !r.calibrated)?.nr ?? real[0]?.nr ?? 1}`
       : id === 'printer' ? 'eject' : id === 'door' ? 'door_open' : '')
   }
   const after = stages[stages.indexOf(cur) + 1]
@@ -300,7 +322,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
       if (index > 0 && !stepPoint(data, op, def.id)) { setAt(a => ({ ...a, [op]: index })); setStep(10); return }
       const ok = await act(() => calibrationService.step({ op, index, rack, slot }), def.key
         ? tr('Steht. Passt es? Sonst mit den Pfeilen nachstellen und übernehmen.') : tr('✓ Schritt gefahren'))
-      if (ok) setAt(a => ({ ...a, [op]: index }))
+      if (ok) { setAt(a => ({ ...a, [op]: index })); load() }
     }
     const def = FLOW[op][i]
     const pending = def && i > 0 && !stepPoint(data, op, def.id)
@@ -317,10 +339,10 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
         )}
         <p className="text-[13px] text-surface-400">
           {op === 'grab'
-            ? tr('Lege eine leere Platte in das gewählte Fach. Dann Schritt für Schritt fahren; was du übernimmst, gilt für alle Regale und Fächer.')
-            : tr('Am Greifer muss eine leere Platte hängen (am einfachsten direkt nach „Nehmen“), das gewählte Fach und das darunter sind leer. Was du übernimmst, gilt für alle Regale und Fächer.')}
+            ? tr('Lege eine leere Platte in das gewählte Fach. Dann Schritt für Schritt fahren; was du übernimmst, gilt für alle Kompakt-Regale und Fächer.')
+            : tr('Am Greifer muss eine leere Platte hängen (am einfachsten direkt nach „Nehmen“), das gewählte Fach und das darunter sind leer. Was du übernimmst, gilt für alle Kompakt-Regale und Fächer.')}
         </p>
-        <SlotPicker data={data} rack={rack} slot={slot} busy={busy} tr={tr}
+        <SlotPicker data={data} rack={rack} slot={slot} busy={busy} tr={tr} racks={compactRacks(data)}
           onRack={r => { setRack(r); setAt(a => ({ ...a, [op]: -1 })) }} onSlot={s => { setSlot(s); setAt(a => ({ ...a, [op]: -1 })) }} />
         <p className="text-[12px] font-mono text-surface-500">{tr('Platte liegt in diesem Fach auf {0}', fmt(data.path.rest, ['z', 'y']))}</p>
         <ol className="space-y-1">
@@ -373,44 +395,74 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
       if (r?.data?.running) await untilStill(controlService.getKlipperPosition, () => alive.current)
     }
     return controlService.runOp({ op, rack, slot, printer: pid })
-  }, tr('✓ Bewegung fertig'))
+  }, tr('✓ Bewegung fertig')).then(r => { load(); return r })
+  /* Schnelltest: Der leere Arm fährt alle Punkte ab und bleibt davor stehen. Jede Fahrt ist
+     eine eigene Anfrage. Wird die Seite verlassen, fährt danach nichts mehr. `empty`: Der
+     Server lehnt ab, wenn eine Platte am Greifer gebucht ist oder zuletzt von Hand gegriffen
+     wurde. Eine mit den Tasten aufgenommene kennt er nicht. */
+  const stopName = (s) => (s.key === 'move' ? tr('auf Höhe des Druckers')
+    : s.slot === rackSlots(data, s.rack).magazine ? tr('Regal {0}, Magazin', s.rack) : tr('Regal {0}, Fach {1}', s.rack, s.slot))
+  const quickTest = async () => {
+    const stops = quickStops(data, pid)
+    halt.current = false
+    const done = await act(async () => {
+      for (const [n, stop] of stops.entries()) {
+        if (halt.current || !alive.current) break
+        setTour({ n: n + 1, of: stops.length, stop, moving: true })
+        const r = await calibrationService.goto({ ...stop, empty: true })
+        if (r?.data?.running) await untilStill(controlService.getKlipperPosition, () => alive.current)
+        if (!alive.current) return null
+        setTour({ n: n + 1, of: stops.length, stop, moving: false })
+        for (let t = 0; t < LOOK_MS && !halt.current && alive.current; t += 100) await new Promise(ok => setTimeout(ok, 100))
+      }
+      return null
+    }, () => (halt.current ? tr('Schnelltest angehalten') : tr('✓ Schnelltest fertig. Stand der Greifer überall richtig davor, stimmen Regale und Höhen.')))
+    if (alive.current) setTour(t => (halt.current || !done ? t && { ...t, moving: false, ended: true } : null))
+  }
+
   const setUse = async (o, on) => {
     const r = await act(() => calibrationService.use({ ops: [o.op], on, printer: o.printer }), tr('✓ Gespeichert'))
     if (r) { saved(r); load() }
   }
 
+  const goal = (compact) => (compact
+    ? tr('Lege in jedes Regal eine leere Platte in Fach 1 (oben). Ziel: Der Greifer steckt ganz unter der Platte und berührt sie gerade eben von unten.')
+    : tr('Ziel: Der Greifer steckt in Fach 1 (unten) so tief und so hoch, wie er die Platte greift.'))
   const body = {
     racks: () => (
       <div className="space-y-3">
         <p className="text-[13px] text-surface-400">
-          {data.compact
-            ? tr('Lege in jedes Regal eine leere Platte in Fach 1 (oben). Ziel: Der Greifer steckt ganz unter der Platte und berührt sie gerade eben von unten.')
-            : tr('Ziel: Der Greifer steckt in Fach 1 (unten) so tief und so hoch, wie er die Platte greift.')}
+          {data.mixed
+            ? tr('Die Regale sind verschieden gebaut. Bei jedem steht dabei, wie der Greifer stehen soll.')
+            : goal(data.compact)}
         </p>
         <ol className="space-y-2">
-          {data.racks.map(r => (
+          {real.map(r => (
             <Point key={r.nr} title={tr('Regal {0}, Fach {1}', r.nr, r.slot)} done={!!r.calibrated} estimated={r.estimated}
               value={fmt(r.pos)} active={open === `rack:${r.nr}`} onOpen={() => setOpen(o => (o === `rack:${r.nr}` ? '' : `rack:${r.nr}`))}
-              text={tr('Davor fahren, seitlich ausrichten, dann mit kleinen Schritten hinein und die Höhe einstellen.')}>
+              text={`${data.mixed ? `${goal(r.compact)} ` : ''}${tr('Davor fahren, seitlich ausrichten, dann mit kleinen Schritten hinein und die Höhe einstellen.')}`}>
               {pointButtons({ key: 'rack', rack: r.nr, slot: r.slot }, {
                 inside: !r.estimated,
-                onDone: () => setOpen(data.racks.find(x => x.nr !== r.nr && !x.calibrated) ? `rack:${data.racks.find(x => x.nr !== r.nr && !x.calibrated).nr}` : 'pitch'),
+                onDone: () => { const more = real.find(x => x.nr !== r.nr && !x.calibrated); setOpen(more ? `rack:${more.nr}` : 'pitch:0') },
               })}
             </Point>
           ))}
-          <Point title={tr('Fachabstand')} value={tr('{0} mm von Fach zu Fach', data.pitch)} done={!!data.pitch_calibrated} active={open === 'pitch'}
-            onOpen={() => setOpen(o => (o === 'pitch' ? '' : 'pitch'))}
-            text={tr('Dasselbe an einem weit entfernten Fach, nur die Höhe zählt. Daraus rechnet Printloom den genauen Abstand für alle Regale.')}>
-            {(() => {
-              const r = data.racks.find(x => x.calibrated)
-              if (!r) return <p className="text-[13px] text-amber-300">{tr('Erst ein Regal einmessen.')}</p>
-              const s = farSlot(data, r.nr)
-              return <>
-                <p className="text-sm text-surface-200">{tr('Regal {0}, Fach {1}', r.nr, s)}</p>
-                {pointButtons({ key: 'pitch', rack: r.nr, slot: s }, { onDone: () => setOpen('') })}
-              </>
-            })()}
-          </Point>
+          {pitchGroups(data).map((g, n) => {
+            const id = `pitch:${n}`, far = g.nr && farSlot(data, g.nr)
+            return (
+              <Point key={id} title={g.racks ? tr('Fachabstand Regal {0}', g.racks.join(', ')) : tr('Fachabstand')}
+                value={tr('{0} mm von Fach zu Fach', g.pitch)} done={g.done} active={open === id}
+                onOpen={() => setOpen(o => (o === id ? '' : id))}
+                text={g.racks
+                  ? tr('Dasselbe an einem weit entfernten Fach, nur die Höhe zählt. Gilt für Regal {0}.', g.racks.join(', '))
+                  : tr('Dasselbe an einem weit entfernten Fach, nur die Höhe zählt. Daraus rechnet Printloom den genauen Abstand für alle Regale.')}>
+                {!g.nr ? <p className="text-[13px] text-amber-300">{tr('Erst ein Regal einmessen.')}</p> : <>
+                  <p className="text-sm text-surface-200">{tr('Regal {0}, Fach {1}', g.nr, far)}</p>
+                  {pointButtons({ key: 'pitch', rack: g.nr, slot: far }, { onDone: () => setOpen('') })}
+                </>}
+              </Point>
+            )
+          })}
         </ol>
       </div>
     ),
@@ -423,6 +475,37 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
         {[...data.check.errors, ...data.warnings, ...data.check.warnings].map((w, n) => (
           <p key={n} className={`text-[13px] rounded border px-3 py-2 ${w.severity === 'error' ? 'border-red-700 bg-red-950 text-red-300' : 'border-amber-700 bg-amber-950 text-amber-300'}`}>{trProblem(w)}</p>
         ))}
+        <div className="space-y-2">
+          <p className="section-label">{tr('Schnelltest ohne Greifen')}</p>
+          <p className="text-[13px] text-surface-400">{tr('Der leere Arm fährt nacheinander vor das erste und letzte Fach jedes Regals und auf Höhe des Druckers. Er fährt nirgends hinein und greift nichts. Schau an jedem Halt, ob er richtig davor steht.')}</p>
+          {tour && (
+            <p className="text-base font-semibold text-surface-100" role="status">
+              {tr('Halt {0} von {1}: {2}', tour.n, tour.of, stopName(tour.stop))}
+              <span className="block text-[13px] font-normal text-surface-400">
+                {tour.ended ? tr('Hier endete der Schnelltest.') : tour.moving ? tr('Der Arm fährt…') : tr('Steht er richtig davor?')}</span>
+            </p>
+          )}
+          {data.hand_plate && !busy && (
+            <div role="status" className="rounded border border-amber-700 bg-amber-950 px-3 py-2 flex flex-wrap items-center gap-3">
+              <p className="flex-1 min-w-[14rem] text-[13px] text-amber-300">{tr('Zuletzt wurde eine Platte gegriffen, und der Schnelltest fährt nur mit leerem Greifer. Sieh nach: Ist er leer, hier bestätigen. Sonst erst ablegen oder abnehmen.')}</p>
+              <button type="button" className="btn btn-secondary btn-sm min-h-[44px]"
+                onClick={async () => { if (await act(() => calibrationService.gripperEmpty(), tr('✓ Gespeichert'))) load() }}>{tr('Greifer ist leer')}</button>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {busy && tour && !tour.ended ? (
+              <button type="button" className="btn btn-danger min-h-[44px]" onClick={() => { halt.current = true }}>{tr('Nach dieser Fahrt anhalten')}</button>
+            ) : (
+              <HoldButton short disabled={busy} targetKey={`schnelltest:${pid}`} onConfirm={quickTest}
+                hint={tr('Der Greifer muss leer sein. Der Arm fährt sofort los, Arbeitsbereich vorher prüfen.')}>{tr('▶ Schnelltest starten')}</HoldButton>
+            )}
+            {tour?.ended && tour.stop.rack && (
+              <button type="button" className="btn btn-secondary min-h-[44px]" onClick={() => {
+                setRack(tour.stop.rack); setSlot(tour.stop.slot); setTour(null); goStage('fine')
+              }}>{tr('{0} nachstellen', stopName(tour.stop))}</button>
+            )}
+          </div>
+        </div>
         <div className="space-y-2">
           <p className="section-label">{tr('Ganze Bewegung fahren')}</p>
           <p className="text-[13px] text-surface-400">{tr('Daneben stehen bleiben, der Notaus ist oben in der Kopfzeile. Die Farm-Buchhaltung ändert sich dabei nicht.')}</p>
@@ -443,7 +526,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
         <div>
           <p className="section-label">{tr('Was die Farm benutzt')}</p>
           <p className="text-[13px] text-surface-400 mb-1">{tr('Eingeschaltet fährt die Farm mit deinen eingemessenen Werten, ausgeschaltet mit den Makros auf der OTTOeject. Erst einschalten, wenn der Test sauber lief.')}</p>
-          {data.compact && <p className="text-[13px] text-surface-300 py-1">✓ {tr('Kompakt-Regal: Holen und Ablegen fährt immer mit den Werten von hier.')}</p>}
+          {compactRacks(data).length > 0 && <p className="text-[13px] text-surface-300 py-1">✓ {tr('Kompakt-Regal: Holen und Ablegen fährt immer mit den Werten von hier.')}</p>}
           {farmOps(data, pid).map(o => (
             <label key={o.op} className="flex items-center justify-between gap-3 min-h-[48px] border-b border-surface-700 last:border-0 cursor-pointer">
               <span className="text-sm text-surface-200">{tr(o.title)}</span>
@@ -472,7 +555,7 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
               axes={[['x', 'X', r.pos.x], ['y', tr('Tiefe Y'), r.pos.y], ['z', tr('Höhe Z'), r.pos.z]]} />
             <FineRow label={tr('Nur Regal {0}, Fach {1}', rack, slot)} busy={busy} onNudge={go('slot')} note={tr('Abweichung nur für dieses eine Fach')}
               axes={[['y', tr('Tiefe Y'), signed(trim.y)], ['z', tr('Höhe Z'), signed(trim.z)]]} />
-            <FineRow label={tr('Fachabstand')} busy={busy} onNudge={go('pitch')} note={data.pitch_mixed ? tr('gilt für Regal {0} und Regale mit demselben Abstand', rack) : tr('gilt für alle Regale')} axes={[['z', 'mm', data.pitch]]} />
+            <FineRow label={tr('Fachabstand')} busy={busy} onNudge={go('pitch')} note={data.pitch_mixed || data.mixed ? tr('gilt für Regal {0} und Regale mit demselben Abstand', rack) : tr('gilt für alle Regale')} axes={[['z', 'mm', data.pitch]]} />
           </div>
           {v && (
             <div>
@@ -540,15 +623,16 @@ export default function CalibrationGuide({ setCurrentPage, showClassic = true })
             {classic ? '▾' : '▸'} {tr('Klassisch: das frühere Einmessen')}
           </button>
           {classic && <>
-            {data.compact && (
+            {data.path && (
               <div className="space-y-1">
                 <GlideTabs label={tr('Ablauf am Kompakt-Regal')} value={data.path.on ? 'neu' : 'alt'} onChange={v => switchPath(v === 'neu')}
                   options={[{ id: 'neu', label: tr('Eingelernter Ablauf') }, { id: 'alt', label: tr('Klassischer Ablauf') }]} />
                 <p className="text-[13px] text-surface-500">{tr('Beide bleiben gespeichert, du kannst jederzeit wechseln.')}</p>
               </div>
             )}
-            {data.compact && <CompactRackMeasure />}
-            <FirstCalibration numRacks={data.racks.length} magazineSlot={data.magazine_slot} withRacks={!data.compact} />
+            {data.compact && !data.mixed && <CompactRackMeasure />}
+            {data.mixed && <p className="text-[13px] text-surface-400">{tr('Verschieden gebaute Regale misst du oben unter „Regale“ ein. Das frühere Einmessen kennt nur gleiche Regale.')}</p>}
+            <FirstCalibration numRacks={data.racks.length} magazineSlot={data.magazine_slot} withRacks={!data.compact && !data.mixed} />
           </>}
           {setCurrentPage && (
             <button type="button" className="hit text-sm text-blue-400" onClick={() => setCurrentPage('drucker')}>{tr('Alle Werte als Zahlen: Drucker & Regale →')}</button>

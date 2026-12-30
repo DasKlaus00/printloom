@@ -54,7 +54,7 @@ export default function PrinterOverview() {
     <div className="card p-3 space-y-2.5">
       <div className="flex items-center justify-between gap-2">
         <p className="section-label">{tr('Drucker')}</p>
-        <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+        <span className={`text-[11px] font-mono px-1.5 py-0.5 rounded border ${
           arm.busy ? 'border-blue-800/60 bg-blue-950/30 text-blue-300'
                    : 'border-surface-700/50 bg-surface-800/30 text-surface-500'}`}
           title={tr('Der OTTOeject kann immer nur an EINER Station sein')}>
@@ -73,10 +73,10 @@ export default function PrinterOverview() {
               <span className={`dot shrink-0 ${p.busy ? 'dot-blue animate-pulse' : p.enabled ? 'dot-green' : 'dot-gray'}`} />
               <span className="text-sm text-surface-200 truncate">{p.name}</span>
               {arm.holder === p.id && (
-                <span className="text-[10px] font-mono text-blue-400 shrink-0">{tr('am Arm')}</span>
+                <span className="text-[11px] font-mono text-blue-400 shrink-0">{tr('am Arm')}</span>
               )}
               {arm.waiting?.includes(p.id) && (
-                <span className="text-[10px] font-mono text-amber-400 shrink-0">{tr('wartet')}</span>
+                <span className="text-[11px] font-mono text-amber-400 shrink-0">{tr('wartet')}</span>
               )}
             </div>
             <p className="text-[11px] text-surface-500 font-mono mt-0.5">

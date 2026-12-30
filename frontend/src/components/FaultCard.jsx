@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react'
 import { autofarmService } from '../services/api'
 import { useLanguage } from '../services/i18n'
+import { toastFreedSlots } from '../services/toast'
 import { apiError } from '../services/apiError'
 import { recoveryHint } from '../services/recovery'
 import { FAULT_ACTIONS, visibleActions, needsHold, trFarmText } from '../services/faultHelp'
 import HoldButton from './HoldButton'
 import HmsErrorText from './HmsErrorText'
 import Icon from './Icon'
+import Snapshot from './Snapshot'
 
 /* EINE Fehlerkarte für Auto Farm, Dashboard und Drucker-Tab: was los ist, der Handgriff
    und die Knöpfe, die der Server gerade anbietet. */
@@ -22,7 +24,7 @@ export default function FaultCard({ status, onReload, setCurrentPage }) {
     const def = FAULT_ACTIONS[action]
     setBusy(true); setMsg('')
     try {
-      await autofarmService.recoveryAction(action, help.class)
+      toastFreedSlots(await autofarmService.recoveryAction(action, help.class), tr)
       if (def.page) setCurrentPage?.(def.page)
     } catch (e) {
       const text = trFarmText(apiError(e))
@@ -52,6 +54,7 @@ export default function FaultCard({ status, onReload, setCurrentPage }) {
           <Icon name="hand" /> {[h.armFull && tr(h.arm.key, ...h.arm.args), h.bedFull && tr(h.bed.key, ...h.bed.args)].filter(Boolean).join(' · ')}
         </p>
       )}
+      <Snapshot name={status.error_photo} alt={tr('Foto beim Auftreten des Fehlers')} className="h-32" />
       <div className="no-drag flex flex-wrap gap-2 pt-1">
         {visibleActions(help).map(a => {
           const def = FAULT_ACTIONS[a]

@@ -540,7 +540,7 @@ def test_alte_regal_makros_als_gcode_beim_kompakt_regal(arm, text):
     welt["compact"] = True
     with pytest.raises(HTTPException) as e:
         _gcode(db, text)
-    assert e.value.status_code == 409 and "Kompakt" in e.value.detail and welt["sent"] == []
+    assert e.value.status_code == 409 and "Original-Regale" in e.value.detail and welt["sent"] == []
 
 
 @pytest.mark.parametrize("op", ["open_door", "close_door", "eject"])

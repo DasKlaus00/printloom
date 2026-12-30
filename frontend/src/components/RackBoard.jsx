@@ -1,0 +1,173 @@
+/* Regal, wie es dasteht: ein Block je Druck, leere Platten und freie Fächer zusammengefasst.
+   Gestrichelt = kommt laut Vorhersage hierhin (Nummer aus der Warteschlange). Ein Tipp auf
+   einen Block öffnet darunter, was man mit seinen Fächern tun kann. Ohne `onClear` (Dashboard)
+   ist das Regal nur Anzeige. */
+import React, { useState } from 'react'
+import HoldButton from './HoldButton'
+import Icon from './Icon'
+import { useLanguage } from '../services/i18n'
+import { rackBoard, slotRange, slotActions } from '../services/rackBoard'
+import { whenFull } from '../services/startPreview'
+
+const LOOK = {
+  active: 'border-blue-700 bg-blue-950 text-blue-300',
+  done:   'border-amber-800 bg-amber-950 text-amber-300',
+  stuck:  'border-red-800 bg-red-950 text-red-300',
+  locked: 'border-surface-600 bg-surface-800 text-surface-300',
+  ghost:  'border-dashed border-edge bg-transparent text-surface-300',
+  plate:  'border-emerald-800 bg-emerald-950 text-emerald-300',
+  free:   'border-surface-700 bg-transparent text-surface-500',
+}
+
+function kindText(b, tr) {
+  if (b.kind === 'active') return b.name || tr('Druckt')
+  if (b.kind === 'done') return b.name || tr('Fertig')
+  if (b.kind === 'stuck') return b.name || tr('belegt')
+  if (b.kind === 'locked') return tr('Belegt')
+  if (b.kind === 'ghost') return b.no ? `#${b.no} ${b.name}` : b.name
+  if (b.kind === 'plate') return b.slots.length > 1 ? tr('{0} leere Platten', b.slots.length) : tr('Leerplatte')
+  return tr('Leer')
+}
+
+const STATE = { active: 'Druckt', done: 'Fertig', stuck: 'belegt', locked: 'Belegt',
+                ghost: 'Kommt voraussichtlich hierhin', plate: 'Leerplatte', free: 'Leer' }
+const CONTENT = { empty: 'Leere Platten', prints: 'Drucke' }
+
+const rangeText = (b) => { const [a, z] = slotRange(b); return a === z ? `${a}` : `${a}–${z}` }
+
+function Magazine({ rack, onSave, tr }) {
+  // key: ein neuer Bestand vom Server ersetzt den Feldinhalt, auch nach einer Ablehnung
+  const [n, setN] = useState(0)
+  if (!onSave) return (
+    <p className={`flex items-center gap-2 rounded border px-2 min-h-[2rem] text-xs ${rack.magazine > 0
+      ? 'border-emerald-800 bg-emerald-950 text-emerald-300' : 'border-red-800 bg-red-950 text-red-300'}`}>
+      <Icon name="box" size={13} /><span className="flex-1 min-w-0 truncate">{tr('Magazin')}</span>
+      <span className="font-mono">{rack.magazine}</span>
+    </p>
+  )
+  return (
+    <label className={`flex items-center gap-2 rounded border px-2 min-h-[var(--hit-sm)] text-xs ${
+      rack.magazine > 0 ? 'border-emerald-800 bg-emerald-950 text-emerald-300' : 'border-red-800 bg-red-950 text-red-300'}`}
+      title={tr('Magazin R{0} — Bestand nach dem Auffüllen hier setzen', rack.nr)}>
+      <Icon name="box" size={13} />
+      <span className="flex-1 min-w-0 truncate">{tr('Magazin')}</span>
+      <input key={`${rack.magazine}-${n}`} type="number" min="0" inputMode="numeric" defaultValue={rack.magazine}
+        aria-label={tr('Magazin R{0} — Bestand nach dem Auffüllen hier setzen', rack.nr)}
+        onBlur={async e => { if (e.target.value !== String(rack.magazine)) { await onSave(rack.nr - 1, e.target.value); setN(x => x + 1) } }}
+        onKeyDown={e => { if (e.key === 'Enter') e.target.blur() }}
+        className="!w-14 h-8 text-sm font-mono text-center py-0 px-1" />
+    </label>
+  )
+}
+
+/* Was man mit dem gewählten Block tun kann. Mehrere Fächer: erst das Fach wählen. */
+function Details({ block, rack, onClose, onClear, onLock, onPlate, tr }) {
+  const [picked, setPicked] = useState(null)
+  const single = block.base || (block.slots.length === 1 ? block.slots[0] : null)
+  const key = single ?? (block.slots.includes(picked) ? picked : null)
+  const can = slotActions(block.kind, rack)
+  const [, nr] = (key ?? '').split('-')
+  const heraus = tr('Nur bestätigen, wenn die Platte wirklich heraus ist. Das Fach gilt danach als frei.')
+  return (
+    <div className="mt-3 rounded border border-edge bg-surface-900 p-3 space-y-2" role="group"
+      aria-label={tr('Regal {0}, Fach {1}', rack.nr, rangeText(block))}>
+      <div className="flex items-start gap-2">
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-semibold text-surface-100">{tr('Regal {0}, Fach {1}', rack.nr, key && !block.base ? nr : rangeText(block))}</p>
+          <p className="text-xs text-surface-400 break-words">{tr(STATE[block.kind])}{block.name ? ` · ${block.no ? `#${block.no} ` : ''}${block.name}` : ''}{block.mm > 0 ? ` · ${block.mm} mm` : ''}</p>
+        </div>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>{tr('Schließen')}</button>
+      </div>
+      {!single && (
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label={tr('Fach wählen')}>
+          {block.slots.map(k => (
+            <button key={k} type="button" aria-pressed={k === key} onClick={() => setPicked(k)}
+              className={`hit rounded border font-mono text-sm px-2 ${k === key ? 'border-blue-700 bg-blue-950 text-blue-300' : 'border-surface-700 text-surface-300'}`}>
+              {k.split('-')[1]}
+            </button>
+          ))}
+        </div>
+      )}
+      {!key && <p className="text-xs text-surface-400">{tr('Fach wählen')}</p>}
+      {key && (
+        <div className="flex flex-wrap gap-2">
+          {can.clear && <HoldButton targetKey={key} onConfirm={() => onClear(key)} hint={heraus}>{tr('Fach leeren')}</HoldButton>}
+          {can.unlock && <HoldButton targetKey={key} onConfirm={() => onLock(key)} hint={heraus}>{tr('Fach wieder freigeben')}</HoldButton>}
+          {can.plate && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => onPlate(key)}
+              title={block.kind === 'plate' ? undefined : tr('Hier liegt eine leere Platte — die Farm holt sie von hier und legt nichts darauf ab')}>
+              {block.kind === 'plate' ? tr('Keine leere Platte mehr') : tr('Leere Platte liegt hier')}
+            </button>
+          )}
+          {can.lock && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => onLock(key)}
+              title={tr('Fach als belegt markieren — der Roboter legt hier nichts ab')}>{tr('Fach sperren')}</button>
+          )}
+          {block.kind === 'active' && <p className="text-xs text-surface-400">{tr('Hierhin kommt der laufende Druck.')}</p>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default function RackBoard({ rackData, jobs, forecast, running, numbers, onClear, onLock, onPlate, onMagazine }) {
+  const { tr } = useLanguage()
+  const [sel, setSel] = useState(null)          // Fach-ID, nicht der Block: Blöcke wechseln mit jedem Druck
+  const racks = rackBoard(rackData, { jobs, forecast, running, numbers })
+  const rack = racks.find(r => r.blocks.some(b => b.slots.includes(sel)))
+  const block = rack?.blocks.find(b => b.slots.includes(sel))
+  const readOnly = !onClear
+  if (!racks.length) return <p className="text-xs text-surface-500 py-3 text-center">{tr('Kein Regal konfiguriert')}</p>
+
+  return (
+    <>
+      {/* Schmal: Regale nebeneinander wischen statt Namen auf drei Zeichen kürzen */}
+      <div className="overflow-x-auto -mx-1 px-1">
+        <div className="grid gap-3 items-stretch" style={{ gridTemplateColumns: `repeat(${racks.length}, minmax(7.5rem, 1fr))` }}>
+          {racks.map(r => (
+            <section key={r.nr} className="flex flex-col gap-1 min-w-0" aria-label={tr('Regal {0}', r.nr)}>
+              <header className="min-h-[2.5rem]">
+                <h3 className="text-sm font-semibold text-surface-200">{tr('Regal {0}', r.nr)}</h3>
+                <p className="text-[11px] text-surface-400 truncate">
+                  {[r.compact ? tr('Kompakt') : null, CONTENT[r.content] ? tr(CONTENT[r.content]) : null].filter(Boolean).join(' · ')}
+                </p>
+              </header>
+              {r.magazine != null && <Magazine rack={r} onSave={onMagazine} tr={tr} />}
+              {r.blocks.map(b => {
+                const text = kindText(b, tr), on = b.slots.includes(sel)
+                const Tag = readOnly ? 'div' : 'button'
+                const label = `${tr('Regal {0}, Fach {1}', r.nr, rangeText(b))}: ${tr(STATE[b.kind])}${b.name ? ` · ${text}` : ''}`
+                return (
+                  <Tag key={b.id} title={text} aria-label={label} style={{ flexGrow: b.slots.length * r.slotMm }}
+                    {...(readOnly ? { role: 'group' }
+                      : { type: 'button', 'aria-pressed': on, onClick: () => setSel(on ? null : b.slots[0]) })}
+                    className={`flex items-center gap-2 rounded border px-2 text-left text-xs ${readOnly ? 'min-h-[1.75rem]' : 'min-h-[var(--hit-sm)]'} ${LOOK[b.kind]} ${on ? 'ring-2 ring-blue-500' : ''}`}>
+                    <span className="font-mono text-[11px] shrink-0">{rangeText(b)}</span>
+                    <span className="flex-1 min-w-0 truncate">{b.kind === 'free' ? '' : text}</span>
+                    {b.kind === 'locked' && <Icon name="lock" size={12} />}
+                    {b.kind === 'ghost' && b.plate && <Icon name="box" size={12} />}
+                  </Tag>
+                )
+              })}
+            </section>
+          ))}
+        </div>
+      </div>
+      {block && <Details key={sel} block={block} rack={rack} onClose={() => setSel(null)}
+        onClear={onClear} onLock={onLock} onPlate={onPlate} tr={tr} />}
+      {forecast?.no_slot > 0 && (
+        <p className="mt-2 px-2 py-1.5 rounded bg-amber-950 border border-amber-800 text-xs text-amber-300">
+          {tr('Für {0} Aufträge ist noch kein Fach frei.', forecast.no_slot)} {tr(whenFull(forecast))}
+        </p>
+      )}
+      {forecast?.missing_plates > 0 && (
+        <p className="mt-2 px-2 py-1.5 rounded bg-amber-950 border border-amber-800 text-xs text-amber-300">
+          {tr('Für die Warteschlange fehlen {0} leere Platten. Die Farm hält an, wenn keine mehr da ist.', forecast.missing_plates)}
+        </p>
+      )}
+      {racks.some(r => r.blocks.some(b => b.kind === 'ghost')) && (
+        <p className="mt-2 text-xs text-surface-400">{tr('Gestrichelt: Hierhin kommen die nächsten Drucke voraussichtlich.')}</p>
+      )}
+    </>
+  )
+}

@@ -135,6 +135,7 @@ export const calibrationService = {
   goto:  (body)   => api.post(`${CAL}/goto`, body),
   step:  (body)   => api.post(`${CAL}/step`, body),
   retract: ()     => api.post(`${CAL}/retract`),
+  gripperEmpty: () => api.post(`${CAL}/gripper-empty`),
   teach: (body)   => api.post(`${CAL}/teach`, body),
   nudge: (body)   => api.post(`${CAL}/nudge`, body),
   path:  (on)     => api.post(`${CAL}/path`, { on }),
@@ -204,6 +205,8 @@ export const deviceSettingsService = {
 export const rackManagerService = {
   getAll:        ()                    => api.get('/rack-manager/'),
   updateConfig:  (data)                => api.put('/rack-manager/config', data),
+  // Bauart und Inhalt je Regal, zusammen mit der Geometrie: {racks: {"3": {…}}, num_racks?}
+  updateRacks:   (body)                => api.put('/rack-manager/racks', body),
   refillMagazine:(value)               => api.post('/rack-manager/magazine/refill', value != null ? { value } : {}),
   takeFromMagazine:(rack)              => api.post('/rack-manager/magazine/take', { rack }),
   // Bestand EINES Regals setzen (1-basiert), ohne die anderen mitzuschreiben
@@ -237,6 +240,15 @@ export const systemService = {
                       : api.get('/system/backup'),
   importBackup:     (data, password) => api.post('/system/backup/restore',
                       password ? { backup: data, password } : data),
+  // Tägliche Sicherung auf diesem Rechner, Morgenbericht, Wartungszähler
+  getNightly:       () => api.get('/system/nightly'),
+  saveNightly:      (body) => api.put('/system/nightly', body),
+  backupNow:        () => api.post('/system/nightly/backup'),
+  restoreSaved:     (name) => api.post(`/system/nightly/backups/${encodeURIComponent(name)}/restore`),
+  savedBackupUrl:   (name) => withBase(`/api/system/nightly/backups/${encodeURIComponent(name)}`),
+  getMaintenance:   () => api.get('/system/maintenance'),
+  saveMaintenance:  (items) => api.put('/system/maintenance', { items }),
+  maintenanceDone:  (id) => api.post(`/system/maintenance/${id}/done`),
   getLangInstalled: () => api.get('/system/lang/installed'),
   // Sprache der Oberfläche für die ganze Installation + aktivierte Pakete (seit v1.1.91)
   getUiLanguage:    () => api.get('/system/ui-language'),
@@ -305,6 +317,9 @@ export const autofarmService = {
   // Nur auf den gelesenen Stand (revision aus getSequences), sonst 409 (seit v1.1.59).
   saveSequences: (data, revision) => api.put('/autofarm/sequences', data,
     { headers: revision ? { 'If-Match': revision } : {} }),
+  // Voraussichtliches Fach und Herkunft der leeren Platte je Job der Warteschlange
+  forecast:      (order, spools) => api.get('/autofarm/forecast', { params: {
+    ...(order?.length ? { order: order.join(',') } : {}), ...(spools ? { spools: true } : {}) } }),   // liest nur
   // Trockenlauf: Sequenz durchspielen, ohne etwas zu senden
   dryRun:        (body)  => api.post('/autofarm/dry-run', body || {}),
   // Unterbrochener Lauf (Neustart/Update mitten im Zyklus) + Drucker-Fehler-Historie
@@ -316,6 +331,7 @@ export const autofarmService = {
   dryRunNext:       (step) => api.post('/autofarm/dry-run/next', { step }, { timeout: 3660000 }),
   dryRunStop:       ()     => api.post('/autofarm/dry-run/stop'),
   getRecovery:      ()     => api.get('/autofarm/recovery'),
+  adoptPrint:       ()     => api.post('/autofarm/recovery/adopt'),
   dismissRecovery:  (body) => api.post('/autofarm/recovery/dismiss', body || {}),
   getHmsHistory:    (limit) => api.get('/autofarm/hms-history', { params: { limit: limit || 100 } }),
   clearHmsHistory:  ()     => api.delete('/autofarm/hms-history'),

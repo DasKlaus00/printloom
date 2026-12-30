@@ -62,13 +62,13 @@ export default function FarmRail({ racks = [], printers = [], limitX = 0, push =
       <div className="flex items-center justify-between">
         <span className="text-[11px] text-surface-400">{tr('Schiene (X in mm) — 0 rechts')}</span>
         {limitX > 0 && (
-          <span className="text-[10px] font-mono text-surface-600">{tr('Achsgrenze X {0}', limitX)}</span>
+          <span className="text-[11px] font-mono text-surface-600">{tr('Achsgrenze X {0}', limitX)}</span>
         )}
       </div>
       <div className="rounded-lg bg-surface-950 border border-surface-700 overflow-x-auto">
       <div className="relative" style={{ height, minWidth: RAIL_MIN_PX }}>
         <div className="absolute left-0 right-0 top-1/2 h-px bg-surface-700" />
-        <span className="absolute left-1 top-1/2 -translate-y-1/2 text-[10px] text-surface-700 leading-none">◀</span>
+        <span className="absolute left-1 top-1/2 -translate-y-1/2 text-[11px] text-surface-700 leading-none">◀</span>
         {mods.map((m, i) => {
           const bad = tooClose.has(m.id) || overLimit.has(m.id) || collision.has(m.id)
           const active = activeId && m.id === activeId
@@ -82,27 +82,27 @@ export default function FarmRail({ racks = [], printers = [], limitX = 0, push =
               style={{ right: `${rightOf(m)}%`, top: 8 + lanes[i] * LANE_PX }}
               title={`${m.name} · X ${m.x}`}>
               <Icon name={m.icon} />
-              <span className={`text-[10px] whitespace-nowrap max-w-24 truncate ${
+              <span className={`text-[11px] whitespace-nowrap max-w-24 truncate ${
                 bad ? 'text-red-400' : active ? 'text-blue-200' : 'text-surface-400'}`}>{m.name}</span>
-              <span className={`text-[10px] font-mono ${bad ? 'text-red-400' : 'text-surface-600'}`}>
+              <span className={`text-[11px] font-mono ${bad ? 'text-red-400' : 'text-surface-600'}`}>
                 {m.x}
               </span>
-              {m.sub && <span className="text-[10px] text-surface-600 max-w-24 truncate">{m.sub}</span>}
+              {m.sub && <span className="text-[11px] text-surface-600 max-w-24 truncate">{m.sub}</span>}
             </button>
           )
         })}
       </div>
       </div>
-      <p className="text-[10px] text-surface-600">
+      <p className="text-[11px] text-surface-600">
         {tr('Home liegt bei X 0 (Endschalter, rechts am Gerät) — deshalb ist die Schiene von rechts nach links gezeichnet. Die Positionen kommen aus den Abschnitten unten; es gibt keine zweite Stelle, an der sie stehen. Ein Klick springt zum Abschnitt.')}
       </p>
       {tooClose.size > 0 && (
-        <p className="text-[10px] text-red-400">
+        <p className="text-[11px] text-red-400">
           {tr('⚠ Rot markiert: weniger als der Andruck-Weg ({0} mm) vom Endschalter entfernt — Greifen und Ablegen sind dort nicht möglich.', push)}
         </p>
       )}
       {collision.size > 0 && (
-        <p className="text-[10px] text-red-400">
+        <p className="text-[11px] text-red-400">
           {tr('⚠ Zwei Module stehen an derselben X-Position — das kann nur eines von beiden sein.')}
         </p>
       )}

@@ -6,6 +6,7 @@ import { autofarmService } from '../services/api'
 import { useLanguage, locale } from '../services/i18n'
 import { usePageActive } from '../services/useAutoRefresh'
 import HoldButton from '../components/HoldButton'
+import Snapshot from '../components/Snapshot'
 
 const STATUS_META = {
   done:    { label: 'Fertig',   cls: 'text-emerald-400 border-emerald-900/60 bg-emerald-950/20' },
@@ -109,9 +110,10 @@ export default function History() {
                       </td>
                       <td className="px-3 py-2.5 font-mono text-surface-500 whitespace-nowrap">{it.slot ?? '—'}</td>
                       <td className="px-3 py-2.5">
-                        <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${meta.cls}`} title={it.reason || ''}>
+                        <span className={`text-[11px] font-mono px-1.5 py-0.5 rounded border ${meta.cls}`} title={it.reason || ''}>
                           {tr(meta.label)}
                         </span>
+                        {it.photo && <span className="block mt-1"><Snapshot name={it.photo} alt={tr('Foto beim Auftreten des Fehlers')} className="h-12" /></span>}
                       </td>
                       <td className="px-4 py-2.5 text-right whitespace-nowrap">
                         <button onClick={() => requeue(it)} disabled={it.fileId == null}

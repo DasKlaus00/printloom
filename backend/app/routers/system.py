@@ -10,14 +10,14 @@ import httpx
 from datetime import datetime
 from pathlib import Path
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 from typing import Optional
 
 from app.services import storage
 from app.db.database import SessionLocal
 from app.models.models import Device, PrinterType, SystemConfig
-from app.services import bambu_manager, credentials, device_settings, support_log
+from app.services import bambu_manager, credentials, device_settings, rack_store, support_log
 from app import paths
 
 router = APIRouter(tags=["System"])
@@ -699,7 +699,7 @@ BACKUP_SCHEMA = "printloom-backup/3"
 # (path, backup-key) for the flat JSON config files in the db dir.
 def _backup_files() -> list:
     from app.routers import autofarm, filaments, control, project
-    from app.services import ams_match, farm_settings, rack_store
+    from app.services import ams_match, farm_settings, maintenance, nightly
     db_dir = _db_dir()
     return [
         (autofarm.SEQ_PATH,          "sequences"),
@@ -720,6 +720,9 @@ def _backup_files() -> list:
         (str(db_dir / "ui_language.json"),     "ui_language"),
         (_dashboard_file("farm"),    "dashboard_layout"),
         (_dashboard_file("home"),    "dashboard_layout_home"),
+        # Tägliche Sicherung und Morgenbericht; Wartungszähler (nie zurückgedreht, _import_backup).
+        (nightly.SETTINGS_PATH,      "nightly"),
+        (maintenance.PATH,           "maintenance"),
     ]
 
 
@@ -744,7 +747,7 @@ def _data_files() -> list:
 # Nur Dateien mit Vorgabe lassen sich zurücksetzen; der Rest wird nur gemeldet.
 def _data_file_rules() -> dict:
     from app.routers import autofarm
-    from app.services import farm_settings, rack_store
+    from app.services import appsettings, farm_settings, maintenance, rack_store
     return {
         "rack_slots": (dict, rack_store.default_data),
         "settings":   (dict, lambda: dict(farm_settings.DEFAULTS)),
@@ -763,6 +766,11 @@ def _data_file_rules() -> dict:
         "push_subs":    (list, lambda: []),
         "mcp_access":   (dict, lambda: {}),       # zurückgesetzt = aus, ohne Schlüssel
         "bed_check":    (dict, lambda: {}),       # ohne Referenzbild fährt nichts
+        "nightly":      (dict, lambda: {}),
+        "camera_settings":       (dict, lambda: dict(appsettings.CAMERA_DEFAULTS)),
+        "dashboard_layout":      (dict, lambda: {}),
+        "dashboard_layout_home": (dict, lambda: {}),
+        "maintenance":  (dict, maintenance.default_data),
     }
 
 
@@ -783,6 +791,9 @@ def _file_state(path: str, key: str) -> dict:
     if os.path.exists(path):
         try:
             storage.read_json_checked(path, None, expect=expect)
+            if key == "maintenance":
+                from app.services import maintenance
+                maintenance.view()          # prüft auch, ob die Zähler Zahlen sind
         except storage.BrokenFile as e:
             broken, reason = True, e.reason
     backups = sorted(glob.glob(glob.escape(path) + ".broken-*"))
@@ -1034,9 +1045,9 @@ def _export_devices(db) -> tuple:
 
 
 # Reine Ansichts-Einstellungen: Sie dürfen das Sichern der Anlage nicht blockieren
-# (für die meisten gibt es kein Zurücksetzen). Ausgelassenes steht in „skipped_sections".
+# (sie lassen sich danach zurücksetzen). Ausgelassenes steht in „skipped_sections".
 _BACKUP_OPTIONAL = {"dashboard_layout", "dashboard_layout_home", "camera_settings",
-                    "langpacks", "ui_language"}
+                    "langpacks", "ui_language", "nightly", "maintenance"}
 
 
 class BackupExportIn(BaseModel):
@@ -1064,7 +1075,7 @@ def _build_backup(include_secrets: bool, password: Optional[str]) -> dict:
         out["secrets"] = (credentials.encrypt(secrets, password) if password
                           else {"encrypted": False, **secrets})
     rules = _data_file_rules()
-    broken, skipped = [], []
+    broken, skipped, absent = [], [], []
     for path, key in _backup_files():
         try:
             data = storage.read_json_checked(path, None, expect=rules.get(key, (None,))[0])
@@ -1073,13 +1084,17 @@ def _build_backup(include_secrets: bool, password: Optional[str]) -> dict:
             (skipped if key in _BACKUP_OPTIONAL else broken).append((key, os.path.basename(path)))
             continue
         if data is not None:
-            out[key] = data
+            out[key] = storage.finite(data)
+        elif not os.path.exists(path):
+            absent.append(key)
     if broken:
         # Lieber kein Backup als eines, dem still etwas fehlt: Auffallen würde das erst
         # beim Wiederherstellen.
         raise HTTPException(409, "Backup nicht erstellt — unlesbare Datei(en): "
                                  + ", ".join(name for _, name in broken)
                                  + ". Erst unter System → Datenspeicher zurücksetzen oder reparieren.")
+    # Noch nie gespeichert heißt: Es galten die Vorgaben. Die eigene Sicherung holt das so zurück.
+    out["default_sections"] = absent
     if skipped:
         out["skipped_sections"] = [key for key, _ in skipped]
     return out
@@ -1263,7 +1278,7 @@ def _assert_standstill() -> None:
     kann der Arm noch im Bauraum stehen). Bis v1.1.60 ging beides mitten im Lauf:
     Die Farm fuhr danach mit halb ersetzten Sequenzen oder wurde vom Update abgewürgt."""
     from app.routers import autofarm
-    owner = autofarm.motion_owner(include_paused=True)
+    owner = autofarm.rebuild_owner()
     if owner:
         raise HTTPException(409, owner)
 
@@ -1305,15 +1320,28 @@ def _prepare_section(key: str, value):
             out[name] = [s for s in steps if s is not None]
         return out, (f"{dropped} unbekannte Schritt(e) nicht übernommen" if dropped else None)
     if key == "geometry":
-        merged = ottoeject_motion.merge_defaults(value)
-        bad = geometry_store.invalid_positions(merged)
+        wrong = [k for k, d in ottoeject_motion.DEFAULT_GEOMETRY.items()
+                 if isinstance(d, (dict, list)) and value.get(k) is not None and not isinstance(value[k], type(d))]
+        if wrong:
+            raise HTTPException(400, f"Backup-Abschnitt „geometry.{wrong[0]}“ hat die falsche Form")
+        try:
+            merged = ottoeject_motion.merge_defaults(value)
+            bad = geometry_store.invalid_positions(merged)
+            errs = [] if bad else geometry_check.check_geometry(merged).get("errors") or []
+        except (AttributeError, KeyError, TypeError, ValueError) as e:
+            raise HTTPException(400, f"Backup-Geometrie ungültig: {e}")
         if bad:
             raise HTTPException(400, "Backup-Geometrie: Positionsfelder ohne Zahl: " + ", ".join(bad[:8]))
-        errs = geometry_check.check_geometry(merged).get("errors") or []
         return value, (f"Geometrie: {len(errs)} Fehler laut Prüfung — im Drucker-Tab ansehen"
                        if errs else None)
     if key == "rack_slots":
         _dry_run_rack(value)
+    if key == "maintenance":
+        from app.services import maintenance
+        try:
+            maintenance.check(value)
+        except storage.BrokenFile as e:
+            raise HTTPException(400, f"Backup-Abschnitt „maintenance“ ungültig: {e.reason}")
     return value, None
 
 
@@ -1364,7 +1392,10 @@ async def import_backup(body: dict):
         return await _import_backup(body)
 
 
-async def _import_backup(body: dict):
+async def _import_backup(body: dict, exact: bool = False, before_write=None):
+    """`exact`: eine eigene tägliche Sicherung. Ein leerer Abschnitt heißt dort „war leer“ und
+    wird auch so zurückgeholt; in fremden Backups heißt er „nicht dabei“.
+    `before_write` läuft, wenn alles geprüft und noch nichts geschrieben ist."""
     password = None
     backup = body
     if isinstance(body.get("backup"), dict) and "schema" not in body:
@@ -1376,6 +1407,10 @@ async def _import_backup(body: dict):
             (schema is not None and not str(schema).startswith("printloom-backup/")):
         raise HTTPException(400, "KEIN_PRINTLOOM_BACKUP")
 
+    if not isinstance(backup.get("devices") or [], list) or \
+            not isinstance(backup.get("device_settings") or {}, dict):
+        raise HTTPException(400, "Backup-Abschnitt „devices“ hat die falsche Form")
+
     # Zuerst entschlüsseln: ein falsches Passwort soll NICHTS halb einspielen. Im
     # Thread: scrypt braucht Rechenzeit und hielte sonst alle Anfragen an.
     devices, settings, secrets_state = await asyncio.to_thread(_merge_secrets, backup, password)
@@ -1384,12 +1419,34 @@ async def _import_backup(body: dict):
             raise HTTPException(400, f"Backup-Gerät „{(d or {}).get('name', '?')}“: Port ist keine Zahl")
     # Alle Abschnitte prüfen, BEVOR etwas geschrieben wird.
     prepared, notes = {}, []
+    rules = _data_file_rules()
     for path, key in _backup_files():
         if key in backup and backup[key] not in (None, {}, []):
             data, note = _prepare_section(key, backup[key])
             prepared[key] = (path, data)
             if note:
                 notes.append(note)
+        elif exact and backup.get(key) is not None and key in rules:
+            expect, default = rules[key]
+            if not isinstance(backup[key], expect):
+                raise HTTPException(400, f"Backup-Abschnitt „{key}“ hat die falsche Form "
+                                         f"(erwartet {expect.__name__})")
+            # Nur, wo leer der normale Anfang ist. Eingemessene Positionen fallen nie weg.
+            if key != "geometry" and default() == backup[key] and os.path.exists(path):
+                prepared[key] = (path, backup[key])
+        elif exact and key in rules and key not in ("geometry", "rack_slots", "maintenance") \
+                and key in (backup.get("default_sections") or ()) and os.path.exists(path):
+            prepared[key] = (path, rules[key][1]())
+    if before_write is not None:
+        await asyncio.to_thread(before_write)
+    # Reicht der Platz? Probeweise alles schreiben, bevor sich an Geräten oder Dateien etwas ändert.
+    try:
+        for key, (path, data) in prepared.items():
+            _safe_write_json(f"{path}.restore", data)
+    finally:
+        for path, _ in prepared.values():
+            if os.path.exists(f"{path}.restore"):
+                os.remove(f"{path}.restore")
     restored = []
     unmapped = []
     dropped: dict = {}
@@ -1412,18 +1469,148 @@ async def _import_backup(body: dict):
         finally:
             db.close()
 
-    for key, (path, data) in prepared.items():
-        if key == "rack_slots":
-            note = _restore_rack_config(data)
-            if note:
-                notes.append(note)
-        else:
-            with _write_lock(key):
-                _safe_write_json(path, data)
-        restored.append(key)
+    if os.path.exists(prepared.get("maintenance", ("",))[0]):
+        # Der Zähler gehört zur Anlage: Ein alter Stand vergäße Fahrten und Wartungen.
+        del prepared["maintenance"]
+    # Alle Dateien oder keine: Regal aus der Sicherung und Geometrie von vorher hieße, der Arm
+    # fährt andere Abstände, als die Farm plant.
+    old = {}
+    for path, _ in prepared.values():
+        old[path] = Path(path).read_bytes() if os.path.exists(path) else None
+    try:
+        for key, (path, data) in prepared.items():
+            if key == "rack_slots":
+                note = _restore_rack_config(data)
+                if note:
+                    notes.append(note)
+            else:
+                with _write_lock(key):
+                    _safe_write_json(path, data)
+            restored.append(key)
+    except Exception:
+        for key, (path, _) in prepared.items():
+            try:
+                with rack_store._lock if key == "rack_slots" else _write_lock(key):
+                    storage.put_back(path, old[path])
+            except OSError as e:
+                logger.error(f"Restore failed and {key} could not be put back: {e}")
+        raise
 
     return {"success": True, "restored": restored, "secrets": secrets_state,
             "unmapped_printers": unmapped, "notes": notes, "secrets_dropped": dropped}
+
+
+# ─── Tägliche Sicherung und Morgenbericht (services/nightly.py) ──────────────
+
+def _nightly_view() -> dict:
+    from app.services import nightly
+    return {"settings": nightly.settings(), "backups": nightly.backups(), "keep_range": nightly.KEEP_RANGE}
+
+
+class NightlyIn(BaseModel):
+    backup_enabled: Optional[bool] = None
+    backup_time: Optional[str] = None
+    backup_keep: Optional[int] = None
+    report_enabled: Optional[bool] = None
+    report_time: Optional[str] = None
+
+
+@router.get("/nightly")
+def get_nightly():
+    return _nightly_view()
+
+
+@router.put("/nightly")
+def put_nightly(body: NightlyIn):
+    from app.services import nightly
+    try:
+        nightly.save_settings(body.model_dump(exclude_none=True))
+    except ValueError as e:
+        raise HTTPException(400, f"Ungültiger Wert: {e}")
+    return _nightly_view()
+
+
+@router.post("/nightly/backup")
+def backup_now():
+    from app.routers import autofarm
+    from app.services import nightly
+    nightly.write_backup(autofarm._now_in_tz(autofarm._user_tz()), nightly.BY_HAND)
+    return _nightly_view()
+
+
+def _saved_backup(name: str) -> dict:
+    from app.services import nightly
+    try:
+        return nightly.read_backup(name)
+    except KeyError:
+        raise HTTPException(404, "Diese Sicherung gibt es nicht mehr")
+    except storage.BrokenFile as e:
+        raise HTTPException(409, "Die Sicherung ist unlesbar: {0}".format(e.reason))
+
+
+@router.get("/nightly/backups/{name}")
+def download_saved_backup(name: str):
+    return JSONResponse(storage.finite(_saved_backup(name)), headers={
+        "Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+@router.post("/nightly/backups/{name}/restore")
+async def restore_saved_backup(name: str):
+    """Erst den jetzigen Stand sichern, dann den gewählten einspielen: So lässt sich auch
+    ein versehentliches Zurückholen zurückholen."""
+    from app.routers import autofarm
+    from app.services import nightly
+    data = await asyncio.to_thread(_saved_backup, name)
+    before = []
+
+    def sichern():
+        before.append(nightly.write_backup(autofarm._now_in_tz(autofarm._user_tz()), nightly.BEFORE, name))
+    with _Wartung("Backup wird eingespielt"):
+        # Gesichert wird erst, wenn die gewählte geprüft ist: Jede Sicherung verdrängt eine ältere,
+        # und eine abgelehnte darf nichts kosten.
+        result = await _import_backup(data, exact=True, before_write=sichern)
+    logger.info(f"Automatic backup {name} restored, previous state: {before[0]}")
+    return {**result, "before": before[0], **_nightly_view()}
+
+
+# ─── Wartungszähler (services/maintenance.py) ────────────────────────────────
+
+class MaintenanceItemIn(BaseModel):
+    id: Optional[int] = None
+    name: str
+    unit: str
+    every: Optional[float] = None
+
+
+class MaintenanceIn(BaseModel):
+    items: list[MaintenanceItemIn]
+
+
+def _maintenance(call):
+    try:
+        return call()
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except KeyError:
+        raise HTTPException(404, "Diesen Eintrag gibt es nicht mehr")
+
+
+@router.get("/maintenance")
+def get_maintenance():
+    from app.services import maintenance
+    return maintenance.view()
+
+
+@router.put("/maintenance")
+def put_maintenance(body: MaintenanceIn):
+    from app.services import maintenance
+    return _maintenance(lambda: maintenance.save_items([i.model_dump() for i in body.items]))
+
+
+@router.post("/maintenance/{item_id}/done")
+def maintenance_done(item_id: int):
+    from app.services import maintenance
+    return _maintenance(lambda: maintenance.done(item_id))
 
 
 # ─── Multi-target health (printer · klipper) ─────────────────────────────────

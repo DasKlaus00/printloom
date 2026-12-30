@@ -31,6 +31,9 @@ ERROR_DEFAULTS = {
     # Datei ragt in die Bahn des OTTOeject (oder ist nicht prüfbar): unbeaufsichtigt
     # nicht drucken. Bis v1.1.59 gab es nur das „!" in der Bibliothek.
     "crash_risk":      "skip",
+    # Die eigene Kamera-Erkennung des Druckers (hms.CAMERA_CODES). Versuch, ab Werk aus:
+    # Sie hält auch lockeres Infill für einen Fehldruck.
+    "camera_warning":  "ignore",
 }
 
 # Nur hier darf „defer" (zurückstellen) gewählt werden: Beides steht fest, bevor sich
@@ -56,6 +59,9 @@ DEFAULTS = {"poll_interval": 20, "min_print_minutes": 0, "use_ams": True,
             # zweiter Versuch auf derselben Platte geht nur, solange noch nichts
             # gedruckt wurde (das prüft die Farm selbst).
             "failed_retries":        0,
+            # Höchster Druck, den der Arm noch holt (end_height): Das Bett fährt danach auf
+            # seine Auswurfhöhe. Höhere Drucke bleiben im Drucker, bis sie jemand herausnimmt.
+            "end_z_mm":              200,
             # Zeitzone des Nutzers (IANA, z. B. "Europe/Berlin") — der Container
             # läuft i. d. R. in UTC; die Betriebszeiten müssen aber in der lokalen
             # Zeit des Nutzers ausgewertet werden. Frontend liefert sie automatisch.
@@ -87,6 +93,9 @@ ERROR_ACTIONS = {
     "ams_unmatched":   ("pause", "defer", "skip", "stop"),
     "crash_risk":      ("skip", "pause", "stop", "ignore"),
     "move_timeout":    ("pause", "skip", "stop"),
+    # Nur warnen oder anhalten: Auf einen bloßen Verdacht hin wird nie abgebrochen,
+    # ausgeworfen oder der nächste Job begonnen.
+    "camera_warning":  ("ignore", "warn", "pause"),
 }
 
 # Zahlenfelder mit (kleinster, größter) Wert
@@ -97,6 +106,7 @@ _RANGES = {
     "move_timeout_s":        (30, 900),       # dieselben Grenzen wie in der Farm
     "progress_stall_min":    (0, 100000),
     "failed_retries":        (0, 20),
+    "end_z_mm":              (50, 350),
     "power_price_eur_kwh":   (0, 100000),
     "machine_rate_eur_h":    (0, 100000),
     "filament_price_eur_kg": (0, 100000),

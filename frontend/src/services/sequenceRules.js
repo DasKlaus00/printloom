@@ -39,3 +39,27 @@ export function doorClosedAtEject(steps) {
   }
   return false
 }
+
+/* Referenziert ein Schritt das Bett (G28), solange der fertige Druck darauf steht? Dann führe
+   der Druck gegen die Düse. → Nummer des Schritts oder 0. Dieselbe Frage stellt das Backend
+   beim Farmstart (start_checks.bed_homed_under_print). */
+const homesBed = (s) => s?.type === 'send_homing_file' || (s?.type === 'gcode'
+  && String(s.value || '').split('\n').some(line => {
+    const m = /^\s*G28(?!\d)(.*)/i.exec(line.split(';')[0])
+    const axes = m ? m[1].toUpperCase().match(/[XYZ]/g) || [] : ['X']
+    return !axes.length || axes.includes('Z')
+  }))
+const KNOWN_MACRO = /GRAB_FROM_RACK|STORE_TO_RACK|^(GRAB_FROM_SLOT_|STORE_TO_SLOT_|OPEN_DOOR|CLOSE_DOOR|MOVE_TO_PRINTER|PLACE_ONTO|LOAD_ONTO)|^(OTTOEJECT_HOME|PARK_OTTOEJECT)$/
+export function bedHomedUnderPrint(steps) {
+  let printed = false
+  for (const [i, s] of (steps || []).entries()) {
+    if (s.disabled) continue
+    const v = String(s.value || '').trim()
+    if (s.type === 'wait_print') printed = true
+    else if (!printed) continue
+    else if (homesBed(s)) return i + 1
+    else if ((s.type === 'app_op' && v === 'eject') || s.type === 'klipper_gcode'
+      || (s.type === 'macro' && !KNOWN_MACRO.test(v.toUpperCase()))) return 0
+  }
+  return 0
+}

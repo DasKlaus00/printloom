@@ -26,10 +26,10 @@ function FilamentCard({ f, isCustom, onEdit, onDelete }) {
       <ColorSwatch hex={f.color_hex} />
       <div className="flex-1 min-w-0">
         <p className="text-xs font-medium text-surface-200 truncate">{f.name}</p>
-        <p className="text-[10px] text-surface-500 truncate">{f.brand} · {f.material}</p>
+        <p className="text-[11px] text-surface-500 truncate">{f.brand} · {f.material}</p>
       </div>
       {f.article && (
-        <span className="text-[10px] font-mono text-surface-600 shrink-0 hidden sm:block">{f.article}</span>
+        <span className="text-[11px] font-mono text-surface-600 shrink-0 hidden sm:block">{f.article}</span>
       )}
       {isCustom && (
         <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity shrink-0">
@@ -64,29 +64,29 @@ function CustomForm({ initial, onSave, onCancel }) {
       <p className="text-[11px] font-semibold text-blue-300">{initial ? tr('Filament bearbeiten') : tr('Neues Filament')}</p>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         <div>
-          <label className="block text-[10px] text-surface-500 mb-0.5">{tr('Marke*')}</label>
-          <input value={brand} onChange={e => setBrand(e.target.value)} placeholder={tr('z.B. Bambu Lab')} className="w-full text-[11px] h-7 py-0" />
+          <label className="block text-[11px] text-surface-500 mb-0.5">{tr('Marke*')}</label>
+          <input aria-label={tr('Marke*')} value={brand} onChange={e => setBrand(e.target.value)} placeholder={tr('z.B. Bambu Lab')} className="w-full text-[11px] h-7 py-0" />
         </div>
         <div>
-          <label className="block text-[10px] text-surface-500 mb-0.5">{tr('Material*')}</label>
-          <input value={material} onChange={e => setMaterial(e.target.value)} placeholder={tr('z.B. PLA Basic')} className="w-full text-[11px] h-7 py-0" />
+          <label className="block text-[11px] text-surface-500 mb-0.5">{tr('Material*')}</label>
+          <input aria-label={tr('Material*')} value={material} onChange={e => setMaterial(e.target.value)} placeholder={tr('z.B. PLA Basic')} className="w-full text-[11px] h-7 py-0" />
         </div>
         <div>
-          <label className="block text-[10px] text-surface-500 mb-0.5">{tr('Name*')}</label>
-          <input value={name} onChange={e => setName(e.target.value)} placeholder={tr('z.B. Midnight Black')} className="w-full text-[11px] h-7 py-0" />
+          <label className="block text-[11px] text-surface-500 mb-0.5">{tr('Name*')}</label>
+          <input aria-label={tr('Name*')} value={name} onChange={e => setName(e.target.value)} placeholder={tr('z.B. Midnight Black')} className="w-full text-[11px] h-7 py-0" />
         </div>
         <div>
-          <label className="block text-[10px] text-surface-500 mb-0.5">{tr('Farbe')}</label>
+          <label className="block text-[11px] text-surface-500 mb-0.5">{tr('Farbe')}</label>
           <div className="flex items-center gap-2">
-            <input type="color" value={colorHex} onChange={e => setColorHex(e.target.value)}
+            <input aria-label={tr('Farbe')} type="color" value={colorHex} onChange={e => setColorHex(e.target.value)}
               className="w-8 h-7 rounded cursor-pointer border border-surface-700 p-0" />
-            <input value={colorHex} onChange={e => setColorHex(e.target.value)}
+            <input aria-label={tr('Farbe (Hex)')} value={colorHex} onChange={e => setColorHex(e.target.value)}
               placeholder="#FFFFFF" className="flex-1 text-[11px] font-mono h-7 py-0" />
           </div>
         </div>
         <div>
-          <label className="block text-[10px] text-surface-500 mb-0.5">{tr('Artikel-Nr.')}</label>
-          <input value={article} onChange={e => setArticle(e.target.value)} placeholder={tr('z.B. AC-P01A01')} className="w-full text-[11px] font-mono h-7 py-0" />
+          <label className="block text-[11px] text-surface-500 mb-0.5">{tr('Artikel-Nr.')}</label>
+          <input aria-label={tr('Artikel-Nr.')} value={article} onChange={e => setArticle(e.target.value)} placeholder={tr('z.B. AC-P01A01')} className="w-full text-[11px] font-mono h-7 py-0" />
         </div>
       </div>
       <div className="flex gap-2 pt-1">
@@ -227,7 +227,7 @@ export default function FilamentLibrary() {
 
       {/* Search + Filter */}
       <div className="flex flex-wrap gap-2 items-center">
-        <input
+        <input aria-label={tr('Suchen…')}
           value={search}
           onChange={e => setSearch(e.target.value)}
           placeholder={tr('Suchen…')}
@@ -268,7 +268,7 @@ export default function FilamentLibrary() {
             >{tr('+ Manuell hinzufügen')}</button>
           </div>
         </div>
-        <p className="text-[10px] text-surface-600 -mt-1">
+        <p className="text-[11px] text-surface-600 -mt-1">
           {tr('Neu geladene Spulen im AMS werden automatisch erkannt und hier ergänzt (mit Hinweis unten).')}
         </p>
 

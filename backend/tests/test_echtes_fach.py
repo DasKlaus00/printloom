@@ -13,6 +13,7 @@ pytest.importorskip("fastapi")
 
 from fastapi import HTTPException  # noqa: E402
 
+from height_mock import masse  # noqa: E402
 from app.routers import autofarm as af  # noqa: E402
 from app.services import ottoeject_motion as motion  # noqa: E402
 from app.services import print_file, printer_guard, rack_store  # noqa: E402
@@ -138,7 +139,7 @@ def laufende_farm(monkeypatch):
     async def langsam(job):
         await asyncio.sleep(0.05)     # Höhen-Analyse dauert, der andere Aufruf läuft dazwischen
         return 40.0, 0.2
-    monkeypatch.setattr(af, "_job_height", langsam)
+    monkeypatch.setattr(af, "_measure_job", masse(langsam))
 
 
 def _req(**kw):

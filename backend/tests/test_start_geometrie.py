@@ -14,7 +14,7 @@ from fastapi import HTTPException  # noqa: E402
 
 from app.routers import autofarm as af  # noqa: E402
 from app.services import ottoeject_motion as motion  # noqa: E402
-from app.services import rack_store, storage  # noqa: E402
+from app.services import rack_store, start_checks, storage  # noqa: E402
 
 WEIT = {"x": 5000, "y": 1000, "z": 2000}
 
@@ -134,7 +134,8 @@ def test_kompakt_regal_prueft_greifen_und_ablegen_auch_bei_macros(anlage):
                                    "slot_height_mm": 16})
     rack_store.save(data)
     zyklus = [_macro("GRAB_FROM_RACK RACK={stack_rack}"), _schritt("send_file"), _schritt("wait_print")]
-    anlage(geom={"gripper": "magnet", "compact_entry_mm": 300, "machine_limits": {**WEIT, "z": 1}},
+    anlage(geom={"gripper": "magnet", "compact_entry_mm": 300, "storage": {"slot_gap": -14},
+                 "machine_limits": {**WEIT, "z": 1}},
            neu=[], zyklus=zyklus)
     assert "Achsgrenze" in _abgelehnt()
 
@@ -200,3 +201,38 @@ def test_nachgeladene_sequenz_mit_geschlossener_tuer_wird_nicht_uebernommen(anla
     before = storage.read_json(af.SEQ_PATH, None)
     assert af._read_sequences() is None
     assert storage.read_json(af.SEQ_PATH, None) == before      # nie still ändern
+
+
+# ── Bett referenzieren, solange der Druck darauf steht (30.12.2026) ─────────
+G28 = _schritt("gcode", "G28")
+
+
+def _mit(schritt, vor="eject"):
+    i = max(n for n, s in enumerate(ZYKLUS) if s["value"] == vor)
+    return [*ZYKLUS[:i], schritt, *ZYKLUS[i:]]
+
+
+@pytest.mark.parametrize("schritt", [G28, _schritt("send_homing_file"), _schritt("gcode", "M400\nG28 Z")])
+def test_kein_start_wenn_das_bett_unter_dem_druck_referenziert(anlage, schritt):
+    anlage(zyklus=_mit(schritt))
+    with pytest.raises(HTTPException) as e:
+        _start()
+    assert e.value.status_code == 400
+    assert "Schritt 8 (" in e.value.detail and "G28" in e.value.detail
+
+
+@pytest.mark.parametrize("zyklus", [
+    _mit(G28, vor="store"), [G28, *ZYKLUS], _mit({**G28, "disabled": True}), _mit(_schritt("gcode", "G28 X Y")),
+    # Unbekanntes Macro könnte ausgeworfen haben: nicht auf Verdacht aussperren
+    [_schritt("wait_print"), _macro("MEIN_AUSWURF"), G28]])
+def test_andere_bettfahrten_sperren_den_start_nicht(zyklus):
+    assert start_checks.bed_homed_under_print(zyklus, af._macro_kind) is None
+
+
+def test_im_lauf_geaenderte_sequenz_mit_g28_wird_nicht_uebernommen(anlage, monkeypatch):
+    monkeypatch.setitem(af._farm, "_seq_homing_logged", False)
+    assert af._read_sequences()["seq_next"] == ZYKLUS
+    anlage(zyklus=_mit(G28))
+    assert af._read_sequences() is None
+    assert af._read_sequences() is None
+    assert sum("referenziert das Druckbett" in str(z) for z in af._farm["log"]) == 1

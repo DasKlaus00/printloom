@@ -7,6 +7,7 @@ Funktionen: Sie ändern nichts außer ihrem Rückgabewert, gespeichert wird mit 
 """
 from __future__ import annotations
 
+import math
 from typing import Optional
 
 from app.paths import db_path
@@ -22,21 +23,21 @@ REMOVABLE = ("pending", "error", "done")
 REASON_STOPPED = "Abgebrochen"
 REASON_RESTART = "Unterbrochen (Neustart/Update) — Platte prüfen"
 # Was die Farm unterwegs an einem Job mitführt und behalten muss.
-_CARRY = ("needs_ams", "ams_missing", "printer", "snapshot")
+_CARRY = ("needs_ams", "ams_missing", "printer", "snapshot", "print_height_mm", "height_exact", "by_hand")
 
 
 def _int(v, default=None):
     try:
         return int(float(v))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):      # Overflow: unendlich
         return default
 
 
 def _float(v, default: float = 0.0) -> float:
     # Ein kaputter Wert („0,2") in der Datei darf den App-Start nicht verhindern.
     try:
-        return float(v)
-    except (TypeError, ValueError):
+        return float(v) if math.isfinite(float(v)) else default
+    except (TypeError, ValueError, OverflowError):
         return default
 
 
@@ -47,9 +48,9 @@ def _height(d: dict):
     for key in ("object_height_mm", "computedHeight", "objectHeight"):
         try:
             v = float(d.get(key))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
-        if v > 0:
+        if v > 0 and math.isfinite(v):
             return v
     return None
 
@@ -60,7 +61,7 @@ def normalize_job(d: dict) -> dict:
     (filaments, heightLoading, layerCount …) gehören nicht in die Datei."""
     status = d.get("status") if d.get("status") in STATUSES else "pending"
     slot = d.get("slot")
-    if status == "pending" or not slot:
+    if status == "pending" or not slot or not isinstance(slot, str):
         slot = "1-0"     # das Fach wählt der Server erst beim Druckstart
     job = {
         "id": _int(d.get("id")),
@@ -82,10 +83,10 @@ def normalize_job(d: dict) -> dict:
     }
     for key in _CARRY:
         if key in d:
-            job[key] = d[key]
+            job[key] = storage.finite(d[key])
     # Zurückgestellt ({class, reason, at}): nur eine Anzeige, die Farm prüft neu.
     if isinstance(d.get("deferred"), dict):
-        job["deferred"] = d["deferred"]
+        job["deferred"] = storage.finite(d["deferred"])
     return job
 
 
@@ -108,7 +109,7 @@ def next_id(jobs: list, stored: Optional[int] = None) -> int:
     ids = [int(j["id"]) for j in jobs if j.get("id") is not None]
     try:
         stored = int(stored or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         stored = 0
     return max(stored, max(ids, default=0) + 1, 1)
 
@@ -117,6 +118,8 @@ def load(path: str = PATH) -> tuple:
     """→ (jobs in der einen Form, next_id). Das Altformat {"jobs": […]} ohne Zähler
     wird gelesen. Fehlt die Datei: leer. Ist sie kaputt: storage.BrokenFile."""
     d = storage.read_json_checked(path, {"jobs": []}, expect=dict)
+    if not isinstance(d.get("jobs") or [], list):
+        raise storage.BrokenFile(path, "jobs ist keine Liste")     # nicht als leer überschreiben
     raw = [j for j in (d.get("jobs") or []) if isinstance(j, dict)]
     jobs = [normalize_job(j) for j in raw]
     return with_ids(jobs, next_id(jobs, d.get("next_id")))

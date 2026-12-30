@@ -185,13 +185,13 @@ function Projekt() {
 
       {/* Projekt-Auswahl */}
       <div className="card flex items-center gap-2 flex-wrap">
-        <select value={active?.id ?? ''} onChange={e => { setActivePid(e.target.value); localStorage.setItem(ACTIVE_KEY, e.target.value) }}
+        <select aria-label={tr('Projekt')} value={active?.id ?? ''} onChange={e => { setActivePid(e.target.value); localStorage.setItem(ACTIVE_KEY, e.target.value) }}
           disabled={!projects.length} className="text-sm w-48">
           {!projects.length && <option value="">{tr('— kein Projekt —')}</option>}
           {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
         {active && (
-          <input value={active.name} onChange={e => renameActive(e.target.value)}
+          <input aria-label={tr('Projektname')} value={active.name} onChange={e => renameActive(e.target.value)}
             className="text-sm flex-1 min-w-[140px]" placeholder={tr('Projektname')} />
         )}
         <button onClick={createProject} className="btn btn-ghost btn-sm shrink-0">{tr('+ Neues Projekt')}</button>
@@ -218,7 +218,7 @@ function Projekt() {
                 {uploading ? '…' : tr('↑ Hochladen')}
               </button>
             </div>
-            <input type="text" value={search} onChange={e => setSearch(e.target.value)} placeholder={tr('Suchen…')} className="w-full text-sm" />
+            <input aria-label={tr('Suchen…')} type="text" value={search} onChange={e => setSearch(e.target.value)} placeholder={tr('Suchen…')} className="w-full text-sm" />
             {!filtered.length ? (
               <p className="text-sm text-surface-600 text-center py-8">
                 {files.length ? tr('Keine Treffer') : tr('Noch keine Dateien — erst hochladen')}
@@ -231,13 +231,13 @@ function Projekt() {
                     <div key={f.id} className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-surface-800/50 transition-colors group">
                       <div className="flex-1 min-w-0">
                         <p className="text-sm text-surface-200 truncate">{f.original_filename}</p>
-                        <p className="text-[10px] text-surface-600 font-mono mt-0.5">
+                        <p className="text-[11px] text-surface-600 font-mono mt-0.5">
                           {f.file_type.replace('.', '').toUpperCase()}
                           {f.file_size_kb ? ` · ${f.file_size_kb < 1024 ? `${f.file_size_kb} KB` : `${(f.file_size_kb/1024).toFixed(1)} MB`}` : ''}
                         </p>
                       </div>
-                      {inProj && <span className="text-[10px] text-emerald-500 font-mono shrink-0">×{inProj.quantity}</span>}
-                      <button onClick={() => addFile(f)} className="btn btn-ghost btn-sm opacity-0 group-hover:opacity-100 transition-opacity shrink-0 text-xs">
+                      {inProj && <span className="text-[11px] text-emerald-500 font-mono shrink-0">×{inProj.quantity}</span>}
+                      <button onClick={() => addFile(f)} className="btn btn-ghost btn-sm opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity shrink-0 text-xs">
                         {tr('+ Hinzufügen')}
                       </button>
                     </div>
@@ -252,7 +252,7 @@ function Projekt() {
             <div className="card space-y-2 min-h-[120px]">
               <div className="flex items-center justify-between">
                 <p className="section-label mb-0">{tr('Druckliste')}</p>
-                <span className="text-[10px] font-mono text-surface-600">{totalD}/{totalQ} {tr('gedruckt')}</span>
+                <span className="text-[11px] font-mono text-surface-600">{totalD}/{totalQ} {tr('gedruckt')}</span>
               </div>
 
               {!items.length ? (
@@ -274,14 +274,14 @@ function Projekt() {
                         <p className={`flex-1 text-xs truncate min-w-0 ${fullDone ? 'text-surface-500 line-through' : 'text-surface-300'}`} title={item.file_name}>
                           {item.file_name.replace(/\.[^.]+$/, '')}
                         </p>
-                        <span className="text-[10px] font-mono shrink-0 text-surface-500">
+                        <span className="text-[11px] font-mono shrink-0 text-surface-500">
                           <span className={fullDone ? 'text-emerald-400' : 'text-surface-300'}>{Math.min(item.done || 0, item.quantity)}</span>/{item.quantity}
                           {flight > 0 && <span className="text-blue-400 ml-1">· {tr('läuft {0}', flight)}</span>}
                         </span>
                         <div className="flex items-center gap-0.5 shrink-0">
-                          <button onClick={() => setQty(item.id, item.quantity - 1)} className="btn-icon select-none">−</button>
+                          <button aria-label={tr('Menge verringern')} onClick={() => setQty(item.id, item.quantity - 1)} className="btn-icon select-none">−</button>
                           <span className="w-6 text-center text-xs font-mono text-surface-300 select-none">{item.quantity}</span>
-                          <button onClick={() => setQty(item.id, item.quantity + 1)} className="btn-icon select-none">+</button>
+                          <button aria-label={tr('Menge erhöhen')} onClick={() => setQty(item.id, item.quantity + 1)} className="btn-icon select-none">+</button>
                         </div>
                         <HoldButton compact className="btn-icon shrink-0" targetKey={item.id} onConfirm={() => removeItem(item.id)}
                           aria-label={tr('Aus dem Projekt entfernen')}>×</HoldButton>
@@ -305,7 +305,7 @@ function Projekt() {
                 <HoldButton onConfirm={resetProgress} targetKey={active.id} className="btn btn-hold btn-sm w-full"
                   hint={tr('Alle fertigen Teile dieses Projekts gelten wieder als offen.')}>{tr('↺ Fortschritt zurücksetzen')}</HoldButton>
               )}
-              <p className="text-[10px] text-surface-700 text-center">
+              <p className="text-[11px] text-surface-700 text-center">
                 {tr('Startet die Farm automatisch bzw. reiht in die laufende ein. Fertige Objekte werden abgehakt.')}
               </p>
             </div>

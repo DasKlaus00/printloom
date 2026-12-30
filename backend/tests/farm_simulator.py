@@ -50,6 +50,7 @@ class Welt:
         self.push = []
         self.status_hook = None
         self.stoerung, self.verbunden = None, True
+        self.kompakt = set()                 # Regale ohne Magazin: Fach 7 ist dort ein gewöhnliches Fach
 
     def nein(self, text):
         self.verstoesse.append(f"{text} (nach {self.fahrten[-3:]})")
@@ -58,12 +59,12 @@ class Welt:
         self.fahrten.append(name)
         if name == "OTTOEJECT_HOME" and self.arm:
             self.nein(f"Referenzfahrt mit {self.arm} am Greifer")
-        m = re.match(r"Grab rack (\d+) slot (\d+)", name)
+        m = re.match(r"Grab (?:magazine )?rack (\d+) slot (\d+)", name)
         if m:
             r, f = m.groups()
             if self.arm:
                 self.nein(f"Griff mit {self.arm} am Greifer")
-            if int(f) == 7:
+            if int(f) == 7 and int(r) not in self.kompakt:
                 if self.magazin.get(int(r), 0) <= 0:
                     return self.nein(f"Griff ins leere Magazin R{r}")
                 self.magazin[int(r)] -= 1
@@ -96,6 +97,7 @@ class Welt:
             self.arm = None
 
     boeden = 1
+    verbindung = (0, 1)          # neue Nummer = Drucker war weg
 
     def reicht(self, r, f):
         return [f"{r}-{f + i}" for i in range(self.boeden)]
@@ -137,7 +139,7 @@ class Welt:
         lauf = d["state"] in ("RUNNING", "PAUSE")
         return {"print": {"gcode_state": d["state"], "mc_percent": 50 if lauf else 100,
                           "mc_remaining_time": 30 if lauf else 0, "total_layer_num": 100,
-                          "subtask_name": d["name"], "bed_temper": 25.0, "hms": []}}
+                          "subtask_name": d["name"], "bed_temper": 25.0, "hms": [], "home_flag": 7}}
 
 
 def _name(script):
@@ -250,6 +252,9 @@ def farm(monkeypatch, tmp_path):
     monkeypatch.setattr(bm, "ensure", lambda *a, **k: w.verbunden)
     monkeypatch.setattr(bm, "is_connected", lambda d: w.verbunden)
     monkeypatch.setattr(bm, "request_pushall", lambda d: True)
+    monkeypatch.setattr(bm, "fresh_report", lambda d, *a, **k: w.verbunden)
+    monkeypatch.setattr(bm, "steady", lambda d: w.verbunden)
+    monkeypatch.setattr(bm, "connection_no", lambda d: w.verbindung)
     monkeypatch.setattr(bm, "status_age", lambda d: 0.1)
     monkeypatch.setattr(bm, "last_status", lambda d: w.status())
     monkeypatch.setattr(bm, "start_print", lambda d, n, **k: w.verbunden and w.start(n))
@@ -265,7 +270,8 @@ def farm(monkeypatch, tmp_path):
                      "geometry": None, "arm": dict(af._ARM_EMPTY), "_queue_next_id": 1}.items():
         monkeypatch.setitem(af._farm, key, val)
     for key in ("_plate_ready", "_restart_job", "_moving_plate", "_storing", "_queue_broken", "_status_cache",
-                "_returning", "_settings_mtime", "_sent_print", "_resume_due", "_rack_todo", "_parked_idle", "_maintenance"):
+                "_returning", "_settings_mtime", "_sent_print", "_resume_due", "_rack_todo", "_parked_idle", "_maintenance",
+                "_known_run", "_other_beds", "_own_files", "_run_device", "_z_homed_on", "_printer_held"):
         af._farm.pop(key, None)
     storage.write_json(af.SEQ_PATH, {"schema_version": af.SEQ_SCHEMA_VERSION, "seq_new": NEW, "seq_next": NEXT})
     storage.write_json(af.SETTINGS_PATH, {**farm_settings.DEFAULTS, "use_ams": False, "poll_interval": 1,
@@ -287,6 +293,9 @@ def regal(w, magazin=True, hoehe=50):
             d["slots"][k]["empty_plate"] = True
             w.faecher[k] = "leer"
     rack_store.save(d)
+    if hoehe > 55:       # der Arm muss so weit fahren, wie geplant wird, sonst startet nichts
+        geo = storage.read_json(af.GEOMETRY_PATH, {}) or {}
+        storage.write_json(af.GEOMETRY_PATH, {**geo, "storage": {**(geo.get("storage") or {}), "slot_gap": hoehe - 30}})
 
 
 def faecher():

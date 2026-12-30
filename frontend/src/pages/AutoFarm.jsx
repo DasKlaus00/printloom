@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback, useRef } from 'react'
 import PageHeader from '../components/PageHeader'
 import { createPortal } from 'react-dom'
 import { apiError } from '../services/apiError'
-import { withBase } from '../services/basePath'
 import { copyText } from '../services/clipboard'
 import { rackManagerService, fileService, deviceService, printerService, controlService, autofarmService, deviceSettingsService, systemService } from '../services/api'
 import { parseNumber, rackSaveError } from '../services/rackForm'
@@ -10,7 +9,8 @@ import { ResponsiveDashboardGrid, PANELS, ROW_HEIGHT } from '../components/Dashb
 import {
   FARM_BREAKPOINTS, FARM_COLS, FARM_LAYOUTS, FARM_GRID_VERSION, migrateFarmLayout, mergeChange, shouldPersist,
 } from '../services/dashboardLayout'
-import { parseSlotKey, slotsNeeded, autoSlot, slotTolerance, slotForRow } from '../services/rackUtils'
+import RackBoard from '../components/RackBoard'
+import { racksOf } from '../services/rackUtils'
 import { amsMissing } from '../services/amsUtils'
 import { slotsFromStatus } from '../services/amsSlots'
 import { spaceShouldPause, DIALOG_SELECTOR } from '../services/farmPause'
@@ -19,33 +19,40 @@ import { useFarmStatusStream } from '../services/useFarmStatusStream'
 import { usePageActive, useAutoRefresh } from '../services/useAutoRefresh'
 import { useLanguage, tr as translate, locale } from '../services/i18n'
 import RecoveryBanner from '../components/RecoveryBanner'
-import { mergeServerJobs, pendingOrder } from '../services/queueModel'
+import { mergeServerJobs, needsHand, pendingOrder } from '../services/queueModel'
 import PrinterOverview from '../components/PrinterOverview'
 import { AmsPreview, AmsMapper } from '../components/farm/Ams'
 import { CameraPanel } from '../components/farm/Camera'
 import QueuePlanner from '../components/farm/QueuePlanner'
+import DayNightPlan from '../components/farm/DayNightPlan'
 import { pickFarmPrinter } from '../services/farmPrinter'
 import { farmLogFor } from '../services/farmLog'
 import Icon from '../components/Icon'
 import HoldButton from '../components/HoldButton'
+import Snapshot from '../components/Snapshot'
+import StartPreview from '../components/StartPreview'
 import FaultCard from '../components/FaultCard'
-import { needsHold } from '../services/faultHelp'
+import { whenFull } from '../services/startPreview'
+import { choiceFirst, needsHold, replacesRecovery } from '../services/faultHelp'
 import DeferredBadge from '../components/DeferredBadge'
-import { replacesRecovery } from '../services/faultHelp'
 
-/* Snapshot eines Jobs — blendet sich aus, wenn kein Bild da ist (z. B. keine
-   Webcam am Drucker → 404), statt ein kaputtes Bild-Icon zu zeigen. */
-function JobSnapshot({ name }) {
-  const [err, setErr] = useState(false)
-  if (!name || err) return null
-  const src = withBase(`/api/printer/snapshots/${name}`)
+/* Wohin der Druck voraussichtlich kommt und woher seine Platte. */
+function JobTarget({ plan, full, tr }) {
+  const place = (key) => tr('Regal {0}, Fach {1}', ...key.split('-'))
+  const why = {
+    rack_full: `${tr('Kein Fach frei.')} ${tr(full)}`,
+    after_full: tr('Fach noch offen: Davor wartet ein Druck auf Platz im Regal.'),
+    too_tall: tr('Zu hoch für das Regal, wird nicht gedruckt.'),
+    height_unknown: tr('Höhe unbekannt, das Fach steht erst beim Drucken fest.'),
+  }[plan.reason]
   return (
-    <a href={src} target="_blank" rel="noreferrer" className="block w-fit">
-      <img src={src} alt="Snapshot" onError={() => setErr(true)}
-        className="h-16 rounded border border-surface-700 object-cover" />
-    </a>
+    <p className={`text-xs ${['rack_full', 'too_tall'].includes(plan.reason) || !plan.plate ? 'text-amber-300' : 'text-surface-400'}`}>
+      {plan.slot ? `→ ${place(plan.slot)}` : why}
+      {!plan.plate && plan.reason !== 'after_full' ? ` · ${tr('es fehlt eine leere Platte')}` : ''}
+    </p>
   )
 }
+
 async function checkPreflight(bambuId, tr = (s) => s) {
   const errors = []
   try {
@@ -95,7 +102,7 @@ function CurrentStep({ farmStatus, idle }) {
     return (
       <div className="card p-2.5">
         <p className="section-label mb-1">{tr('Aktueller Schritt')}</p>
-        <p className="text-[10px] text-surface-600">{tr('Kein aktiver Schritt')}</p>
+        <p className="text-[11px] text-surface-600">{tr('Kein aktiver Schritt')}</p>
       </div>
     )
   }
@@ -104,7 +111,7 @@ function CurrentStep({ farmStatus, idle }) {
       <p className="section-label mb-1">{tr('Aktueller Schritt')}</p>
       <div className="flex items-center gap-1.5">
         <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse shrink-0" />
-        <p className="text-[10px] font-mono text-blue-300 truncate">{tr(farmStatus.seq_step_label)}</p>
+        <p className="text-[11px] font-mono text-blue-300 truncate">{tr(farmStatus.seq_step_label)}</p>
       </div>
     </div>
   )
@@ -145,7 +152,7 @@ function FarmViz({ farmStatus, jobs, curJobId }) {
       {/* Ablauf-Phasen — der „Aktuelle Schritt" sitzt jetzt oben in der Sidebar (CurrentStep) */}
       <div className="card p-2.5 space-y-0.5">
         {PHASES.map(p => (
-          <div key={p.id} className={`flex items-center gap-1.5 px-1.5 py-0.5 rounded text-[10px] font-mono transition-colors ${
+          <div key={p.id} className={`flex items-center gap-1.5 px-1.5 py-0.5 rounded text-[11px] font-mono transition-colors ${
             activePhase === p.id && running
               ? 'bg-blue-900/30 text-blue-300'
               : 'text-surface-700'
@@ -198,6 +205,7 @@ function AutoFarm({ setCurrentPage } = {}) {
   const [tplPos, setTplPos] = useState(null)
   const [tplName,         setTplName]         = useState('')
   const [plannerOpen,     setPlannerOpen]     = useState(false)
+  const [dayNight,        setDayNight]        = useState(false)
   const [showDone,        setShowDone]        = useState(false)   // fertige Jobs ausgeblendet (→ Historie)
   const [filePlates,      setFilePlates]      = useState([])     // plate numbers in selected file (multi-plate .3mf) → ALL get added as jobs
   const [amsSlots,        setAmsSlots]        = useState([])
@@ -394,6 +402,19 @@ function AutoFarm({ setCurrentPage } = {}) {
 
   const pageActive = usePageActive()
 
+  // Vorhersage je Job (Fach, Platte). Neu, sobald sich Warteschlange oder Regal ändern.
+  const [forecast, setForecast] = useState(null)
+  const forecastKey = JSON.stringify([jobs.map(j => [j.id, j.status, j.slot, j.computedHeight]), rackData?.slots,
+    rackData?.magazine_counts, rackData?.racks, rackData?.slot_height_mm])
+  useEffect(() => {
+    if (!pageActive) return undefined
+    let gone = false
+    const timer = setTimeout(() => autofarmService.forecast()
+      .then(r => { if (!gone) setForecast(r.data) })
+      .catch(e => { if (!gone) { setForecast(null); console.warn('Vorhersage nicht geladen:', e?.message || e) } }), 150)
+    return () => { gone = true; clearTimeout(timer) }
+  }, [forecastKey, pageActive])
+
   // Vorlagen-Menü: Lage, Schließen (erst NACH pageActive — sonst Zugriff vor der Deklaration).
   useEffect(() => {
     if (!tplOpen) { setTplPos(null); return undefined }
@@ -441,12 +462,14 @@ function AutoFarm({ setCurrentPage } = {}) {
   // Farm-Einstellungen nur LESEN: Diese Seite hat keine Eingabe dafür (die stehen in
   // der Konfiguration). Bis v1.1.47 schrieb ein Effekt sie nach jedem Laden zurück,
   // nach einem Ladefehler also die Vorgaben über die echten Werte.
+  const [endLimit, setEndLimit] = useState(null)   // bis zu welcher Höhe der Arm Drucke holt
   const loadSettings = useCallback(() => autofarmService.getSettings()
     .then(r => {
       setPollInterval(Math.max(1, r.data.poll_interval ?? 20))
       setMinPrintMinutes(r.data.min_print_minutes ?? 0)
       setUseAms(r.data.use_ams ?? true)
       setExactColorOnly(!!r.data.exact_color_only)
+      setEndLimit(r.data.end_limit_mm ?? null)
       return r.data
     }), [])
   useEffect(() => {
@@ -488,6 +511,11 @@ function AutoFarm({ setCurrentPage } = {}) {
   }, [fetchStatus]) // eslint-disable-line react-hooks/exhaustive-deps
   // Bis v1.1.57 stand hier ein Effekt, der die ganze lokale Liste 800 ms nach jeder
   // Änderung zurückschrieb (PUT /queue) — samt Löschen dessen, was anderswo dazukam.
+
+  // Nach einer Bestätigung sofort nur das Regal holen: `load` wartet auch auf Dateien und
+  // Geräte, so lange widerspräche die Ansicht dem Hinweis „Fach … ist wieder frei“.
+  const loadRack = useCallback(() => rackManagerService.getAll().then(r => setRackData(r.data))
+    .catch(e => console.warn('Regal nicht geladen:', e?.message || e)), [])
 
   /* ── Load ────────────────────────────────────────────────── */
   const load = useCallback(async () => {
@@ -754,18 +782,12 @@ function AutoFarm({ setCurrentPage } = {}) {
 
   // ── Magazin je Regal: Bestand direkt in der Regal-Ansicht setzen (nach dem
   //    Auffüllen einzelner Magazine, ohne den Umweg über die Konfiguration). ──
-  const [magEdit, setMagEdit] = useState({})
   const saveMagCount = async (ri, v) => {
     // Geprüft statt parseInt(v) || 0: Ein geleertes Feld hieß bis v1.1.49 „Magazin leer".
     const parsed = parseNumber(v, 'magazine_count', rackDataRef.current?.limits || {})
-    if (parsed.error) {
-      showFeedback(tr('Magazin R{0}: {1}', ri + 1, parsed.error), false)
-      setMagEdit(m => { const x = { ...m }; delete x[ri]; return x })
-      return
-    }
+    if (parsed.error) return showFeedback(tr('Magazin R{0}: {1}', ri + 1, parsed.error), false)
     const n = parsed.value
-    const cur = rackDataRef.current?.magazine_counts ?? []
-    if (n === (cur[ri] ?? 0)) { setMagEdit(m => { const x = { ...m }; delete x[ri]; return x }); return }
+    if (n === (rackDataRef.current?.magazine_counts?.[ri] ?? 0)) return
     try {
       // Nur DIESES Regal: Die Kopie hier ist bis zu 5 s alt, die Farm zählt derweil.
       const r = await rackManagerService.setMagazine(ri + 1, n)
@@ -775,7 +797,6 @@ function AutoFarm({ setCurrentPage } = {}) {
     } catch (e) {
       showFeedback(rackSaveError(e) || tr('Magazin-Zähler speichern fehlgeschlagen'), false)
     }
-    setMagEdit(m => { const x = { ...m }; delete x[ri]; return x })
   }
 
   // Nur Fehlgeschlagene: Ein fertiger Job auf „wartet" würde ein zweites Mal gedruckt.
@@ -846,7 +867,7 @@ function AutoFarm({ setCurrentPage } = {}) {
   // ihren Nachschub aus diesen Fächern (oberstes zuerst) und legt fertige Drucke
   // NIE dorthin ab — sonst käme der Druck auf eine liegende Platte.
   const toggleEmptyPlate = async (slotId) => {
-    const has = plateSlots.has(slotId)
+    const has = !!rackData?.slots?.[slotId]?.empty_plate
     try {
       await rackManagerService.updateSlot(slotId, { empty_plate: !has })
       const r = await rackManagerService.getAll()
@@ -933,24 +954,6 @@ function AutoFarm({ setCurrentPage } = {}) {
       )
     }
 
-    // Kapazitäts-Hinweis (weich): grobe Simulation des Fächer-Plans. Bei vollem
-    // Regal wird NICHT pausiert — die fertige Platte wartet im Drucker, bis Platz
-    // frei ist, und es geht automatisch weiter. Reiner Hinweis, kein Vorzeigen.
-    if (rackData) {
-      const slotH = rackData.slot_height_mm ?? 50
-      const assigned = []
-      let noSlot = 0
-      for (const j of pending) {
-        const h = j.computedHeight ?? j.objectHeight ?? 0
-        const s = autoSlot(assigned, rackData, h, slotH)
-        if (s === '1-0') noSlot++
-        else assigned.push({ slot: s, computedHeight: h, status: 'pending' })
-      }
-      if (noSlot > 0) {
-        showFeedback(tr('ℹ Regal evtl. zu klein für {0}/{1} Jobs — übrige warten dann im Drucker, bis Platz frei wird', noSlot, pending.length), false)
-      }
-    }
-
     try {
       await autofarmService.start({
         bambu_id:          bambuId,
@@ -966,6 +969,14 @@ function AutoFarm({ setCurrentPage } = {}) {
       // Abgelehnt, weil noch eine Platte im Greifer/Drucker liegt: Hinweis neu laden.
       if (e.response?.status === 409) setRecoveryPing(n => n + 1)
     }
+  }
+
+  // Erst zeigen, was gleich passiert, dann starten.
+  const [preview, setPreview] = useState(false)
+  const openPreview = () => {
+    if (!queueLoaded) return showFeedback(tr('Warteschlange nicht geladen — erst neu laden'), false)
+    if (!jobs.some(j => j.status === 'pending')) return showFeedback(tr('Keine Jobs in der Warteschlange'), false)
+    setPreview(true)
   }
 
   const stopFarm = async () => {
@@ -1017,23 +1028,8 @@ function AutoFarm({ setCurrentPage } = {}) {
   }, [])
 
   /* ── Derived helpers ─────────────────────────────────────── */
-  const slotH      = rackData?.slot_height_mm  ?? 50
-  const slotTol    = slotTolerance(rackData)
-  const numRacks   = rackData?.num_racks        ?? 3
-  const slotsPerRack = rackData?.slots_per_rack ?? 6
-  // Aufbau ohne Magazin („alle Fächer = Lagerfächer"): die leeren Platten liegen
-  // einzeln in den Fächern. Dann markiert der Nutzer je Fach, ob eine drin liegt —
-  // und der Magazin-Zähler je Regal entfällt, weil es kein Magazin gibt.
-  const noMagazine = (rackData?.magazine_slot ?? 7) <= 0
-  const plateSlots = new Set(rackData?.empty_plates ?? [])
-  const slots      = rackData
-    ? Object.entries(rackData.slots ?? {}).sort(([a], [b]) => {
-        const [ar, as] = parseSlotKey(a)
-        const [br, bs] = parseSlotKey(b)
-        return ar !== br ? ar - br : as - bs
-      })
-    : []
-  const doneSlots = slots.filter(([, s]) => s.status === 'done')
+  const doneSlots = Object.entries(rackData?.slots ?? {}).filter(([, s]) => s.status === 'done')
+  const magazines = racksOf(rackData).some(r => r.magazine != null)
 
   const pendingJobs   = jobs.filter(j => j.status === 'pending')
   const errorJobs     = jobs.filter(j => j.status === 'error')
@@ -1043,39 +1039,9 @@ function AutoFarm({ setCurrentPage } = {}) {
   const visibleJobs   = showDone ? jobs : jobs.filter(j => j.status !== 'done')
   const eta = useQueueEta()   // echte Rest-Druckzeit der Warteschlange (Dashboard nutzt denselben Hook)
 
-  // Slot → Job-Map für die Regal-Anzeige. NUR aktiv laufende Jobs (Server hat ihr
-  // Fach live zugewiesen) — wartende Jobs werden bewusst NICHT im Regal vorgezeigt.
-  const slotJobMap = {}
-  jobs.forEach(j => {
-    if (['running', 'printing', 'sending'].includes(j.status) && j.slot && j.slot !== '1-0') {
-      if (!slotJobMap[j.slot]) slotJobMap[j.slot] = []
-      slotJobMap[j.slot].push(j)
-    }
-  })
-
-  // Ghost-Fächer: ein hohes Teil belegt sein Basis-Fach + die Fächer darüber.
-  // Wir markieren die ÜBERLIEGENDEN Fächer (k → Basis-Job), damit sie als
-  // reserviert (Ghost) statt leer angezeigt werden. Quelle: zugewiesene Jobs
-  // (Vorschau) UND eingelagerte Platten aus dem Regal-Status (Drucken/Fertig).
-  const ghostMap = {}   // "r-s" (überliegendes Fach) → { name, baseSlot }
-  const addGhost = (slotKey, height, name) => {
-    if (!slotKey || slotKey === '1-0' || !height || height <= 0) return
-    const [r, s] = parseSlotKey(slotKey)
-    const used = slotsNeeded(height, slotH, slotTol)   // einheitliche Fächer-Logik inkl. Toleranz
-    for (let i = 1; i < used; i++) {
-      const k = `${r}-${s + i}`
-      if (!ghostMap[k]) ghostMap[k] = { name: name || '', baseSlot: s }
-    }
-  }
-  // Ghosts NUR aus tatsächlich belegten Regal-Fächern (Drucken/Fertig) — wartende
-  // Jobs erzeugen keine Vorschau. Der startende Job ist im Regal bereits als
-  // „printing" mit Höhe hinterlegt, ragt also korrekt in die Fächer darüber.
-  Object.entries(rackData?.slots ?? {}).forEach(([k, sd]) => {
-    // Ein entnommenes (Status „free") Fach darf keinen Ghost mehr erzeugen, auch
-    // wenn die alte Höhe noch im Datensatz steht.
-    if (sd?.object_height_mm > 0 && ['printing', 'done'].includes(sd.status))
-      addGhost(k, sd.object_height_mm, sd.file_name)
-  })
+  // Nummern wie in der Liste, damit Regal und Warteschlange dasselbe „#3" meinen.
+  const numbers = Object.fromEntries(visibleJobs.map((j, i) => [j.id, i + 1]))
+  const forecastOf = Object.fromEntries((forecast?.jobs ?? []).map(f => [f.id, f]))
 
   /* ─────────────────────────────────────────────────────────── */
   return (
@@ -1093,6 +1059,16 @@ function AutoFarm({ setCurrentPage } = {}) {
             <span className="min-w-0">{feedback.msg}</span>
           </div>
         </div>
+      )}
+
+      {dayNight && pageActive && (
+        <DayNightPlan jobs={jobs} onClose={() => setDayNight(false)}
+          onApply={ids => autofarmService.setOrder(ids).then(applyServer)} />
+      )}
+
+      {preview && pageActive && (
+        <StartPreview jobs={visibleJobs.filter(j => !['done', 'error'].includes(j.status))} numbers={numbers}
+          onClose={() => setPreview(false)} onStart={() => { setPreview(false); startFarm() }} />
       )}
 
       {/* ── Top bar ────────────────────────────────────────────── */}
@@ -1132,7 +1108,7 @@ function AutoFarm({ setCurrentPage } = {}) {
                 style={{ width: `${Math.round(((seqProgress.idx + 1) / seqProgress.total) * 100)}%` }}
               />
             </div>
-            <span className="text-[10px] font-mono text-blue-300 truncate">{tr(seqProgress.label)}</span>
+            <span className="text-[11px] font-mono text-blue-300 truncate">{tr(seqProgress.label)}</span>
           </div>
         )}
 
@@ -1153,19 +1129,23 @@ function AutoFarm({ setCurrentPage } = {}) {
                 </button>
               )}
               <button
-                onClick={startFarm}
+                onClick={openPreview}
                 disabled={!bambuId}
                 className="btn btn-primary btn-sm"
               >
                 {tr('▶ Aktivieren')}
                 {pendingJobs.length > 0 && (
-                  <span className="ml-1.5 opacity-60 text-[10px] font-mono">{pendingJobs.length}</span>
+                  <span className="ml-1.5 text-[11px] font-mono">{pendingJobs.length}</span>
                 )}
               </button>
             </>
           ) : (
             <>
-              {paused && needsHold('resume', farmStatus?.error_help?.class) ? (
+              {paused && choiceFirst(farmStatus?.error_help) ? (
+                <button disabled title={tr('Erst die Karte unten beantworten')} className="btn btn-sm btn-primary">
+                  {tr('▶ Fortsetzen')}
+                </button>
+              ) : paused && needsHold('resume', farmStatus?.error_help?.class) ? (
                 // Fortsetzen ist hier selbst die Bestätigung — wie auf der Fehlerkarte.
                 <HoldButton onConfirm={() => setPaused(false)} targetKey="crash" hint={tr(farmStatus.error_help.fix)}>
                   {tr('▶ Fortsetzen')}
@@ -1215,9 +1195,12 @@ function AutoFarm({ setCurrentPage } = {}) {
 
       {/* Unterbrochener Lauf (Neustart/Update mitten im Zyklus) — ganz oben, weil
           es beantwortet werden muss, bevor irgendetwas wieder losfährt. */}
-      <FaultCard status={farmStatus} onReload={fetchStatus} setCurrentPage={setCurrentPage} />
-      <RecoveryBanner onDismissed={() => load()} reloadKey={`${running}-${recoveryPing}`}
+      <RecoveryBanner onDismissed={() => { loadRack(); load() }} reloadKey={`${running}-${recoveryPing}`}
         hidden={replacesRecovery(farmStatus?.error_help)} />
+      <FaultCard status={farmStatus} onReload={() => {
+        setRecoveryPing(n => n + 1)   // sonst fragt der Hinweis bis zu 5 s lang noch einmal dasselbe
+        return Promise.all([fetchStatus(), loadRack()])
+      }} setCurrentPage={setCurrentPage} />
 
       {queueError && (
         <div className="rounded-lg border border-red-700 bg-red-950 px-4 py-2 flex flex-wrap items-center gap-3" role="alert">
@@ -1257,7 +1240,7 @@ function AutoFarm({ setCurrentPage } = {}) {
       )}
 
       {editingDash && (
-        <p className="text-[10px] text-surface-600 -mt-1">
+        <p className="text-[11px] text-surface-600 -mt-1">
           {tr('Panel am Rahmen ziehen zum Verschieben, an der rechten unteren Ecke zum Größe-Ändern. Jede Bildschirmbreite hat ihre eigene Anordnung — am Handy liegt alles untereinander.')}
         </p>
       )}
@@ -1316,7 +1299,7 @@ function AutoFarm({ setCurrentPage } = {}) {
                   <div ref={tplMenuRef} style={{ position: 'fixed', right: tplPos.right, top: tplPos.top, bottom: tplPos.bottom }}
                     className="z-menu w-64 card p-2 space-y-2 shadow-xl border border-surface-700">
                     <div className="flex items-center gap-1">
-                      <input
+                      <input aria-label={tr('Name der aktuellen Queue…')}
                         type="text"
                         value={tplName}
                         onChange={e => setTplName(e.target.value)}
@@ -1333,7 +1316,7 @@ function AutoFarm({ setCurrentPage } = {}) {
                     </div>
                     <div className="max-h-48 overflow-y-auto space-y-0.5">
                       {Object.keys(templates).length === 0 ? (
-                        <p className="text-[10px] text-surface-600 text-center py-2">{tr('Noch keine Vorlagen')}</p>
+                        <p className="text-[11px] text-surface-600 text-center py-2">{tr('Noch keine Vorlagen')}</p>
                       ) : (
                         Object.entries(templates).map(([name, entries]) => {
                           const total = entries.reduce((s, e) => s + (e.count || 1), 0)
@@ -1345,7 +1328,7 @@ function AutoFarm({ setCurrentPage } = {}) {
                                 title={tr('{0} Jobs laden', total)}
                               >
                                 <span className="text-[11px] text-surface-200 truncate block">{name}</span>
-                                <span className="text-[10px] text-surface-600 font-mono">{tr('{0} Datei(en) · {1} Jobs', entries.length, total)}</span>
+                                <span className="text-[11px] text-surface-600 font-mono">{tr('{0} Datei(en) · {1} Jobs', entries.length, total)}</span>
                               </button>
                               <HoldButton compact className="btn-icon shrink-0" targetKey={name}
                                 onConfirm={() => deleteTemplate(name)}
@@ -1368,7 +1351,8 @@ function AutoFarm({ setCurrentPage } = {}) {
           {/* B.3 Planer-Panel */}
           {plannerOpen && (
             <div className="mb-4 -mt-1 p-2.5 rounded-xl bg-surface-900/60 border border-surface-700/60">
-              <QueuePlanner jobs={jobs} tr={tr} />
+              <QueuePlanner jobs={jobs} tr={tr}
+                onDayNight={jobs.filter(j => j.status === 'pending').length > 1 ? () => setDayNight(true) : null} />
             </div>
           )}
 
@@ -1402,8 +1386,11 @@ function AutoFarm({ setCurrentPage } = {}) {
               {visibleJobs.map((job, idx) => {
                 const sm      = S[job.status] ?? S.pending
                 const busy    = running && job.id === curJobId
-                const displayH = job.computedHeight ?? job.objectHeight
-                const slotsUsed = (displayH > 0) ? slotsNeeded(displayH, slotH, slotTol) : 0
+                const byHand = needsHand(job, endLimit)
+                const displayH = byHand ? Math.round(job.print_height_mm) : job.computedHeight ?? job.objectHeight
+                // Was der Arm nicht holt, kommt in kein Fach.
+                const plan = forecastOf[job.id]
+                const slotsUsed = plan?.slot ? plan.covers.length + 1 : 0
                 const pending = job.status === 'pending'
                 // Zeit je Job: gemessene Schätzung (Laufzeit) → Slicer-Prognose DIESER
                 // Platte (plate_times) → Datei-Slicer-Zeit. Jede Platte einzeln.
@@ -1412,12 +1399,7 @@ function AutoFarm({ setCurrentPage } = {}) {
                   || (job.plate != null ? (jobMeta?.plate_times?.[job.plate] ?? jobMeta?.plate_times?.[String(job.plate)] ?? 0) : 0)
                   || (jobMeta?.time_seconds ?? 0)
 
-                // '1-0' has two meanings: a real "rack full" result from the
-                // preflight autoSlot() preview (only while NOT running), OR the
-                // "assign at execution" placeholder the backend echoes back once
-                // the farm is running. Only the former is a genuine overflow —
-                // otherwise the badge falsely cries "Regal voll" mid-run.
-                const isOverflow = !running && job.slot === '1-0'
+                const isOverflow = plan?.reason === 'rack_full'
                 return (
                   <div
                     key={job.id}
@@ -1445,13 +1427,13 @@ function AutoFarm({ setCurrentPage } = {}) {
                         </span>
                       )}
                       {pending && jobEstSec > 0 && (
-                        <span className="text-[10px] text-surface-700 font-mono shrink-0"
+                        <span className="text-[11px] text-surface-700 font-mono shrink-0"
                           title={tr('Slicer-Prognose dieser Platte')}>~{fmtDur(jobEstSec)}</span>
                       )}
                       <div className="flex-1" />
                       {/* oben rechts: Höhe + Fächer-Bedarf */}
                       {job.plate != null && (
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-blue-900/60 bg-blue-950/20 text-blue-300 shrink-0 max-w-[13rem] truncate"
+                        <span className="text-[11px] font-mono px-1.5 py-0.5 rounded border border-blue-900/60 bg-blue-950/20 text-blue-300 shrink-0 max-w-[13rem] truncate"
                           title={tr('Platte {0} aus Multi-Plate-.3mf', job.plate) + (job.plateName ? ` — ${job.plateName}` : '')}>
                           {job.plateName
                             ? `${job.plateName} · ${job.plate}${job.plateTotal ? `/${job.plateTotal}` : ''}`
@@ -1459,25 +1441,25 @@ function AutoFarm({ setCurrentPage } = {}) {
                         </span>
                       )}
                       {job.heightLoading ? (
-                        <span className="text-[10px] text-surface-700 font-mono animate-pulse shrink-0">{tr('Höhe…')}</span>
+                        <span className="text-[11px] text-surface-700 font-mono animate-pulse shrink-0">{tr('Höhe…')}</span>
                       ) : displayH != null && displayH > 0 ? (
                         <span
-                          className="text-[10px] font-mono px-1.5 py-0.5 rounded border text-emerald-400 border-emerald-900/60 bg-emerald-950/20 shrink-0"
+                          className="text-[11px] font-mono px-1.5 py-0.5 rounded border text-emerald-400 border-emerald-900/60 bg-emerald-950/20 shrink-0"
                           title={job.layerCount > 0 && job.layerHeightMm > 0
                             ? tr('Roh: {0} mm · {1} Schichten × {2} mm · +{3}% = {4} mm', job.objectHeight, job.layerCount, job.layerHeightMm, heightMarginPct, job.computedHeight)
                             : `${job.objectHeight} mm (${job.heightSource ?? ''})`}
                         >
                           {displayH} mm
                           {slotsUsed > 0 && (
-                            <span className="opacity-70 ml-1 text-[10px]">· {tr(slotsUsed === 1 ? '{0} Fach' : '{0} Fächer', slotsUsed)}</span>
+                            <span className="ml-1 text-[11px]">· {tr(slotsUsed === 1 ? '{0} Fach' : '{0} Fächer', slotsUsed)}</span>
                           )}
                         </span>
                       ) : null}
                       {pending && (
                         <>
-                          <button onClick={() => moveJobUp(job.id)} disabled={idx === 0}
+                          <button aria-label={tr('Nach oben')} onClick={() => moveJobUp(job.id)} disabled={idx === 0}
                             className="hit text-xs text-surface-500 hover:text-surface-300 disabled:opacity-20 transition-colors">▲</button>
-                          <button onClick={() => moveJobDown(job.id)} disabled={idx === visibleJobs.length - 1}
+                          <button aria-label={tr('Nach unten')} onClick={() => moveJobDown(job.id)} disabled={idx === visibleJobs.length - 1}
                             className="hit text-xs text-surface-500 hover:text-surface-300 disabled:opacity-20 transition-colors">▼</button>
                           <span
                             draggable
@@ -1488,7 +1470,8 @@ function AutoFarm({ setCurrentPage } = {}) {
                         </>
                       )}
                       {!busy && !['running', 'printing', 'sending'].includes(job.status) && (
-                        <button onClick={() => removeJob(job.id)} className="btn-icon opacity-25 hover:opacity-100 ml-0.5">
+                        <button onClick={() => removeJob(job.id)} className="btn-icon ml-0.5"
+                          aria-label={tr('{0} aus der Warteschlange nehmen', job.fileName)} title={tr('Aus der Warteschlange nehmen')}>
                           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                             <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
                           </svg>
@@ -1522,7 +1505,7 @@ function AutoFarm({ setCurrentPage } = {}) {
                       <div className="space-y-1">
                         {jobNeedsAms(job) && (
                           <span
-                            className="inline-block text-[10px] font-mono px-1 rounded border border-red-800/60 bg-red-950/30 text-red-400"
+                            className="inline-block text-[11px] font-mono px-1 rounded border border-red-800/60 bg-red-950/30 text-red-400"
                             title={jobAmsMissing(job).map(m => `${m.type ?? '?'} ${m.color ?? ''} (${tr(m.reason)})`).join(', ')}
                           >{tr('⚠ Manuelle AMS-Festlegung')}</span>
                         )}
@@ -1541,8 +1524,19 @@ function AutoFarm({ setCurrentPage } = {}) {
                       <AmsPreview filaments={job.filaments} amsSlots={amsSlots} />
                     )}
 
+                    {byHand && job.status !== 'error' && (
+                      <p className="text-[12px] text-amber-300">
+                        <Icon name="hand" /> {job.status === 'done'
+                          ? tr('Von Hand entnommen')
+                          : tr('{0} mm hoch, der Arm holt höchstens {1} mm. Die Farm wartet nach dem Druck, bis du ihn herausnimmst.',
+                            Math.round(job.print_height_mm), Math.round(endLimit))}
+                      </p>
+                    )}
+
+                    {pending && !byHand && plan && <JobTarget plan={plan} full={whenFull(forecast)} tr={tr} />}
+
                     {/* ── Snapshot (best-effort; blendet sich aus, wenn kein Bild da ist) ── */}
-                    <JobSnapshot name={job.snapshot} />
+                    <Snapshot name={job.snapshot} />
 
                     {/* ── Error state ── */}
                     {job.status === 'pending' && <DeferredBadge deferred={job.deferred} />}
@@ -1577,15 +1571,13 @@ function AutoFarm({ setCurrentPage } = {}) {
               <div className="flex items-center gap-2">
                 <p className="section-label">{tr('Regal')}</p>
                 {rackData && (
-                  <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                  <span className={`text-[11px] font-mono px-1.5 py-0.5 rounded border ${
                     rackData.magazine_count === 0 ? 'border-red-800/60 bg-red-950/30 text-red-400' :
                     rackData.magazine_count <= 1  ? 'border-amber-800/50 bg-amber-950/20 text-amber-400' :
                     'border-surface-700/50 bg-surface-800/30 text-surface-500'
                   }`}
-                    title={noMagazine
-                      ? tr('Leere Platten in den Fächern (mit ▭ markiert) — Nachschub der Farm')
-                      : tr('Platten im Magazin')}>
-                    <Icon name="box" size={11} /> {rackData.magazine_count}/{rackData.magazine_total ?? (numRacks * slotsPerRack)}
+                    title={tr('Leere Platten für die nächsten Drucke')}>
+                    <Icon name="box" size={11} /> {rackData.magazine_count}/{rackData.magazine_total ?? 0}
                   </span>
                 )}
               </div>
@@ -1593,209 +1585,17 @@ function AutoFarm({ setCurrentPage } = {}) {
                 <button onClick={load} aria-label={tr('Aktualisieren')} className="hit text-xs text-surface-500 hover:text-surface-400 transition-colors">↺</button>
                 {doneSlots.length > 0 && (
                   <HoldButton onConfirm={clearAllDoneSlots} targetKey={doneSlots.map(([k]) => k).join()}
-                    hint={tr('Fertige Platten entnehmen — Magazin füllt sich automatisch wieder auf')}>
+                    hint={magazines && !rackData?.mixed
+                      ? tr('Fertige Platten entnehmen — Magazin füllt sich automatisch wieder auf')
+                      : tr('Nur bestätigen, wenn die Platten wirklich heraus sind.')}>
                     {tr('Alle entnehmen')}
                   </HoldButton>
                 )}
               </div>
             </div>
 
-            {numRacks === 0 ? (
-              <p className="text-xs text-surface-700 py-3 text-center">{tr('Kein Regal konfiguriert')}</p>
-            ) : (
-              <div className={`grid gap-2`} style={{ gridTemplateColumns: `repeat(${numRacks}, 1fr)` }}>
-                {Array.from({length: numRacks}, (_, ri) => (
-                  <div key={ri+1}>
-                    <p className="text-[10px] text-center font-mono text-surface-600 mb-1 tracking-wide">
-                      R{ri+1}
-                    </p>
-                    {/* Magazin dieses Regals: Bestand anzeigen + direkt setzen (Enter/Blur).
-                        Ohne Magazin gibt es keinen Zähler — dort markiert der Nutzer die
-                        einzelnen Fächer (▭), und hier steht nur, wie viele es sind. */}
-                    {noMagazine ? (
-                      <div className="flex items-center justify-center gap-1 mb-1.5"
-                        title={tr('Leere Platten in R{0} — je Fach mit ▭ markieren', ri + 1)}>
-                        <Icon name="box" size={11} className="opacity-60" />
-                        <span className={`text-[10px] font-mono ${
-                          [...plateSlots].filter(k => k.startsWith(`${ri + 1}-`)).length === 0
-                            ? 'text-red-400' : 'text-surface-500'
-                        }`}>
-                          {[...plateSlots].filter(k => k.startsWith(`${ri + 1}-`)).length}
-                        </span>
-                      </div>
-                    ) : (
-                      <div
-                        className="flex items-center justify-center gap-1 mb-1.5"
-                        title={tr('Magazin R{0} — Bestand nach dem Auffüllen hier setzen', ri + 1)}
-                      >
-                        <Icon name="box" size={11} className={(rackData?.magazine_counts?.[ri] ?? 0) === 0 ? '' : 'opacity-60'} />
-                        <input
-                          type="number" min="0"
-                          value={magEdit[ri] ?? (rackData?.magazine_counts?.[ri] ?? 0)}
-                          onChange={e => setMagEdit(m => ({ ...m, [ri]: e.target.value }))}
-                          onBlur={e => { if (magEdit[ri] != null) saveMagCount(ri, e.target.value) }}
-                          onKeyDown={e => { if (e.key === 'Enter') e.target.blur() }}
-                          className={`w-11 h-5 text-[10px] font-mono text-center py-0 px-0.5 ${
-                            (magEdit[ri] ?? (rackData?.magazine_counts?.[ri] ?? 0)) == 0 ? 'text-red-400 border-red-900/60' : ''
-                          }`}
-                        />
-                      </div>
-                    )}
-                    <div className="space-y-1">
-                      {Array.from({length: slotsPerRack}, (_, si) => {
-                        // oben das höchste Fach (Original) bzw. Fach 1 (Kompakt-Regal)
-                        const si2          = slotForRow(rackData, si, slotsPerRack) - 1
-                        const key          = `${ri+1}-${si2+1}`
-                        const slot         = rackData?.slots?.[key] ?? { status: 'free' }
-                        const assignedJobs = slotJobMap[key] ?? []
-                        const topJob       = assignedJobs[0] ?? null
-                        const isDone       = slot.status === 'done'
-                        const isStuck      = !running && slot.status === 'printing'
-                        const isActive     = running && (slot.status === 'printing' || topJob?.id === curJobId)
-                        const isLocked     = slot.status === 'locked'
-                        const dispH        = topJob?.computedHeight ?? topJob?.objectHeight
-                        const heightPct    = dispH ? Math.min(100, (dispH / slotH) * 100) : 0
-                        const overHeight   = dispH && dispH > slotH
-                        // Ghost-Fach: in dieses leere Fach ragt ein hohes Teil aus einem
-                        // tieferen Fach hinein → als reserviert (Ghost) zeigen, nicht als leer.
-                        const occupied     = isDone || isActive || isLocked || !!topJob
-                        const ghost        = !occupied ? ghostMap[key] : null
-                        const isGhost      = !!ghost
-                        const ghostName    = ghost?.name ?? ''
-                        const ghostBase    = ghost?.baseSlot ?? ''
-                        // Fach mit untypischem Belegt-Status (z. B. "occupied"/"ready") —
-                        // rendert sonst wie leer, ist aber nicht frei und „hängt".
-                        const isOther      = !occupied && !isGhost && slot.status !== 'free'
-                        // Leeren-Knopf für JEDES belegte, nicht gerade aktiv druckende Fach,
-                        // damit sich auch hängende Fächer immer zurücksetzen lassen.
-                        // 'locked' (manuell belegt) bekommt stattdessen den 🔓-Freigabe-Knopf.
-                        const canClear     = !isActive && slot.status !== 'free' && !isLocked
-                        // 🔒 nur auf wirklich freien, nicht reservierten Fächern anbieten.
-                        const canBlock     = !occupied && !isGhost && !isOther && slot.status === 'free'
-                        // ▭ Leerplatte: nur im Aufbau OHNE Magazin. Ein markiertes Fach ist
-                        // physisch belegt (Nachschub-Platte) — die Farm greift daraus und
-                        // legt dort nie einen fertigen Druck ab.
-                        const hasPlate     = noMagazine && plateSlots.has(key)
-                        const canMarkPlate = noMagazine && !occupied && !isGhost && !isOther && slot.status === 'free'
-
-                        return (
-                          <div
-                            key={key}
-                            className={`flex items-center gap-1 px-1.5 h-8 rounded-lg border text-xs transition-colors ${
-                              isDone   ? 'border-amber-800/40 bg-amber-950/10' :
-                              isActive ? 'border-blue-800/40 bg-blue-950/10' :
-                              isLocked ? 'border-surface-600/50 bg-surface-800/50 opacity-70' :
-                              topJob   ? 'border-surface-700/50 bg-surface-900' :
-                              hasPlate ? 'border-emerald-800/40 bg-emerald-950/10' :
-                              isGhost  ? 'border-dashed border-surface-700/40 bg-surface-800/15' :
-                              'border-surface-700 bg-transparent'
-                            }`}
-                          >
-                            <span className="font-mono text-surface-600 text-[10px] w-3 text-right shrink-0">{si2+1}</span>
-                            <span className={`dot shrink-0 ${
-                              isDone   ? 'dot-amber' :
-                              isActive ? 'dot-blue animate-pulse' :
-                              isLocked ? 'dot-gray opacity-60' :
-                              topJob   ? (S[topJob.status]?.dot ?? 'dot-gray') :
-                              hasPlate ? 'dot-green opacity-70' :
-                              isGhost  ? 'dot-gray opacity-50' :
-                              isOther  ? 'dot-amber opacity-70' :
-                              'dot-gray opacity-30'
-                            }`} />
-                            <div className="flex-1 min-w-0">
-                              {isDone ? (
-                                <p className="text-[10px] text-amber-400 truncate leading-tight">{slot.file_name?.replace(/\.[^.]+$/, '') || tr('Fertig')}</p>
-                              ) : topJob ? (
-                                <p className="text-[10px] text-surface-400 truncate leading-tight">{topJob.fileName.replace(/\.[^.]+$/, '')}</p>
-                              ) : isGhost ? (
-                                <p className="text-[10px] text-surface-600 italic truncate leading-tight" title={tr('Belegt durch „{0}" (ragt aus Fach {1})', ghostName.replace(/\.[^.]+$/, ''), ghostBase)}>↑ {ghostName.replace(/\.[^.]+$/, '')}</p>
-                              ) : isOther ? (
-                                <p className="text-[10px] text-amber-600/80 truncate leading-tight" title={tr('Hängendes Fach (Status: {0}) — ✓ zum Leeren', slot.status)}>{slot.file_name?.replace(/\.[^.]+$/, '') || tr('belegt')}</p>
-                              ) : hasPlate ? (
-                                <p className="text-[10px] text-emerald-500/90 truncate leading-tight"
-                                   title={tr('Leere Platte liegt hier — die Farm holt sich von hier Nachschub')}><Icon name="box" /> {tr('Leerplatte')}</p>
-                              ) : (
-                                <p className={`text-[10px] ${isLocked ? 'text-surface-400' : 'text-surface-500'}`}>{isLocked ? tr('Belegt') : ''}</p>
-                              )}
-                            </div>
-                            {(heightPct > 0 || isGhost) && (
-                              <div className="w-1 h-5 bg-surface-800 rounded-full overflow-hidden shrink-0">
-                                <div
-                                  className={`w-full rounded-full ${isGhost ? 'bg-surface-600/40' : overHeight ? 'bg-amber-500/70' : isActive ? 'bg-blue-400/70' : 'bg-surface-500/60'}`}
-                                  style={{ height: `${isGhost ? 100 : heightPct}%`, marginTop: `${isGhost ? 0 : 100 - heightPct}%` }}
-                                />
-                              </div>
-                            )}
-                            {canClear && (
-                              <div className="flex items-center gap-0.5 shrink-0 ml-0.5">
-                                <HoldButton compact targetKey={key} onConfirm={() => clearRackSlot(key)} aria-label={`${tr('Fach leeren')} ${key}`} hint={tr('Nur bestätigen, wenn die Platte wirklich heraus ist. Das Fach gilt danach als frei.')} className={`hit text-xs hover:text-amber-300 ${isStuck || isOther ? 'text-red-500' : 'text-amber-500'}`}>✓</HoldButton>
-                              </div>
-                            )}
-                            {/* ▭ Leerplatte — nur ohne Magazin (mit Magazin kommt der
-                                Nachschub aus dem obersten Fach, nicht aus den Lagerfächern) */}
-                            {canMarkPlate && (
-                              <button onClick={() => toggleEmptyPlate(key)}
-                                title={hasPlate
-                                  ? tr('Hier liegt KEINE leere Platte mehr')
-                                  : tr('Hier liegt eine leere Platte — die Farm holt sie von hier und legt nichts darauf ab')}
-                                className={`hit text-xs shrink-0 ml-0.5 ${hasPlate
-                                  ? 'text-emerald-500 hover:text-emerald-300'
-                                  : 'text-surface-700 hover:text-emerald-400'}`}>▭</button>
-                            )}
-                            {canBlock && !hasPlate && (
-                              <button onClick={() => toggleSlotBlocked(key)} title={tr('Fach als belegt markieren — der Roboter legt hier nichts ab')}
-                                aria-label={tr('Fach als belegt markieren — der Roboter legt hier nichts ab')}
-                                className="hit text-surface-500 hover:text-surface-300 shrink-0 ml-0.5"><Icon name="lock" /></button>
-                            )}
-                            {isLocked && (
-                              <HoldButton compact targetKey={key} onConfirm={() => toggleSlotBlocked(key)}
-                                aria-label={`${tr('Fach wieder freigeben')} ${key}`}
-                                hint={tr('Nur bestätigen, wenn die Platte wirklich heraus ist. Das Fach gilt danach als frei.')}
-                                className="hit text-surface-500 hover:text-emerald-300 shrink-0 ml-0.5"><Icon name="unlock" /></HoldButton>
-                            )}
-                          </div>
-                        )
-                      })}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Ohne Magazin kann man sich zubauen: liegt in JEDEM freien Fach eine
-                leere Platte, bleibt kein Ziel für den fertigen Druck übrig. */}
-            {noMagazine && slots.length > 0 &&
-              !slots.some(([k, s]) => s.status === 'free' && !plateSlots.has(k)) && (
-              <p className="mt-2 px-2 py-1.5 rounded-lg bg-amber-950/30 border border-amber-800/60 text-[10px] text-amber-300">
-                {tr('⚠ In jedem freien Fach liegt eine leere Platte — es bleibt kein Fach für den fertigen Druck. Mindestens ein Fach freilassen (▭ abwählen).')}
-              </p>
-            )}
-
-            {/* Rack legend */}
-            {slots.length > 0 && (
-              <div className="flex items-center gap-3 mt-3 pt-2.5 border-t border-surface-700">
-                <span className="text-[10px] text-surface-700 flex items-center gap-1">
-                  <span className="dot dot-amber w-1.5 h-1.5" /> {tr('Fertig')}
-                </span>
-                <span className="text-[10px] text-surface-700 flex items-center gap-1">
-                  <span className="dot dot-blue w-1.5 h-1.5" /> {tr('Druckt')}
-                </span>
-                <span className="text-[10px] text-surface-700 flex items-center gap-1">
-                  <span className="dot dot-gray w-1.5 h-1.5 opacity-30" /> {tr('Leer')}
-                </span>
-                <span className="text-[10px] text-surface-700 flex items-center gap-1">
-                  <Icon name="lock" size={11} /> {tr('Belegt')}
-                </span>
-                {noMagazine && (
-                  <span className="text-[10px] text-surface-700 flex items-center gap-1">
-                    <span className="dot dot-green w-1.5 h-1.5 opacity-70" /> <Icon name="box" /> {tr('Leerplatte')}
-                  </span>
-                )}
-                <span className="flex-1 text-right text-[10px] text-surface-700 font-mono">
-                  {tr('{0} mm/Fach', slotH)}
-                </span>
-              </div>
-            )}
+            <RackBoard rackData={rackData} jobs={jobs} forecast={forecast} running={running} numbers={numbers}
+              onClear={clearRackSlot} onLock={toggleSlotBlocked} onPlate={toggleEmptyPlate} onMagazine={saveMagCount} />
           </div>
             </div>
           ),
@@ -1807,7 +1607,7 @@ function AutoFarm({ setCurrentPage } = {}) {
               <div className="flex items-center gap-2 min-w-0">
                 <p className="section-label shrink-0">{tr('Aktivität')}</p>
                 {seqProgress && (
-                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-900/40 border border-blue-700/60 text-blue-300 animate-pulse truncate">
+                  <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-blue-900/40 border border-blue-700/60 text-blue-300 animate-pulse truncate">
                     {tr(seqProgress.label)}
                   </span>
                 )}
@@ -1815,12 +1615,12 @@ function AutoFarm({ setCurrentPage } = {}) {
               <div className="flex items-center gap-1.5 shrink-0">
                 {farmLog.length > 0 && (
                   <div className="relative">
-                    <input
+                    <input aria-label={tr('Filter…')}
                       ref={logFilterRef}
                       value={logFilter}
                       onChange={e => setLogFilter(e.target.value)}
                       placeholder={tr('Filter…')}
-                      className="w-24 focus:w-32 transition-all bg-surface-900/60 border border-surface-700 rounded px-2 py-0.5 text-[10px] text-surface-300 placeholder-surface-700 focus:outline-none focus:border-blue-700"
+                      className="w-24 focus:w-32 transition-all bg-surface-900/60 border border-surface-700 rounded px-2 py-0.5 text-[11px] text-surface-300 placeholder-surface-700 focus:outline-none focus:border-blue-700"
                     />
                     {logFilter && (
                       <button onClick={() => setLogFilter('')} className="hit absolute right-0 top-1/2 -translate-y-1/2 text-surface-500 hover:text-surface-300 text-xs" title={tr('Filter löschen')}>✕</button>
@@ -1840,13 +1640,13 @@ function AutoFarm({ setCurrentPage } = {}) {
               </div>
             </div>
             {!farmLog.length ? (
-              <p className="text-[10px] text-surface-700 py-2">{tr('Noch keine Aktivität')}</p>
+              <p className="text-[11px] text-surface-700 py-2">{tr('Noch keine Aktivität')}</p>
             ) : (() => {
               const shown = logFilter ? farmLog.filter(l => l.toLowerCase().includes(logFilter.toLowerCase())) : farmLog
-              if (!shown.length) return <p className="text-[10px] text-surface-700 py-2">{tr('Kein Treffer für „{0}"', logFilter)}</p>
+              if (!shown.length) return <p className="text-[11px] text-surface-700 py-2">{tr('Kein Treffer für „{0}"', logFilter)}</p>
               return (
-              <div className="space-y-0.5 font-mono text-[10px] flex-1 min-h-0 overflow-y-auto">
-                {logFilter && <p className="text-[10px] text-surface-600 sticky top-0 bg-surface-800 py-0.5">{tr('{0} von {1} Zeilen', shown.length, farmLog.length)}</p>}
+              <div className="space-y-0.5 font-mono text-[11px] flex-1 min-h-0 overflow-y-auto">
+                {logFilter && <p className="text-[11px] text-surface-600 sticky top-0 bg-surface-800 py-0.5">{tr('{0} von {1} Zeilen', shown.length, farmLog.length)}</p>}
                 {shown.map((line, i) => (
                   <p key={i} className={
                     line.includes('FEHLER') ? 'text-red-400' :

@@ -14,6 +14,7 @@ eine Sperre (`edit()`), und alle sehen dieselbe, normalisierte Fassung.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import threading
 from contextlib import contextmanager
@@ -79,6 +80,11 @@ def _migrate_empty_plates(data: dict) -> bool:
     Markierungen nach dem Griff der letzten Platte erneut gesetzt (Endlos-Nachschub).
     Rückgabe: True, wenn sich etwas geändert hat (Aufrufer speichert dann).
     """
+    if rack_logic.is_mixed(data):
+        # Hier galten die Marken von Anfang an; aus Zählern wird nichts erfunden.
+        changed = not data.get("empty_plates_migrated")
+        data["empty_plates_migrated"] = True
+        return changed
     if rack_logic.magazine_slot_of(data) > 0:
         return False
     if data.get("empty_plates_migrated") or rack_logic.marked_empty_plates(data):
@@ -120,14 +126,18 @@ def _normalize(data: dict) -> bool:
     spr = int(data.get("slots_per_rack", DEFAULT_SLOTS_PER_RACK))
     data["num_racks"], data["slots_per_rack"] = nr, spr
     data.setdefault("slot_height_mm", DEFAULT_SLOT_H)
-    valid = {f"{r}-{s}" for r in range(1, nr + 1) for s in range(1, spr + 1)}
+    data.setdefault("magazine_slot", DEFAULT_MAGAZINE_SLOT)
+    if "rack_overrides" in data:
+        # Vor dem Fachraster: Ohne die Fachzahl je Regal fielen beim Laden belegte Fächer weg.
+        # Unlesbar heißt deshalb kaputte Datei (ValueError), nie „keine Abweichung".
+        _set_overrides(data, data["rack_overrides"])
+    valid = _slot_ids(data)
     slots = data.get("slots") if isinstance(data.get("slots"), dict) else {}
     for k in valid:
         slots.setdefault(k, default_slot())
     data["slots"] = {k: v for k, v in slots.items() if k in valid}
     data.setdefault("max_plates", 4)
     data.pop("magazine_count", None)  # wird berechnet, nicht gespeichert
-    data.setdefault("magazine_slot", DEFAULT_MAGAZINE_SLOT)
     # Soll-Platten je Magazin. Bestehende Installationen ohne dieses Feld erben
     # `max_plates` als Ausgangswert — der Nutzer setzt seine echte Zahl danach.
     seed = int(data.get("max_plates", DEFAULT_MAGAZINE_DEFAULT)) or DEFAULT_MAGAZINE_DEFAULT
@@ -144,6 +154,7 @@ def _normalize(data: dict) -> bool:
         counts = [_count(c, 0) for c in data["magazine_counts"]]
         counts += [data["magazine_defaults"][i] for i in range(len(counts), nr)]
         data["magazine_counts"] = counts[:nr]
+    no_plates_without_magazine(data)
     if _migrate_empty_plates(data):
         changed = True
     return changed
@@ -249,13 +260,23 @@ def _number(body: dict, key: str, cast=float):
     if isinstance(v, str):
         v = v.strip().replace(",", ".")
     try:
-        n = cast(float(v))
-    except (TypeError, ValueError):
+        n = float(v)
+        if not math.isfinite(n):
+            raise ValueError(v)
+        n = cast(n)
+    except (TypeError, ValueError, OverflowError):
         raise ValueError(f"{key}: keine Zahl ({body.get(key)!r})")
     lo, hi = LIMITS.get(key, (None, None))
     if lo is not None:
         n = max(cast(lo), min(cast(hi), n))
     return n
+
+
+def _flag(value, key: str) -> bool:
+    """Ja oder Nein. bool("false") wäre Ja und hieße hier: oben ist Platz."""
+    if not isinstance(value, bool):
+        raise ValueError(f"{key}: weder ja noch nein ({value!r})")
+    return value
 
 
 def _counts(values: list, key: str) -> list:
@@ -267,6 +288,84 @@ def _counts(values: list, key: str) -> list:
         except ValueError:
             raise ValueError(f"{key}[{i + 1}]: keine Zahl ({v!r})")
     return out
+
+
+def _slot_ids(data: dict) -> set:
+    return {f"{r}-{s}" for r in rack_logic.rack_numbers(data)
+            for s in range(1, rack_logic.slots_of(data, r) + 1)}
+
+
+def has_magazine(data: dict, rack: int) -> bool:
+    return (rack_logic.magazine_slot_of(rack_logic.rack_cfg(data, rack)) > 0
+            and rack_logic.holds_empty_plates(data, rack))
+
+
+def no_plates_without_magazine(data: dict) -> None:
+    """Verschieden gebaute Regale: Wo kein Magazin ist oder der Arm keine leeren Platten holen
+    soll, zählt auch kein Stapel."""
+    if rack_logic.is_mixed(data):
+        data["magazine_counts"] = [
+            c if has_magazine(data, i + 1) else 0
+            for i, c in enumerate(data["magazine_counts"])]
+
+
+def _own_shape(base: dict, raw) -> dict:
+    """Bauart und Inhalt EINES Regals: geprüft, geklemmt, vollständig ausgeschrieben."""
+    if not isinstance(raw, dict):
+        raise ValueError(f"rack_overrides: unlesbar ({raw!r})")
+    kind = str(raw.get("rack_type") or base.get("rack_type") or "standard").strip().lower()
+    if kind not in ("standard", rack_logic.COMPACT):
+        raise ValueError(f"rack_type: unbekannte Bauart ({raw.get('rack_type')!r})")
+    content = raw.get("content") or rack_logic.CONTENT_BOTH
+    if content not in rack_logic.CONTENTS:
+        raise ValueError(f"content: unbekannt ({raw.get('content')!r})")
+    compact = kind == rack_logic.COMPACT
+    fallback = {"slots_per_rack": rack_logic.DEFAULT_COMPACT_SLOTS,
+                "slot_height_mm": rack_logic.DEFAULT_COMPACT_PITCH_MM} if compact else \
+        {"slots_per_rack": DEFAULT_SLOTS_PER_RACK, "slot_height_mm": DEFAULT_SLOT_H,
+         "magazine_slot": DEFAULT_MAGAZINE_SLOT}
+    same = rack_logic.is_compact(base) == compact
+    v = {**fallback, **({k: base[k] for k in _SHAPE if k in base} if same else {}),
+         **{k: raw[k] for k in _SHAPE if k in raw}}
+    out = {"rack_type": kind, "content": content,
+           "slots_per_rack": _number(v, "slots_per_rack", int),
+           "slot_height_mm": _number(v, "slot_height_mm"),
+           "magazine_slot": 0 if compact else max(0, _number(v, "magazine_slot", int))}
+    if compact:
+        v.setdefault("compact_clearance_mm", rack_logic.DEFAULT_COMPACT_CLEARANCE_MM)
+        out["compact_clearance_mm"] = _number(v, "compact_clearance_mm")
+        # Ohne Angabe zu: unbekannt ist nicht offen.
+        out["compact_top_open"] = _flag(v.get("compact_top_open", False), "compact_top_open")
+    elif 0 < out["magazine_slot"] <= out["slots_per_rack"]:
+        raise ValueError(f"magazine_slot: Das Magazin-Fach ({out['magazine_slot']}) muss über den "
+                         f"Lagerfächern liegen (> {out['slots_per_rack']}) oder 0 sein (kein Magazin)")
+    return out
+
+
+# Was je Regal abweichen darf. Toleranz, Stapel-Anteil und Höhenzuschlag gelten überall gleich.
+_SHAPE = ("slots_per_rack", "slot_height_mm", "magazine_slot", "compact_clearance_mm", "compact_top_open")
+
+
+def _set_overrides(data: dict, raw) -> None:
+    """`rack_overrides` prüfen und nur echte Abweichungen behalten. Ohne eine verschwindet der
+    Schlüssel, die Datei sieht dann aus wie bei lauter gleichen Regalen."""
+    if not isinstance(raw, dict):
+        raise ValueError(f"rack_overrides: unlesbar ({raw!r})")
+    base = {k: v for k, v in data.items() if k != "rack_overrides"}
+    shared = {"rack_type": "standard", "content": rack_logic.CONTENT_BOTH, **base}
+    out = {}
+    for r in rack_logic.rack_numbers(base):
+        if raw.get(str(r)) is None:
+            continue
+        own = _own_shape(base, raw[str(r)])
+        diff = {k: v for k, v in own.items() if shared.get(k) != v}
+        # Andere Bauart: alle Maße behalten. Sonst zöge eine spätere Änderung der gemeinsamen
+        # Werte das Regal bei dem Maß mit, das heute zufällig gleich ist.
+        if diff:
+            out[str(r)] = own if "rack_type" in diff else diff
+    data.pop("rack_overrides", None)
+    if out:
+        data["rack_overrides"] = out
 
 
 def _slot_in_use(s) -> bool:
@@ -282,6 +381,8 @@ def set_magazine_count(data: dict, rack: int, count) -> list:
     nr = int(data["num_racks"])
     if not 1 <= rack <= nr:
         raise ValueError(f"Ungültiges Regal {rack} (1–{nr})")
+    if rack_logic.is_mixed(data) and not has_magazine(data, rack):
+        raise ValueError(f"Regal {rack} hat kein Magazin")
     if isinstance(count, bool):
         raise ValueError(f"count: keine Zahl ({count!r})")
     try:
@@ -304,7 +405,16 @@ def apply_config(data: dict, body: dict) -> dict:
     - Ungültige Zahl → ValueError mit Feldname.
     - Das Magazin-Fach muss über den Lagerfächern liegen (sonst wäre es Ablageziel).
     - Eine neue Sollzahl setzt den Live-Bestand NICHT zurück; das tut nur
-      `reset_counts: true` (bzw. „Magazin auffüllen"). Sinkt sie darunter, wird gekappt."""
+      `reset_counts: true` (bzw. „Magazin auffüllen"). Sinkt sie darunter, wird gekappt.
+
+    `rack_overrides` macht einzelne Regale anders (rack_logic „Verschieden gebaute Regale").
+    Die übrigen Felder sind die gemeinsamen Werte."""
+    was_mixed = rack_logic.is_mixed(data)
+    before = {r: rack_logic.is_compact(rack_logic.rack_cfg(data, r)) for r in rack_logic.rack_numbers(data)}
+    had_magazine = {r for r in rack_logic.rack_numbers(data)
+                    if rack_logic.magazine_slot_of(rack_logic.rack_cfg(data, r))}
+    overrides = body.get("rack_overrides", data.get("rack_overrides")) or {}
+    data.pop("rack_overrides", None)       # bis zum Schluss geht es um die gemeinsamen Werte
     if "num_racks" in body:
         data["num_racks"] = _number(body, "num_racks", int)
     if "slots_per_rack" in body:
@@ -330,6 +440,9 @@ def apply_config(data: dict, body: dict) -> dict:
         rt = str(body.get("rack_type") or "standard").strip().lower()
         if rt not in ("standard", rack_logic.COMPACT):
             raise ValueError(f"rack_type: unbekannte Bauart ({body.get('rack_type')!r})")
+        if overrides and "rack_overrides" not in body and \
+                (rt == rack_logic.COMPACT) != rack_logic.is_compact(data):
+            raise ValueError("rack_type: Die Regale sind verschieden gebaut — die Bauart je Regal ändern")
         if rt == rack_logic.COMPACT and not rack_logic.is_compact(data):
             data["empty_plates_migrated"] = True     # nichts aus Magazin-Zählern erfinden
         data["rack_type"] = rt
@@ -343,7 +456,7 @@ def apply_config(data: dict, body: dict) -> dict:
     if "compact_clearance_mm" in body:
         data["compact_clearance_mm"] = _number(body, "compact_clearance_mm")
     if "compact_top_open" in body:
-        data["compact_top_open"] = bool(body.get("compact_top_open"))
+        data["compact_top_open"] = _flag(body.get("compact_top_open"), "compact_top_open")
     if "magazine_slot" in body:
         # 0 = KEIN Magazin (alle Fächer lagern; leere Platten werden manuell eingelegt).
         data["magazine_slot"] = max(0, _number(body, "magazine_slot", int))
@@ -351,11 +464,14 @@ def apply_config(data: dict, body: dict) -> dict:
             data["stack_slot"] = data["magazine_slot"]  # keep in sync
             # Mit Magazin gibt es keine Fach-Markierungen (der Nachschub kommt aus dem
             # Stapel) — alte Markierungen löschen, damit sie nicht als „Platte liegt
-            # hier" hängen bleiben und Ablageplätze blockieren.
-            for s in (data.get("slots") or {}).values():
-                if isinstance(s, dict):
-                    s["empty_plate"] = False
-            data.pop("empty_plates_migrated", None)
+            # hier" hängen bleiben und Ablageplätze blockieren. Bei verschieden gebauten
+            # Regalen nur dort, wo ein Magazin ist (weiter unten); waren sie es bisher,
+            # liegen dort echte Platten, und die Prüfung unten lehnt ab.
+            if not overrides and not was_mixed:
+                for s in (data.get("slots") or {}).values():
+                    if isinstance(s, dict):
+                        s["empty_plate"] = False
+                data.pop("empty_plates_migrated", None)
         else:
             # Frisch auf „alle Fächer = Lagerfächer" umgestellt: NICHTS aus dem
             # Magazin-Zähler erfinden. Der Nutzer markiert selbst, wo Platten liegen.
@@ -376,26 +492,55 @@ def apply_config(data: dict, body: dict) -> dict:
     if mag and mag <= spr:
         raise ValueError(f"magazine_slot: Das Magazin-Fach ({mag}) muss über den Lagerfächern "
                          f"liegen (> {spr}) oder 0 sein (kein Magazin)")
+    _set_overrides(data, overrides)
     existing = data.get("slots", {})
-    weg = sorted(k for k, s in existing.items()
-                 if _slot_in_use(s) and k not in
-                 {f"{r}-{s2}" for r in range(1, nr + 1) for s2 in range(1, spr + 1)})
+    valid = _slot_ids(data)
+    weg = {k for k, s in existing.items() if _slot_in_use(s) and k not in valid}
+    if was_mixed or overrides:
+        # Andere Bauart zählt andersherum, und „kein Regal" hat keine Fächer: Was dort noch
+        # eingetragen ist, läge danach im falschen oder in gar keinem Fach.
+        changed = {r for r in rack_logic.rack_numbers(data)
+                   if rack_logic.content_of(data, r) == rack_logic.CONTENT_NONE
+                   or before.get(r, False) != rack_logic.is_compact(rack_logic.rack_cfg(data, r))}
+        weg |= {k for k, s in existing.items() if _slot_in_use(s) and int(k.split("-")[0]) in changed}
+        # Unter einem neuen Magazin zählt der Stapel, nicht das Fach: Die Marke fiele weg,
+        # die Platte läge aber noch da, und der Arm legte darauf ab.
+        with_magazine = {r for r in rack_logic.rack_numbers(data)
+                         if rack_logic.magazine_slot_of(rack_logic.rack_cfg(data, r))}
+        weg |= {k for k, s in existing.items()
+                if isinstance(s, dict) and s.get("empty_plate") and int(k.split("-")[0]) in with_magazine}
     if weg:
-        raise RackShrinkConflict(weg)
+        raise RackShrinkConflict(sorted(weg))
     data["slots"] = {f"{r}-{s}": existing.get(f"{r}-{s}", default_slot())
-                     for r in range(1, nr + 1) for s in range(1, spr + 1)}
+                     for r in rack_logic.rack_numbers(data)
+                     for s in range(1, rack_logic.slots_of(data, r) + 1)}
+    if rack_logic.is_mixed(data):
+        data["empty_plates_migrated"] = True
+        for r in rack_logic.rack_numbers(data):
+            if rack_logic.magazine_slot_of(rack_logic.rack_cfg(data, r)):
+                for s in range(1, rack_logic.slots_of(data, r) + 1):
+                    data["slots"][f"{r}-{s}"]["empty_plate"] = False
+    elif was_mixed and mag:
+        data.pop("empty_plates_migrated", None)      # wieder lauter gleiche Regale mit Magazin
     # Magazin-Arrays an die (evtl. neue) Rack-Zahl anpassen.
     defs = [max(0, int(c)) for c in data.get("magazine_defaults", [])]
     defs = (defs + [DEFAULT_MAGAZINE_DEFAULT] * nr)[:nr]
     data["magazine_defaults"] = defs
     cnts = [max(0, int(c)) for c in data.get("magazine_counts", [])]
-    cnts = (cnts + [defs[i] for i in range(len(cnts), nr)])[:nr]
+    # Neues Magazin: 0, nicht die Sollzahl. Bis v1.1.102 galten nie eingelegte Platten als
+    # vorhanden, und der Arm griff ins Leere.
+    cnts = (cnts + [0] * nr)[:nr]
+    if not isinstance(body.get("magazine_counts"), list) and body.get("reset_counts") is not True:
+        # Auch ein alter Zähler von vor einem Umbau zählt nicht: Niemand hat nachgesehen.
+        cnts = [c if r in had_magazine or not rack_logic.magazine_slot_of(rack_logic.rack_cfg(data, r)) else 0
+                for r, c in enumerate(cnts, 1)]
     # Sinkt in DIESER Eingabe die Sollzahl, wird der Bestand darauf gekappt. Sonst
     # bleibt er, wie er ist — auch über der Sollzahl, wenn der Nutzer ihn so
     # eingetragen hat (ein stilles Kappen wäre wieder eine Änderung ohne Auftrag).
     if isinstance(body.get("magazine_defaults"), list) and not isinstance(body.get("magazine_counts"), list):
         cnts = [min(c, defs[i]) for i, c in enumerate(cnts)]
     data["magazine_counts"] = cnts
+    no_plates_without_magazine(data)
     return data
 
 
@@ -406,21 +551,22 @@ def place_empty_plates(data: dict, count: int) -> list:
     Fächer mit einem Druck werden übersprungen, ebenso alle, in die ein Druck von
     unten hineinragt (rack_logic.compact_covered) — dort liegt keine leere Platte.
     → markierte Fächer als ["3-1", …]. Zu viele Platten → ValueError."""
-    if not rack_logic.is_compact(data):
+    order = rack_logic.compact_fill_order(data) if rack_logic.any_compact(data) else []
+    if not order:
         raise ValueError("Leere Platten nach Reihenfolge einlegen gibt es nur beim Kompakt-Regal")
     try:
         count = int(count)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ValueError(f"count: keine Zahl ({count!r})")
     if count < 0:
         raise ValueError("count: darf nicht negativ sein")
     slots = data.get("slots") or {}
-    for s in slots.values():
-        if isinstance(s, dict):
-            s["empty_plate"] = False
+    for r, s in order:
+        if isinstance(slots.get(f"{r}-{s}"), dict):
+            slots[f"{r}-{s}"]["empty_plate"] = False
     covered = rack_logic.compact_covered(data)
     marked = []
-    for r, s in rack_logic.compact_fill_order(data):
+    for r, s in order:
         if len(marked) >= count:
             break
         slot = slots.get(f"{r}-{s}")
@@ -455,7 +601,7 @@ def update_slot(slot: str, status: str, file_name: str = None,
         if object_height_mm is not None:
             s["object_height_mm"] = object_height_mm
         if status == "free":
-            s["object_height_mm"] = None
+            s.update(object_height_mm=None, file_id=None, file_name=None)
         if empty_plate is not None:
             s["empty_plate"] = bool(empty_plate)
     return True

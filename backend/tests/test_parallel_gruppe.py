@@ -21,7 +21,7 @@ pytest.importorskip("fastapi")
 from fastapi import HTTPException  # noqa: E402
 
 from app.routers import autofarm as af  # noqa: E402
-from app.services import printer_guard, sequence_steps  # noqa: E402
+from app.services import printer_guard, rack_store, sequence_steps  # noqa: E402
 
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "src"
 
@@ -276,6 +276,8 @@ def test_start_verweigert_zyklus_ohne_druck(monkeypatch, tmp_path):
     seq.write_text(json.dumps({"schema_version": af.SEQ_SCHEMA_VERSION, "seq_new": [], "seq_next": []}),
                    encoding="utf-8")
     monkeypatch.setattr(af, "SEQ_PATH", str(seq))
+    monkeypatch.setattr(rack_store, "SLOTS_PATH", str(tmp_path / "rack_slots.json"))
+    rack_store.save(rack_store.default_data(1, 6))        # sonst scheitert schon das fehlende Regal
     monkeypatch.setattr(af, "SessionLocal", lambda: FakeDB())
     monkeypatch.setitem(af._farm, "running", False)
     monkeypatch.setitem(af._stress, "running", False)

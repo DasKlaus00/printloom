@@ -19,7 +19,7 @@ from pydantic import BaseModel, StrictInt
 from app.models.models import Device, PrinterType
 from app.routers import autofarm, control
 from app.services import (compact_dry_run as dry, geometry_check, printer_guard, printer_link,
-                          rack_logic, rack_store, storage)
+                          rack_logic, rack_store, start_checks, storage)
 from app.services import ottoeject_motion as motion
 from app.services.compact_dry_run import reason
 
@@ -27,6 +27,7 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 LOCK_NOTE = "Trockenlauf: Ablegen abgebrochen — Fach nachsehen"
+PLATE_NOTE = "Trockenlauf: leere Platte liegt hier — bitte herausnehmen"
 
 
 class StartBody(BaseModel):
@@ -50,7 +51,8 @@ def _status() -> dict:
         except storage.BrokenFile as e:
             logger.warning(f"Dry run: rack not readable: {e}")
         else:
-            run.cleaned = not (slot.get("status") == "free" and slot.get("empty_plate"))
+            run.cleaned = not (slot.get("note") == PLATE_NOTE
+                               or slot.get("status") == "free" and slot.get("empty_plate"))
     return dry.status()
 
 
@@ -157,7 +159,7 @@ async def _check(run: Optional[dry.Run], device_id: Optional[int]) -> tuple:
     step = run.done + 1 if run else 1
     if not rack_store.exists():
         return [reason("rack_missing", "Regal nicht eingerichtet (Setup-Assistent)")], ctx
-    if not rack_logic.is_compact(rack_store.load()):
+    if not rack_logic.any_compact(rack_store.load()):
         return [reason("not_compact", "Den Trockenlauf gibt es nur für das Kompakt-Regal")], ctx
 
     # 1. Geräteabfragen. Währenddessen kann sich alles ändern (Notaus, Greifer,
@@ -178,7 +180,7 @@ async def _check(run: Optional[dry.Run], device_id: Optional[int]) -> tuple:
         zustand = await loop.run_in_executor(printer_link.executor, printer_guard.live_state, asked)
 
     # 2. Ab hier kein await mehr bis zur Fahrt.
-    if not rack_logic.is_compact(rack_store.load()):
+    if not rack_logic.any_compact(rack_store.load()):
         return [reason("not_compact", "Den Trockenlauf gibt es nur für das Kompakt-Regal")], ctx
     if autofarm._notaus_aktiv():
         reasons.append(reason("emergency_stop", control.NOTAUS_AKTIV))
@@ -222,8 +224,6 @@ async def _check(run: Optional[dry.Run], device_id: Optional[int]) -> tuple:
     geom = autofarm._load_farm_geometry()
     if motion.gripper_motion(geom) != "magnet":
         reasons.append(reason("needs_magnet", motion.COMPACT_NEEDS_MAGNET))
-    if motion.compact_entry(geom) is None:
-        reasons.append(reason("entry_missing", motion.COMPACT_ENTRY_MISSING))
     if not geometry_check.limits_known(geometry_check.limits_from(geom)):
         reasons.append(reason("limits_unknown", "Achsgrenzen unbekannt — im Setup-Assistenten "
                                                 "„Grenzen vom Gerät holen“"))
@@ -252,10 +252,14 @@ async def _check(run: Optional[dry.Run], device_id: Optional[int]) -> tuple:
         source, target = dry.plan_slots(data)
     else:
         source, target = dry.plan_slots(data, run.source)
+    if motion.compact_entry(geom) is None and (target is None or rack_logic.is_compact(
+            rack_logic.rack_cfg(data, int(target.split("-")[0])))):
+        reasons.append(reason("entry_missing", motion.COMPACT_ENTRY_MISSING))
+    reasons += [reason("rack_not_ready", p) for p in start_checks.rack_problems(geom, data)]
     if source is None:
         reasons.append(reason("no_plate", "Keine leere Platte im Regal markiert"))
     elif target is None:
-        reasons.append(reason("no_target", "Kein freies Fach in Regal 1"))
+        reasons.append(reason("no_target", "Kein freies Fach für die Platte"))
     if run and (source, target) != (run.source, run.target):
         reasons.append(reason("plan_changed", "Der Regal-Bestand oder die Positionen haben sich "
                                               "geändert — Trockenlauf beenden und neu starten"))
@@ -328,7 +332,13 @@ def _book(run: dry.Run, op: str, before: dict, target_before: Optional[dict]) ->
         autofarm._set_arm(before.get("holding", "empty"), run.source)
     else:
         with rack_store.edit() as data:
-            data["slots"][run.target] = {**target_before, "status": "free", "empty_plate": True,
+            # Unter einem Magazin oder in einem Regal nur für Drucke gibt es keine Marke für
+            # leere Platten: Dort gilt das Fach als belegt, bis jemand sie herausnimmt.
+            rack = int(run.target.split("-")[0])
+            keeps = rack_logic.holds_empty_plates(data, rack) \
+                and not rack_logic.magazine_slot_of(rack_logic.rack_cfg(data, rack))
+            data["slots"][run.target] = {**target_before, "status": "free" if keeps else "done",
+                                         "empty_plate": keeps, "note": "" if keeps else PLATE_NOTE,
                                          "file_id": None, "file_name": None,
                                          "object_height_mm": None}
         autofarm._set_arm("none")

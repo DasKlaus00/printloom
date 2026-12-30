@@ -14,6 +14,7 @@ pytest.importorskip("httpx")
 
 from fastapi import HTTPException  # noqa: E402
 
+from height_mock import nichts_messbar  # noqa: E402
 from app.routers import autofarm as af  # noqa: E402
 from app.services import power, rack_store  # noqa: E402
 
@@ -174,6 +175,8 @@ def lauf(monkeypatch, schnell):
     monkeypatch.setattr(af, "_refresh_live_settings", lambda: None)
     monkeypatch.setattr(af, "_now_in_operating_window", lambda *a: True)
     monkeypatch.setattr(af, "_crash_gate", nichts)
+    monkeypatch.setattr(af, "_ensure_ams_ready", nichts)
+    monkeypatch.setattr(af, "_measure_job", nichts_messbar)
     monkeypatch.setattr(af, "_read_energy_kwh", nichts)
     monkeypatch.setattr(af, "_job_filament_g", nichts)
     monkeypatch.setattr(af, "_estrat", lambda key: "stop")

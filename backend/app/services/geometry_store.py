@@ -26,6 +26,8 @@ def revision(raw) -> str:
 def save(data: dict, if_match: str, path: str = None) -> str:
     """Nur schreiben, wenn die Datei noch Revision `if_match` hat. → neue Revision.
     storage.Conflict, wenn sie sich inzwischen geändert hat."""
+    # Die Bauart je Regal gehört der Regal-Datei; die Geometrie trägt sie nur zum Rechnen mit.
+    data = {k: v for k, v in data.items() if k not in ("rack_cfg", "_rack")}
     return storage.write_json_if(path or PATH, data, if_match)
 
 

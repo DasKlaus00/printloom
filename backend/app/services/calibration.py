@@ -68,8 +68,12 @@ def pitch_of(g: dict, rack: int = 1) -> float:
     return motion.rack_block(g, rack)["slot_gap"] + motion.SLOT_Z_EXTRA
 
 
-def _sign(g: dict) -> int:
-    return -1 if motion.is_compact(g) else 1       # Kompakt: Fach 1 oben
+def _compact(g: dict, rack: int) -> bool:
+    return motion.is_compact(motion.for_rack(g, rack))
+
+
+def _sign(g: dict, rack: int) -> int:
+    return -1 if _compact(g, rack) else 1       # Kompakt: Fach 1 oben
 
 
 def _trim(g: dict, rack: int, slot: int) -> dict:
@@ -77,8 +81,8 @@ def _trim(g: dict, rack: int, slot: int) -> dict:
     return {a: motion._num(t.get(a)) for a in ("y", "z")}
 
 
-def _slots(g: dict) -> int:
-    return max(1, int(motion._num(g.get("storage_slots"), 1)))
+def _slots(g: dict, rack: int) -> int:
+    return max(1, int(motion._num(motion.for_rack(g, rack).get("storage_slots"), 1)))
 
 
 def mark(g: dict, key: str, rack: int = 1, printer: str = "") -> str:
@@ -89,6 +93,8 @@ def mark(g: dict, key: str, rack: int = 1, printer: str = "") -> str:
         return f"path:{key}"
     if key in PRINTER_POINTS:
         return f"printer:{motion.printer_block(g, printer or None)['id']}:{key}"
+    if key == "pitch" and motion.is_mixed(g):
+        return f"pitch:{rack}"           # verschieden gebaute Regale: jedes hat seinen Abstand
     return key
 
 
@@ -107,10 +113,9 @@ def _ref_slot(g: dict, rack: int) -> int:
 
 
 def check_slot(g: dict, rack: int, slot: int) -> None:
-    racks = len(motion.rack_numbers(g))
-    if not 1 <= rack <= racks:
+    if rack not in motion.real_racks(g):
         raise CalibrationError(problem("no_such_rack", "error", "Regal {0} gibt es nicht", [rack]))
-    top = max(_slots(g), motion.magazine_slot(g))
+    top = max(_slots(g, rack), motion.magazine_slot(motion.for_rack(g, rack)))
     if not 1 <= slot <= top:
         raise CalibrationError(problem("no_such_slot", "error",
                                        "Regal {0} hat kein Fach {1}", [rack, slot]))
@@ -172,15 +177,16 @@ def _teach_rack(g: dict, rack: int, slot: int, pos: dict, measured: bool) -> Non
                 "same_place", "error",
                 "An dieser Stelle (X {0}) steht schon Regal {1}. Bist du vor dem richtigen Regal?",
                 [f"{pos['x']:g}", r]))
-    if motion.is_compact(g) and g.get("compact_path") is None \
-            and motion.compact_entry(g) is None and not done:
+    if _compact(g, rack) and g.get("compact_path") is None and motion.compact_entry(g) is None \
+            and not (any(_compact(g, int(k[5:])) for k in done if k.startswith("rack:"))
+                     if motion.is_mixed(g) else done):
         # Neu eingerichtetes Kompakt-Regal: gleich der eingelernte Ablauf. Wer schon
         # eingemessen hatte, bleibt auf „Klassisch“, bis er selbst umschaltet.
         g["compact_path"] = motion._clean_compact_path({})
     t = _trim(g, rack, slot)
     z_trim = motion._num((g.get("rack_z_trim") or {}).get(str(rack)))
     new = {"y_engage": _r(pos["y"] - t["y"]),
-           "first_z": _r(pos["z"] - z_trim - t["z"] - _sign(g) * (slot - 1) * pitch_of(g, rack))}
+           "first_z": _r(pos["z"] - z_trim - t["z"] - _sign(g, rack) * (slot - 1) * pitch_of(g, rack))}
     if measured:                         # Nachstellen ist keine Messung
         g["remeasure"] = [r for r in g.get("remeasure") or [] if r != rack]
     rg = g["rack_geo"]
@@ -192,19 +198,20 @@ def _teach_rack(g: dict, rack: int, slot: int, pos: dict, measured: bool) -> Non
         # Alles andere bleibt unberührt. Anlagen von vor v1.1.102 haben keine Marken, auch
         # wenn dort jedes Regal gemessen ist, und oft tragen alle Regale dieselben Werte.
         b = motion.rack_block(g, r)
-        if measured and f"rack:{r}" not in done and (b["y_engage"], b["first_z"]) == FACTORY:
+        # Nur bei gleicher Bauart: Fach 1 ist beim Kompakt-Regal oben, beim Original unten.
+        if measured and _compact(g, r) == _compact(g, rack) and f"rack:{r}" not in done and (b["y_engage"], b["first_z"]) == FACTORY:
             rg[str(r)] = {**(rg.get(str(r)) or {}), **new}
 
 
 def pitch_mixed(g: dict) -> bool:
-    return len({_r(pitch_of(g, r)) for r in motion.rack_numbers(g)}) > 1
+    return len({_r(pitch_of(g, r)) for r in motion.real_racks(g)}) > 1
 
 
 def _set_pitch(g: dict, p: float, rack: int) -> None:
     """Neuer Fachabstand für alle Regale mit demselben Abstand wie `rack`; ein anders
     gebautes Regal behält seinen. Das Fach, an dem ein Regal gemessen wurde,
     behält seine Höhe — verschoben wird der Rest."""
-    lo, hi = (8.0, 60.0) if motion.is_compact(g) else (motion.SLOT_Z_EXTRA + 1.0, 200.0)
+    lo, hi = (8.0, 60.0) if _compact(g, rack) else (motion.SLOT_Z_EXTRA + 1.0, 200.0)
     if not lo <= p <= hi:
         raise CalibrationError(problem(
             "pitch_implausible", "error",
@@ -212,13 +219,13 @@ def _set_pitch(g: dict, p: float, rack: int) -> None:
             "Regal einmessen, dann ein weit entferntes Fach desselben Regals.", [f"{p:.1f}"]))
     p, was, mixed = _r(p), _r(pitch_of(g, rack)), pitch_mixed(g)
     for r in motion.rack_numbers(g):
-        if _r(pitch_of(g, r)) != was:
+        if _r(pitch_of(g, r)) != was or _compact(g, r) != _compact(g, rack):
             continue
         b, ref = motion.rack_block(g, r), _ref_slot(g, r)
-        first = b["first_z"] + _sign(g) * (ref - 1) * (pitch_of(g, r) - p)
+        first = b["first_z"] + _sign(g, r) * (ref - 1) * (pitch_of(g, r) - p)
         g["rack_geo"][str(r)] = {**(g["rack_geo"].get(str(r)) or {}),
                                  "first_z": _r(first), "slot_gap": _r(p - motion.SLOT_Z_EXTRA)}
-    if not mixed:
+    if not mixed and not motion.is_mixed(g):
         g["storage"] = {**(g.get("storage") or {}), "slot_gap": _r(p - motion.SLOT_Z_EXTRA)}
 
 
@@ -231,7 +238,7 @@ def _teach_pitch(g: dict, rack: int, slot: int, pos: dict) -> None:
             "anderes nehmen, am besten das am weitesten entfernte.", [slot]))
     z = pos["z"] - _trim(g, rack, slot)["z"]
     z_ref = motion.slot_position(g, rack, ref)[2] - _trim(g, rack, ref)["z"]
-    _set_pitch(g, (z - z_ref) * _sign(g) / (slot - ref), rack)
+    _set_pitch(g, (z - z_ref) * _sign(g, rack) / (slot - ref), rack)
 
 
 def _teach_slot(g: dict, rack: int, slot: int, pos: dict) -> None:
@@ -254,7 +261,7 @@ def _teach_slot(g: dict, rack: int, slot: int, pos: dict) -> None:
 
 
 def _teach_path(g: dict, key: str, rack: int, slot: int, pos: dict) -> None:
-    if not motion.is_compact(g):
+    if not _compact(g, rack):
         raise CalibrationError(problem("path_only_compact", "error",
                                        "Diesen Ablauf gibt es nur beim Kompakt-Regal"))
     _near_rack(g, rack, pos)
@@ -353,7 +360,7 @@ def teach(g: dict, key: str, pos: dict, rack: int = 1, slot: int = 1, printer: s
         g["calibrated"][mark(g, key, rack, printer)] = {
             "at": at, **({"slot": slot} if key == "rack" else {}),
             # Regalwerte gelten nur für diese Bauart (motion.expand räumt sonst auf).
-            **({} if key in PRINTER_POINTS else {"compact": motion.is_compact(g)})}
+            **({} if key in PRINTER_POINTS else {"compact": _compact(g, rack)})}
     return g
 
 
@@ -401,12 +408,12 @@ def estimated_z(g: dict, rack: int, slot: int) -> float | None:
 
     Die Vorgabe (7 mm) stammt vom Original-Regal, wo Fach 1 UNTEN ist. Bis v1.1.101 fuhr
     „Fach 1 (oben) anfahren“ deshalb nach unten."""
-    if not motion.is_compact(g) or is_calibrated(g, "rack", rack):
+    if not _compact(g, rack) or is_calibrated(g, "rack", rack):
         return None
-    if motion.slot_position(g, rack, _slots(g))[2] >= 0:
+    if motion.slot_position(g, rack, _slots(g, rack))[2] >= 0:
         return None
     p = motion._clean_compact_path(g.get("compact_path") or {})
-    z = (_slots(g) - slot) * pitch_of(g, rack) + max(p["store_release"], p["grab_below"]) + 3
+    z = (_slots(g, rack) - slot) * pitch_of(g, rack) + max(p["store_release"], p["grab_below"]) + 3
     top = geometry_check.limits_from(g).get("z")
     return _r(min(z, top - 10) if top else z)
 
@@ -422,15 +429,17 @@ def leave_slot(g: dict, pos: dict) -> list[str]:
     Ohne dieses Absenken nahm der Arm sie beim nächsten Anfahren mit und stieß sie gegen
     den Halter (Simulation, 29.12.2026). Abgesenkt wird nur so weit, wie der Arm auch beim
     Holen unter der Platte hineinfährt: Dort ist sicher Platz bis zum Fach darunter."""
-    if not motion.is_compact(g) or motion.gripper_motion(g) != "magnet" or pos["y"] <= TRAVEL_Y_MM:
+    if not motion.any_compact(g) or motion.gripper_motion(g) != "magnet" or pos["y"] <= TRAVEL_Y_MM:
         return []
-    rack = min(motion.rack_numbers(g), key=lambda r: abs(motion.slot_position(g, r, 1)[0] - pos["x"]))
+    rack = min(motion.real_racks(g), key=lambda r: abs(motion.slot_position(g, r, 1)[0] - pos["x"]))
+    if not _compact(g, rack):
+        return []
     if abs(motion.slot_position(g, rack, 1)[0] - pos["x"]) > RACK_X_TOL_MM:
         return []                        # vor dem Drucker
     p = motion._clean_compact_path(g.get("compact_path") or {})
     if estimated_z(g, rack, 1) is None:
         z, tief = pos["z"], p["grab_below"]
-        rests = [motion.slot_position(g, rack, s)[2] for s in range(1, _slots(g) + 1)]
+        rests = [motion.slot_position(g, rack, s)[2] for s in range(1, _slots(g, rack) + 1)]
         unten = max((r for r in rests if r - tief <= z), default=None)
         if unten is None:
             return []                    # unter dem untersten Fach
@@ -470,7 +479,7 @@ def goto_script(g: dict, key: str, rack: int = 1, slot: int = 1, printer: str = 
     if key in RACK_POINTS:
         check_slot(g, rack, slot)
         x, y_in, z, _ = motion.slot_position(g, rack, slot)
-        mag = motion.magazine_slot(g)
+        mag = motion.magazine_slot(motion.for_rack(g, rack))
         if mag > 0 and slot == mag:
             z += motion.magazine_z_offset(g, rack)
         guess = estimated_z(g, rack, slot)
@@ -483,7 +492,7 @@ def goto_script(g: dict, key: str, rack: int = 1, slot: int = 1, printer: str = 
             raise CalibrationError(problem("rack_not_taught", "error",
                                            "Regal {0} ist noch nicht eingemessen", [rack]))
         low = z
-        if motion.is_compact(g):
+        if _compact(g, rack):
             low = z - motion._clean_compact_path(g.get("compact_path") or {})["grab_below"]
         return "\n".join([*HEAD, *motion.safe_travel(g, x, low), f"G1 Y{motion._n(front)} F3000", "M400",
                           f"G1 Y{motion._n(y_in)} F600", "M400", f"G1 Z{motion._n(z)} F300", "M400"])
@@ -514,7 +523,7 @@ def step_script(g: dict, op: str, rack: int, slot: int, index: int, pos: dict) -
     ein ausgelassener Schritt nie eine schräge oder zu hohe Fahrt im Fach ergeben, und
     ein Schritt lässt sich nach dem Nachstellen beliebig wiederholen."""
     check_slot(g, rack, slot)
-    if not motion.is_compact(g):
+    if not _compact(g, rack):
         raise CalibrationError(problem("path_only_compact", "error",
                                        "Diesen Ablauf gibt es nur beim Kompakt-Regal"))
     if op not in ("grab", "store"):
@@ -561,19 +570,31 @@ def warnings(g: dict) -> list[dict]:
                     "„{0}“ fährt deinen eigenen G-code aus dem Drucker-Tab. Eingemessene Werte "
                     "wirken dort nur über Platzhalter.", [op["label_de"]]))
                 break
+    # Ab Werk hebt der eingelernte Ablauf nur bis zur Auflage: Wer etwas zu tief eingemessen hat,
+    # holt nichts, und niemand merkt es vor dem Druck.
+    if any(_compact(g, r) for r in motion.real_racks(g)) and motion.compact_path(g) and "path:grab_lift" not in (g.get("calibrated") or {}):
+        out.append(problem(
+            "lift_not_taught", "warning",
+            "Der Schritt „Platte aufnehmen“ ist noch nicht eingemessen. Hebt der Arm zu wenig an, bleibt "
+            "die Platte liegen, und der Druck beginnt ohne Druckplatte."))
     return out
 
 
 def overview(g: dict, rack: int = 1, slot: int = 1) -> dict:
     """Alles, was die Kalibrier-Seite zeigt — aus den gespeicherten Werten gerechnet."""
     done = g.get("calibrated") or {}
-    compact = motion.is_compact(g)
+    rack = min(max(1, rack), len(motion.rack_numbers(g)))
+    here = motion.for_rack(g, rack)
+    compact, mixed = motion.is_compact(here), motion.is_mixed(g)
     racks = []
     for r in motion.rack_numbers(g):
         ref = _ref_slot(g, r)
         racks.append({"nr": r, "slot": ref, "calibrated": done.get(f"rack:{r}"),
                       "estimated": _needs_teach(g, r, ref),
-                      "pos": target(g, "rack", r, ref), "first": target(g, "rack", r, 1)})
+                      "pos": target(g, "rack", r, ref), "first": target(g, "rack", r, 1),
+                      **({"compact": _compact(g, r), "slots": _slots(g, r), "content": motion.content_of(g, r),
+                          "pitch": _r(pitch_of(g, r)), "pitch_calibrated": done.get(mark(g, "pitch", r)),
+                          "magazine_slot": motion.magazine_slot(motion.for_rack(g, r))} if mixed else {})})
     printers = []
     for pb in motion.printer_list(g):
         ops = [o["key"] for o in motion.APP_OPS if o["key"] in motion.PRINTER_OPS]
@@ -584,16 +605,19 @@ def overview(g: dict, rack: int = 1, slot: int = 1) -> dict:
             "points": {k: {"pos": target(g, k, printer=pb["id"]),
                            "calibrated": done.get(f"printer:{pb['id']}:{k}")} for k in PRINTER_POINTS}})
     data = {
-        "compact": compact, "gripper": motion.gripper_motion(g), "slots": _slots(g),
-        "magazine_slot": motion.magazine_slot(g), "pitch": _r(pitch_of(g, rack)), "pitch_mixed": pitch_mixed(g),
-        "pitch_calibrated": done.get("pitch"), "racks": racks, "printers": printers,
+        "compact": compact, "gripper": motion.gripper_motion(g), "slots": _slots(g, rack), "mixed": mixed,
+        "magazine_slot": motion.magazine_slot(here), "pitch": _r(pitch_of(g, rack)), "pitch_mixed": pitch_mixed(g),
+        "pitch_calibrated": done.get(mark(g, "pitch", rack)), "racks": racks, "printers": printers,
         "slot_trim": g.get("slot_trim") or {},
         "use": {o: motion.op_uses_gcode(g, o) for o in ("grab", "grab_magazine", "store")},
         "warnings": warnings(g), "check": geometry_check.check_geometry(g),
     }
-    if compact:
-        rack = min(max(1, rack), len(racks))
-        slot = min(max(1, slot), _slots(g))
+    with_path = [r["nr"] for r in racks if r.get("compact", compact) and r.get("content") != "none"]
+    if with_path:
+        # Der Ablauf gilt für alle Kompakt-Regale: Ist gerade ein Original-Regal gewählt,
+        # steht er am ersten Kompakt-Regal gerechnet.
+        rack = rack if rack in with_path else with_path[0]
+        slot = min(max(1, slot), _slots(g, rack))
         path = motion._clean_compact_path(g.get("compact_path") or {})
         data["path"] = {
             "on": motion.compact_path(g) is not None, "entry": motion.compact_entry(g),

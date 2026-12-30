@@ -37,6 +37,8 @@ import math
 import re
 from copy import deepcopy
 
+from app.services import rack_logic
+
 SLOT_Z_EXTRA = 30   # effektiver Z-Schritt = slot_gap + 30
 
 DEFAULT_GEOMETRY = {
@@ -284,7 +286,50 @@ COMPACT = "compact"
 
 def is_compact(g: dict) -> bool:
     """Kompakt-Regal? Kommt aus der Regal-Konfiguration (apply_rack_config)."""
+    if (g or {}).get("rack_cfg"):
+        # Lieber gar nicht fahren als mit der Bewegung der falschen Bauart.
+        raise ValueError("Die Regale sind verschieden gebaut — hier fehlt, um welches Regal es geht")
     return str((g or {}).get("rack_type") or "").strip().lower() == COMPACT
+
+
+def for_rack(g: dict, rack: int) -> dict:
+    """Die Geometrie, wie sie an EINEM Regal gilt (Bauart, Fachzahl, Magazin). Bei lauter
+    gleichen Regalen die Geometrie selbst. Gegenstück zu rack_logic.rack_cfg."""
+    seen = g.get("_rack")
+    if seen is not None and seen != int(rack):
+        raise ValueError(f"Sicht auf Regal {seen} nach Regal {rack} gefragt")
+    if not g.get("rack_cfg"):
+        return g
+    own = g["rack_cfg"].get(str(int(rack)))
+    if own is None:
+        raise ValueError(f"Regal {rack} gibt es nicht")
+    return {**{k: v for k, v in g.items() if k != "rack_cfg"}, **own, "_rack": int(rack)}
+
+
+def is_mixed(g: dict) -> bool:
+    return bool(g.get("rack_cfg") or g.get("_rack"))
+
+
+def content_of(g: dict, rack: int) -> str:
+    """Was in dieses Regal kommt (rack_logic.CONTENTS)."""
+    return for_rack(g, rack)["content"] if is_mixed(g) else rack_logic.CONTENT_BOTH
+
+
+def real_racks(g: dict) -> list:
+    """Regale, die wirklich dastehen („Kein Regal" fehlt)."""
+    return [r for r in rack_numbers(g) if content_of(g, r) != rack_logic.CONTENT_NONE]
+
+
+def any_compact(g: dict) -> bool:
+    if not is_mixed(g):
+        return is_compact(g)
+    return any(is_compact(for_rack(g, r)) for r in real_racks(g))
+
+
+def only_gcode(g: dict) -> bool:
+    """Greifen und Ablegen nur mit Printlooms G-code: Die Makros auf der OTTOeject bekommen
+    bloß eine Regalnummer und fahren jedes Regal gleich an, als Original mit Magazin."""
+    return is_mixed(g) or any_compact(g)
 
 
 def apply_layout(g: dict, layout: dict | None) -> dict:
@@ -305,6 +350,7 @@ def apply_rack_config(g: dict, rack_cfg: dict | None) -> dict:
     """Regalzahl / Fächer / Magazin-Fach aus der GLOBALEN Rack-Konfiguration übernehmen
     (Configuration → Rack Configuration) — eine Quelle. Physische mm (x_unclamp,
     rack_x_gap, first_z_flat, slot_gap …) bleiben in der Geometrie."""
+    g.pop("rack_cfg", None)       # immer frisch aus der Regal-Datei, nie aus einer Kopie
     if not rack_cfg:
         return g
     if rack_cfg.get("num_racks"):
@@ -332,6 +378,17 @@ def apply_rack_config(g: dict, rack_cfg: dict | None) -> dict:
             g["magazine_counts"] = [max(0, int(c)) for c in counts]
         except (TypeError, ValueError):
             pass
+    if rack_logic.is_mixed(rack_cfg):
+        # Für ALLE Regale ausgeschrieben: Fehlt eines, fährt der Arm dort nicht.
+        g["rack_cfg"] = {}
+        for r in rack_logic.rack_numbers(rack_cfg):
+            view = rack_logic.rack_cfg(rack_cfg, r)
+            mag = rack_logic.magazine_slot_of(view)
+            g["rack_cfg"][str(r)] = {
+                "rack_type": COMPACT if rack_logic.is_compact(view) else "standard",
+                "storage_slots": rack_logic.slots_of(view, r),
+                "magazine_slot": mag, "magazine": mag > 0,
+                "content": rack_logic.content_of(view, r)}
     return g
 
 
@@ -542,17 +599,30 @@ def expand(g: dict) -> dict:
     # Umbau Original ↔ Kompakt: Fach 1 wechselt von unten nach oben. Korrekturen einzelner Fächer
     # träfen ein anderes Fach, und die alte Höhe ist keine mehr. Die Werte bleiben stehen,
     # hineinfahren darf die Kalibrierung aber erst nach neuer Messung (`remeasure`).
-    if g.get("built_compact") not in (None, is_compact(g)):
-        g["slot_trim"], g["remeasure"] = {}, rack_numbers(g)
-    g["built_compact"] = is_compact(g)
-    g["remeasure"] = [r for r in g["remeasure"] if str(r) in rg]
-    g["slot_trim"] = {k: t for k, t in g["slot_trim"].items() if k.split("-")[0] in rg}
+    # Wo gerade kein Regal steht, gilt dasselbe: Das nächste steht nie genau an der alten Stelle.
+    here = {str(r) for r in real_racks(g)}
+    now = {k: is_compact(for_rack(g, k)) for k in rg}
+    was = g.pop("built_racks", None)
+    if not isinstance(was, dict):
+        was = {k: g.get("built_compact") for k in rg}
+    rebuilt = {k for k in rg if was.get(k) not in (None, now[k]) or k not in here}
+    if is_mixed(g):
+        g["built_racks"] = now
+        g.pop("built_compact", None)
+    else:
+        g["built_compact"] = is_compact(g)
+    g["remeasure"] = [r for r in rack_numbers(g) if r in g["remeasure"] or str(r) in rebuilt]
+    g["slot_trim"] = {k: t for k, t in g["slot_trim"].items()
+                      if k.split("-")[0] in rg and k.split("-")[0] not in rebuilt}
     # „Eingemessen“ gilt für das Regal, das da stand: Fällt ein Regal weg, gehen mit dem
     # nächsten Speichern auch seine Werte; beim Umbau Original ↔ Kompakt wechselt Fach 1 von
     # unten nach oben. Eine stehen gebliebene Marke gäbe „Ganz hineinfahren“ mit falschen Werten frei.
-    g["calibrated"] = {k: m for k, m in g["calibrated"].items()
-                       if not (k.startswith("rack:") and k[5:] not in rg)
-                       and m.get("compact", is_compact(g)) == is_compact(g)}
+    def holds(key: str, m: dict) -> bool:
+        kind, _, nr = key.partition(":")
+        if kind in ("rack", "pitch") and nr:
+            return nr in here and m.get("compact", now[nr]) == now[nr]
+        return "compact" not in m or m["compact"] in {now[k] for k in here}
+    g["calibrated"] = {k: m for k, m in g["calibrated"].items() if holds(k, m)}
     return g
 
 
@@ -564,7 +634,7 @@ def op_uses_gcode(g: dict, op: str, printer=None) -> bool:
     # Kompakt-Regal: Die Makros auf der OTTOeject kennen diese Bewegung nicht. Ein
     # Geräte-Macro würde den alten Ablauf fahren (25 mm über Fachhöhe einfahren) —
     # bei 16 mm Fachabstand mitten in die Platte darüber.
-    if is_compact(g) and op in ("grab", "grab_magazine", "store"):
+    if op in ("grab", "grab_magazine", "store") and only_gcode(g):
         return True
     if op in PRINTER_OPS:
         v = (printer_block(g, printer).get("use_gcode") or {}).get(op)
@@ -648,6 +718,7 @@ def slot_position(g: dict, rack: int, slot: int) -> tuple[float, float, float, f
     unterschiedlich gebaute Regale nebeneinander stehen dürfen. Der Rückzugs-Y
     hängt an der PLATTE, nicht am Regal, und bleibt deshalb gemeinsam.
     """
+    g = for_rack(g, rack)
     r = rack_block(g, rack)
     zt = _num((g.get("rack_z_trim") or {}).get(str(rack)))
     step = (int(slot) - 1) * (r["slot_gap"] + SLOT_Z_EXTRA)
@@ -773,6 +844,7 @@ def gripper_motion(g: dict) -> str:
 
 # ── Bewegungen (1:1 aus ottoeject_macros.cfg) ───────────────────────────────
 def grab_from_rack(g: dict, rack: int, slot: int, nolift=None) -> list[str]:
+    g = for_rack(g, rack)
     x_unclamp, y_engage, z_flat, y_pb = slot_position(g, rack, slot)
     if is_compact(g):
         return _grab_compact(g, rack, slot, x_unclamp, y_engage, z_flat)
@@ -1085,6 +1157,7 @@ def _store_compact(g, rack, slot, x_slot, y_engage, z_flat, y_pb) -> list[str]:
 
 
 def store_to_rack(g: dict, rack: int, slot: int) -> list[str]:
+    g = for_rack(g, rack)
     x_unclamp, y_engage, z_flat, y_pb = slot_position(g, rack, slot)
     if is_compact(g):
         return _store_compact(g, rack, slot, x_unclamp, y_engage, z_flat, y_pb)
@@ -1423,6 +1496,7 @@ _PLACEHOLDER_RE = re.compile(
 
 
 def fill_placeholders(text: str, g: dict, rack: int, slot: int) -> str:
+    g = for_rack(g, rack)
     rx, ry, rz, ypb = slot_position(g, rack, slot)
     mag = magazine_slot(g)
     # {mag_z} inkl. Durchbiegungs-Absenkung (pro Platte im Magazin, s. magazine_z_offset)
@@ -1521,6 +1595,21 @@ def op_override(g: dict, op: str, printer=None):
     return v if isinstance(v, str) and v.strip() else None
 
 
+def _check_mixed(g: dict, op: str, rack: int, mag: int) -> None:
+    """Was bei verschieden gebauten Regalen zusätzlich gilt. `g` ist die Sicht des Regals."""
+    if g["content"] == rack_logic.CONTENT_NONE:
+        raise ValueError(f"An Platz {rack} steht kein Regal")
+    if op == "approach":
+        return                  # davor fahren muss gehen, sonst ließe es sich nie einmessen
+    if op in ("grab_magazine", "grab_mag") and not mag:
+        raise ValueError(f"Regal {rack} hat kein Magazin")
+    if op_override(g, "grab_magazine" if op == "grab_mag" else op):
+        # Er liegt für alle Regale gemeinsam und führe an beiden Bauarten dieselbe Bewegung.
+        raise ValueError(f"Eigener G-code für „{op}“ geht nicht, solange die Regale verschieden gebaut sind")
+    if rack in (g.get("remeasure") or []):
+        raise ValueError(f"Regal {rack} ist nach dem Umbau noch nicht eingemessen")
+
+
 def _check_rack_slot(g: dict, op: str, rack, slot) -> None:
     """Regal und Fach müssen existieren, auch ohne Achsprüfung (check=False).
 
@@ -1528,14 +1617,17 @@ def _check_rack_slot(g: dict, op: str, rack, slot) -> None:
     Fach), ins Magazin-Fach oder in Regal 4 von 3: Die Achsprüfung sah nur Koordinaten,
     und Fach 0 liegt im Bereich. Jetzt: ValueError, die Platte bleibt im Greifer."""
     racks = int(_num(g.get("racks"), 1))
-    store_n = int(_num(g.get("storage_slots"), 6))
-    mag = magazine_slot(g)
     try:
         r, s = int(rack), int(slot)
     except (TypeError, ValueError):
         raise ValueError(f"Regal/Fach ungültig ({rack!r}/{slot!r})")
     if not 1 <= r <= racks:
         raise ValueError(f"Regal {r} gibt es nicht (1–{racks})")
+    mixed, g = is_mixed(g), for_rack(g, r)
+    store_n = int(_num(g.get("storage_slots"), 6))
+    mag = magazine_slot(g)
+    if mixed:
+        _check_mixed(g, op, r, mag)
     if op in ("grab_magazine", "grab_mag"):
         return
     if op == "grab":
@@ -1568,6 +1660,7 @@ def build_op(g: dict, op: str, rack: int = 1, slot: int = 1, nolift=None,
     # Transport-Guard (startswith G90) es erkennt und kein zweites G90 voranstellt.
     if op in ("grab", "grab_magazine", "grab_mag", "store", "approach"):
         _check_rack_slot(g, op, rack, slot)
+        g = for_rack(g, rack)
     speed = "G90\n" + _speed_prefix(g, op, printer)   # Vorschub PRO Operation (Fallback global)
     # Eigener G-code hat Vorrang, sobald für DIESE Operation ein Override gesetzt ist —
     # beim „Custom Printer" ist das der einzige Modus, bei benannten Druckern eine

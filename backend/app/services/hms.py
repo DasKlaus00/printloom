@@ -28,7 +28,13 @@ def wiki_url(code_str: str) -> str:
 HMS_KNOWN: dict[str, str] = {
     "0700_7000_0002_0004": "Filament konnte nicht aus dem Hotend ins AMS zurückgezogen werden — Filament/Spule auf Verklemmung prüfen.",
     "0300_0D00_0001_0003": "Druckplatte evtl. nicht korrekt aufgelegt — Platte prüfen und neu auflegen.",
+    "0C00_0300_0003_0007": "Die Kamera des Druckers sieht mögliche Fehler in der ersten Schicht.",
+    "0C00_0300_0003_0008": "Die Kamera des Druckers sieht einen möglichen Fehldruck (Spaghetti).",
 }
+
+# Was die Kamera des Druckers selbst erkennt. Der Drucker stuft beides nur als „normal“
+# ein, severe_entries() sieht es deshalb nicht.
+CAMERA_CODES = ("0C00_0300_0003_0007", "0C00_0300_0003_0008")
 
 # Codes that carry a fatal/serious bit but are harmless for unattended printing
 # (typically AMS-side notices). These only notify, never pause the farm. The user
@@ -77,4 +83,17 @@ def severe_entries(hms_list: list) -> list:
         cs, sev, text = describe(attr, code)
         if sev in ("fatal", "serious"):
             out.append((cs, sev, text))
+    return out
+
+
+def camera_entries(hms_list: list) -> list:
+    """Kamera-Verdacht des Druckers als [(code_str, text)], ohne kaputte Einträge."""
+    out = []
+    for entry in hms_list or []:
+        try:
+            cs, _, text = describe(int(entry.get("attr", 0)), int(entry.get("code", 0)))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if cs in CAMERA_CODES:
+            out.append((cs, text))
     return out

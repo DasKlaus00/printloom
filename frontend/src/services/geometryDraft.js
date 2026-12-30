@@ -44,3 +44,6 @@ export function mergeOntoLoaded(loaded, draft) {
   }))
   return { ...loaded, ...draft, rack_geo, storage: { ...loaded.storage, ...draft.storage } }
 }
+
+/* Ein Regal ist neu gemessen: Nach einem Umbau sperrt `remeasure` sonst weiter den Farmstart. */
+export const rackMeasured = (g, nr) => ({ ...g, remeasure: (g.remeasure || []).filter(r => r !== nr) })

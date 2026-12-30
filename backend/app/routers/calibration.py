@@ -30,7 +30,7 @@ def _int(request: dict, key: str, default: int = 1) -> int:
     v = request.get(key, default)
     try:
         f = float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise HTTPException(422, f"{key}: keine Zahl")
     if isinstance(v, bool) or not math.isfinite(f) or f != int(f):
         raise HTTPException(422, f"{key}: keine ganze Zahl")
@@ -43,7 +43,9 @@ def _where(request: dict) -> dict:
 
 
 def _overview(rack: int = 1, slot: int = 1) -> dict:
-    return {"success": True, "revision": geometry_store.revision(geometry_store.load_raw(control.GEOMETRY_PATH)),
+    from app.routers import autofarm
+    return {"success": True, "hand_plate": bool(autofarm._farm.get("_hand_plate")),
+            "revision": geometry_store.revision(geometry_store.load_raw(control.GEOMETRY_PATH)),
             **cal.overview(control._load_geometry(), rack, slot)}
 
 
@@ -101,8 +103,22 @@ def _assert_idle() -> None:
         raise HTTPException(409, grund)
 
 
-async def _run(db: Session, script: str) -> bool:
-    _script, running = await control._send_script(db, script)
+def _assert_gripper_empty() -> None:
+    from app.routers import autofarm
+    grund = autofarm.motion_owner(include_paused=True)
+    if grund:
+        raise HTTPException(409, grund)
+    if (autofarm._farm.get("arm") or {}).get("holding", "none") != "none":
+        raise HTTPException(409, "Am Greifer hängt eine Platte oder es ist unklar, ob er leer ist. "
+                                 "Erst auf der Auto-Farm-Seite klären, dann testen.")
+    if autofarm._farm.get("_hand_plate"):
+        raise HTTPException(409, "Zuletzt wurde von Hand eine Platte gegriffen. Nachsehen: Ist der Greifer "
+                                 "leer, „Greifer ist leer“ tippen, sonst erst ablegen oder abnehmen.")
+
+
+async def _run(db: Session, script: str, kind: str | None = None, slot: str | None = None,
+               stores: bool = False) -> bool:
+    _script, running = await control._send_script(db, script, kind, slot, stores)
     return running
 
 
@@ -113,10 +129,15 @@ async def get_calibration(rack: int = 1, slot: int = 1):
 
 @router.post("/goto")
 async def goto(request: dict, db: Session = Depends(get_db)):
-    """Punkt anfahren. Body: {key, rack?, slot?, printer?, inside?}"""
+    """Punkt anfahren. Body: {key, rack?, slot?, printer?, inside?, empty?}
+
+    `empty`: nur mit leerem Greifer (Schnelltest). Der Halt vor dem Regal ist für den leeren
+    Arm bemessen; eine Platte daran steckte schon im Fach."""
     key, w = str(request.get("key") or ""), _where(request)
     if key not in cal.KEYS:
         raise HTTPException(400, "Unbekannter Messpunkt")
+    if request.get("empty") is True:
+        _assert_gripper_empty()
     g = control._load_geometry()
     pos = await _arm_position(db)
     try:
@@ -132,6 +153,8 @@ async def goto(request: dict, db: Session = Depends(get_db)):
         script = "\n".join([*cal.HEAD, *cal.leave_slot(g, pos), script])
     except cal.CalibrationError as e:
         raise _refuse(e.problem)
+    if request.get("empty") is True:
+        _assert_gripper_empty()          # während der Abfragen kann sich das geändert haben
     running = await _run(db, script)
     return {"success": True, "script": script, "running": running}
 
@@ -161,8 +184,20 @@ async def step(request: dict, db: Session = Depends(get_db)):
     except ValueError as e:
         raise HTTPException(400, str(e))
     _check_script(g, script, op, w)
-    running = await _run(db, script)
+    # Beim Ablegen ist die Platte erst nach dem Herausfahren vom Greifer. Der letzte Schritt
+    # allein genügt nicht: Vor dem Einlernen des Einlege-Punkts endet der Ablauf vor dem Regal.
+    running = await _run(db, script, op if op == "grab" or point["id"] == "leave" else None,
+                         f"{w['rack']}-{w['slot']}", stores=op == "store" and point["id"] != "carry")
     return {"success": True, "script": script, "running": running, "step": point["id"]}
+
+
+@router.post("/gripper-empty")
+async def gripper_empty():
+    """Jemand hat nachgesehen: Von der Handfahrt hängt nichts mehr am Greifer. Ändert nichts
+    an dem, was die Farm über Greifer und Bett weiß."""
+    from app.routers import autofarm
+    autofarm.set_hand_plate(False)
+    return {"success": True}
 
 
 @router.post("/teach")
@@ -182,7 +217,7 @@ async def nudge(request: dict):
     axis = str(request.get("axis") or "").lower()
     try:
         delta = float(request.get("delta"))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise HTTPException(400, "Kein gültiger Weg (delta)")
     if axis not in ("x", "y", "z") or not math.isfinite(delta) or not 0 < abs(delta) <= 10:
         raise HTTPException(400, "Kein gültiger Weg (delta)")
@@ -195,7 +230,14 @@ def _store_pitch(change) -> None:
     try:
         with rack_store.edit() as rack:
             g = _store(change, merken)
-            if motion.is_compact(g):
+            if motion.is_mixed(g):
+                # Jedes Kompakt-Regal bekommt seinen gemessenen Abstand; die Original-Regale
+                # planen weiter mit ihrer Fachhöhe.
+                rack_store.apply_config(rack, {"rack_overrides": {
+                    **rack["rack_overrides"],
+                    **{str(r): {**(rack["rack_overrides"].get(str(r)) or {}), "slot_height_mm": cal.pitch_of(g, r)}
+                       for r in motion.real_racks(g) if motion.is_compact(motion.for_rack(g, r))}}})
+            elif motion.is_compact(g):
                 # Bei verschieden gebauten Regalen zählt der kleinste Abstand: Die Platzplanung
                 # kennt nur einen, und zu wenig Platz wäre ein Zusammenstoß.
                 enge = min(cal.pitch_of(g, r) for r in motion.rack_numbers(g))

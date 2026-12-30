@@ -15,9 +15,9 @@ import { TOP_COVER_MODES, actionsFor, stateLabel, klippyDown, fmt } from '../ser
 const NumSet = ({ label, unit, value, onChange, onSet, busy, min, max, tr }) => (
   <div className="flex items-center gap-1.5">
     <span className="text-[11px] text-surface-400 w-28 shrink-0">{label}</span>
-    <input type="number" min={min} max={max} value={value} onChange={e => onChange(e.target.value)}
+    <input aria-label={label} type="number" min={min} max={max} value={value} onChange={e => onChange(e.target.value)}
       className="text-xs" style={{ width: '5.5rem' }} />
-    <span className="text-[10px] text-surface-500">{unit}</span>
+    <span className="text-[11px] text-surface-500">{unit}</span>
     <button type="button" onClick={onSet} disabled={busy || value === ''}
       className="btn-secondary text-xs disabled:opacity-50">{tr('Setzen')}</button>
   </div>
@@ -152,14 +152,14 @@ export default function MoonrakerPrinterPanel({ device }) {
                   </span>
                 </div>
                 {t.sensor && (
-                  <p className={`text-[10px] ${t.sensor.enabled === false ? 'text-surface-600'
+                  <p className={`text-[11px] ${t.sensor.enabled === false ? 'text-surface-600'
                     : t.sensor.detected ? 'text-emerald-400' : 'text-amber-400'}`}>
                     {t.sensor.enabled === false ? tr('Filament-Sensor aus')
                       : t.sensor.detected ? tr('Filament-Sensor: Filament da') : tr('Filament-Sensor: leer')}
                   </p>
                 )}
                 <div className="flex items-center gap-1">
-                  <input type="number" min="0" max={caps.max_nozzle_c} placeholder="°C" className="text-xs" style={{ width: '4.5rem' }}
+                  <input aria-label={`${tr('Zieltemperatur (°C)')} T${t.index}`} type="number" min="0" max={caps.max_nozzle_c} placeholder="°C" className="text-xs" style={{ width: '4.5rem' }}
                     value={field(`t${t.index}`)} onChange={e => setField(`t${t.index}`)(e.target.value)} />
                   <button type="button" className="btn-secondary text-xs disabled:opacity-50"
                     disabled={!!busy || inp[`t${t.index}`] == null || inp[`t${t.index}`] === ''}
@@ -178,7 +178,7 @@ export default function MoonrakerPrinterPanel({ device }) {
       {/* Bett, Geschwindigkeit, Fluss, Lüfter */}
       <div className="pt-2 border-t border-surface-700 space-y-1.5">
         <p className="text-[11px] font-medium text-surface-300">{tr('Einstellungen')}</p>
-        <p className="text-[10px] text-surface-500">
+        <p className="text-[11px] text-surface-500">
           {tr('Bett {0} / {1} · Geschwindigkeit {2} · Fluss {3} · Bauteillüfter {4}',
               fmt(s.bed_temp, '°'), fmt(s.bed_target_temp, '°'), fmt(s.speed_factor, ' %'),
               fmt(s.flow_factor, ' %'), fmt(s.fan_speed, ' %'))}
@@ -209,7 +209,7 @@ export default function MoonrakerPrinterPanel({ device }) {
           <GlideTabs label={tr('Top-Cover')} value={s.top_cover?.mode} className={busy ? 'opacity-50 pointer-events-none' : ''}
             options={TOP_COVER_MODES.map(o => ({ id: o.mode, label: tr(o.label) }))}
             onChange={mode => { if (!busy) apply('top_cover_mode', mode) }} />
-          <p className="text-[10px] text-surface-500">
+          <p className="text-[11px] text-surface-500">
             {tr('Abluft {0} · Umluft {1}', fmt(s.top_cover?.exhaust_fan, ' %'), fmt(s.top_cover?.inner_fan, ' %'))}
           </p>
           <NumSet tr={tr} label={tr('Abluft-Lüfter')} unit="%" min={0} max={100} busy={!!busy}
@@ -220,7 +220,7 @@ export default function MoonrakerPrinterPanel({ device }) {
       )}
 
       {(s.temperature_sensors || []).length > 0 && (
-        <p className="text-[10px] text-surface-500">
+        <p className="text-[11px] text-surface-500">
           {s.temperature_sensors.map(x => `${x.name} ${fmt(x.temp, '°')}`).join(' · ')}
         </p>
       )}
@@ -240,7 +240,7 @@ export default function MoonrakerPrinterPanel({ device }) {
             )}
             {lib.length > 0 && (
               <div className="flex items-center gap-1.5 flex-wrap">
-                <select value={libId} onChange={e => setLibId(e.target.value)} className="text-xs max-w-xs">
+                <select aria-label={tr('Aus der Bibliothek …')} value={libId} onChange={e => setLibId(e.target.value)} className="text-xs max-w-xs">
                   <option value="">{tr('Aus der Bibliothek …')}</option>
                   {lib.map(f => <option key={f.id} value={f.id}>{f.original_filename}</option>)}
                 </select>
@@ -251,7 +251,7 @@ export default function MoonrakerPrinterPanel({ device }) {
               </div>
             )}
             {files.length === 0 ? (
-              <p className="text-[10px] text-surface-500">{tr('Keine Dateien auf dem Drucker.')}</p>
+              <p className="text-[11px] text-surface-500">{tr('Keine Dateien auf dem Drucker.')}</p>
             ) : (
               <div className="max-h-48 overflow-auto rounded border border-surface-700 divide-y divide-surface-700">
                 {files.slice(0, 30).map(f => (
@@ -265,7 +265,7 @@ export default function MoonrakerPrinterPanel({ device }) {
                 ))}
               </div>
             )}
-            <p className="text-[10px] text-surface-600">{tr('Nur .gcode — eine Bambu-.3mf passt nicht auf den U1.')}</p>
+            <p className="text-[11px] text-surface-600">{tr('Nur .gcode — eine Bambu-.3mf passt nicht auf den U1.')}</p>
           </>
         )}
       </div>
@@ -283,7 +283,7 @@ export default function MoonrakerPrinterPanel({ device }) {
 
       {msg && <p className={`text-[11px] font-mono ${msg.err ? 'text-red-400' : 'text-emerald-400'}`}>{msg.text}</p>}
       {err && <p className="text-[11px] text-red-400">{err}</p>}
-      <p className="text-[10px] text-surface-600">
+      <p className="text-[11px] text-surface-600">
         {tr('Die Farm fährt den Snapmaker U1 mit seinen eingemessenen Positionen (Abschnitt darüber). Werte, die der Drucker nicht meldet, stehen als „—“.')}
       </p>
     </div>

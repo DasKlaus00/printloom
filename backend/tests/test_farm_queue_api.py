@@ -13,6 +13,7 @@ pytest.importorskip("httpx")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from height_mock import masse  # noqa: E402
 from app.main import app  # noqa: E402
 from app.routers import autofarm as af  # noqa: E402
 from app.services import farm_queue  # noqa: E402
@@ -54,7 +55,7 @@ def liste(tmp_path, monkeypatch):
     async def hoehe(job):
         return 12.0, 0.2
     monkeypatch.setattr(af, "SessionLocal", DB)
-    monkeypatch.setattr(af, "_job_height", hoehe)
+    monkeypatch.setattr(af, "_measure_job", masse(hoehe))
     return tmp_path
 
 

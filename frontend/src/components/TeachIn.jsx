@@ -161,11 +161,11 @@ export default function TeachIn({
         {axes.map(a => (
           <div key={a} className="flex items-center gap-2">
             <span className="font-mono text-[11px] text-surface-400 w-3">{a.toUpperCase()}</span>
-            <button onClick={() => jog(a, -1)} disabled={busy}
+            <button aria-label={`${a.toUpperCase()} −`} onClick={() => jog(a, -1)} disabled={busy}
               className="btn btn-secondary btn-sm text-xs w-10 disabled:opacity-40">−</button>
-            <button onClick={() => jog(a, +1)} disabled={busy}
+            <button aria-label={`${a.toUpperCase()} +`} onClick={() => jog(a, +1)} disabled={busy}
               className="btn btn-secondary btn-sm text-xs w-10 disabled:opacity-40">+</button>
-            <span className="text-[10px] text-surface-600">
+            <span className="text-[11px] text-surface-600">
               {a === 'x' ? tr('links / rechts') : a === 'y' ? tr('vor / zurück') : tr('runter / hoch')}
             </span>
           </div>

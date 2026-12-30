@@ -129,7 +129,7 @@ def get_history():
 # ── Snapshots ────────────────────────────────────────────────────────────────
 
 SNAP_DIR = UPLOADS_DIR / "snapshots"
-_SNAP_NAME = re.compile(r"snap_\d+_\d{8}_\d{6}\.jpg")
+_SNAP_NAME = re.compile(r"(?:snap|err)_\d+_\d{8}_\d{6}\.jpg")
 
 def _get_webcam_url(db: Session, device_id: int) -> str:
     return device_settings.get(db, device_id).get("webcam_url", "")
@@ -180,7 +180,7 @@ async def _fetch_webcam_jpeg(url: str, client=None) -> Optional[bytes]:
             await client.aclose()
 
 
-async def capture_snapshot(device_id: int) -> Optional[str]:
+async def capture_snapshot(device_id: int, prefix: str = "snap") -> Optional[str]:
     """Best-effort webcam grab for the AutoFarm loop. Uses the configured webcam_url
     if set, otherwise the printer's built-in camera (X1 → RTSPS, P1/A1 → Port 6000;
     camera.py picks the right one). Returns the saved filename or None if unavailable.
@@ -229,12 +229,29 @@ async def capture_snapshot(device_id: int) -> Optional[str]:
         # Nur echte JPEGs speichern (FF D8 FF), keine Fehlerseite der Kamera.
         if not img_bytes or not img_bytes.startswith(b"\xff\xd8\xff"):
             return None
-        fname = f"snap_{device_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
-        (SNAP_DIR / fname).write_bytes(img_bytes)
+        fname = f"{prefix}_{device_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
+        try:
+            (SNAP_DIR / fname).write_bytes(img_bytes)
+        except OSError:
+            (SNAP_DIR / fname).unlink(missing_ok=True)      # Speicher voll: kein halbes Bild
+            raise
+        finally:
+            if prefix == "err":
+                _prune_error_photos()
         return fname
     except Exception as e:
         logger.warning(f"capture_snapshot failed: {scrub(e)}")
         return None
+
+
+ERROR_PHOTOS_MAX = 200
+
+
+def _prune_error_photos() -> None:
+    """Fehlerfotos entstehen ungefragt, also begrenzt Printloom sie auch selbst."""
+    photos = sorted(SNAP_DIR.glob("err_*.jpg"), key=lambda f: f.stat().st_mtime, reverse=True)
+    for old in photos[ERROR_PHOTOS_MAX:]:
+        old.unlink(missing_ok=True)
 
 
 def _ensure_chamber_light(device, on: bool = True) -> None:
@@ -618,25 +635,32 @@ def _book_direct_print(device, name: str = "", height_mm: Optional[float] = None
 
     Gebucht wird VOR dem Startbefehl: Geht nur die Antwort verloren, druckt der Drucker
     trotzdem. Ruht die Farm, zählt jeder Drucker (welchen sie als nächsten nimmt, steht
-    nicht fest); läuft sie mit einem anderen, bleibt ihr Bett unberührt.
+    nicht fest). Gilt die Buchung einem anderen Drucker, steht dieser hier extra.
 
     → Rücknahme für den Fall, dass der Drucker eindeutig ablehnt."""
     from app.routers import autofarm
     farm = autofarm._farm
-    if farm.get("running") and farm.get("bambu_id") not in (None, device.id):
-        return lambda: None
-    vorher, hinweis, druck = farm.get("bed") or "empty", farm.get("recovery"), farm.get("bed_print")
-    autofarm.note_bed_print(device, name, height_mm)
+    vermerkt = device.id in (farm.get("_other_beds") or ())
+    if autofarm.counts_for_other_printer(device.id):
+        if not autofarm.note_other_bed(device.id):
+            raise HTTPException(507, autofarm.STATE_UNSAVED)
+        return lambda: None if vermerkt else autofarm.note_other_bed(device.id, False)
+    vorher, hinweis = autofarm.bed_marks(), farm.get("recovery")
+    autofarm.note_bed_print(device, name, height_mm, direct=True)
     autofarm._set_bed("printing")
     farm["recovery"] = autofarm._load_recovery()
     if not autofarm._persist_state():
         # Nach einem Neustart wüsste niemand mehr vom Druck auf dem Bett.
-        farm["bed"], farm["recovery"], farm["bed_print"] = vorher, hinweis, druck
+        autofarm.restore_bed(vorher)
+        farm["recovery"] = hinweis
         raise HTTPException(507, autofarm.STATE_UNSAVED)
 
+    stand = autofarm.bed_changes()
+
     def undo():
-        farm["bed_print"] = druck
-        autofarm._set_bed(vorher)
+        if autofarm.bed_changes() != stand:
+            return          # inzwischen neu gebucht, z. B. ein Druck auf dem anderen Drucker
+        autofarm.restore_bed(vorher)
         farm["recovery"] = autofarm._load_recovery()
     return undo
 

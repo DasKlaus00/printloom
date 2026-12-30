@@ -49,6 +49,16 @@ one unattended, with live status, cameras and ETA in a clean web UI.
 - **AI access (MCP)** — connect Claude Code or another AI program: read status, queue, rack
   and camera, upload and queue prints, start and stop the farm. Off by default (see
   [AI access](#ai-access-mcp)).
+- **Preview before the start** — which job goes into which slot, where its plate
+  comes from and roughly when everything is done.
+- **Daily backup, morning report, maintenance counter** — one backup a day on the same
+  machine (without credentials) that you can restore, an optional push message about the
+  last 24 hours, and a reminder after as many plate moves or print hours as you choose.
+- **Day and night plan** — suggests an order with long prints at night and short ones during
+  the day; nothing is reordered until you accept it.
+- **Resume after a restart** — take over a print that kept running while Printloom restarted
+  (Bambu printers).
+- **Photo of every fault** — taken with the printer camera when the farm stops.
 - **Backup / restore** — credentials (access codes, tokens) only on request and
   optionally password-encrypted; multi-language UI, downloadable language packs.
 
@@ -66,6 +76,7 @@ one unattended, with live status, cameras and ETA in a clean web UI.
 - **OTTOeject** running Klipper/Moonraker (the auto-ejector). Racks: the original holders
   (55 mm per slot, magazine on top) or the **compact rack** (16 mm per slot, 23 slots,
   no magazine, magnet gripper — set up in the setup wizard).
+  Both types can be mixed, chosen per rack; this needs the magnet gripper.
 - A host for Printloom: anything that runs Docker (a small x86/ARM box, NUC, Pi 4/5, a
   Proxmox LXC), a Windows PC (native app, see below) or a Linux box without Docker
   ([docs/INSTALL-NATIVE.md](docs/INSTALL-NATIVE.md)).

@@ -13,9 +13,9 @@ import HoldButton from '../components/HoldButton'
 
 function StatusBadge({ result }) {
   const { tr } = useLanguage()
-  if (result === 'ok')      return <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-950/50 text-emerald-400 border border-emerald-800/50">OK</span>
-  if (result === 'error')   return <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-red-950/50 text-red-400 border border-red-800/50">{tr('FEHLER')}</span>
-  if (result === 'running') return <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-950/50 text-amber-400 border border-amber-800/50 animate-pulse">{tr('läuft…')}</span>
+  if (result === 'ok')      return <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-emerald-950/50 text-emerald-400 border border-emerald-800/50">OK</span>
+  if (result === 'error')   return <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-red-950/50 text-red-400 border border-red-800/50">{tr('FEHLER')}</span>
+  if (result === 'running') return <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-amber-950/50 text-amber-400 border border-amber-800/50 animate-pulse">{tr('läuft…')}</span>
   return null
 }
 
@@ -28,7 +28,7 @@ function StepBlock({ step }) {
         className="w-full flex items-center justify-between px-3 py-2 text-left"
       >
         <div className="flex items-center gap-2">
-          <span className={`text-[10px] font-mono shrink-0 ${step.ok ? 'text-emerald-500' : 'text-red-400'}`}>
+          <span className={`text-[11px] font-mono shrink-0 ${step.ok ? 'text-emerald-500' : 'text-red-400'}`}>
             {step.ok ? '✓' : '✗'}
           </span>
           <span className={`font-mono font-medium ${step.ok ? 'text-surface-300' : 'text-red-300'}`}>

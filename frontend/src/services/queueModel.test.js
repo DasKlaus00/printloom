@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { mergeServerJobs, pendingOrder } from './queueModel'
+import { mergeServerJobs, needsHand, pendingOrder } from './queueModel'
 
 // Echte Server-Form (backend/app/services/farm_queue.normalize_job)
 const server = (id, over = {}) => ({
@@ -26,6 +26,14 @@ describe('Warteschlange: Server ist die Quelle', () => {
 
   it('unbekannte Höhe bleibt null, nie 0', () => {
     expect(mergeServerJobs([], [server(1, { object_height_mm: null })])[0].computedHeight).toBeNull()
+  })
+
+  it('zu hoch für den Arm: über der Grenze ja, genau darauf nein, ohne Angabe unbekannt', () => {
+    expect(needsHand(server(1, { print_height_mm: 200.4 }), 200)).toBe(true)
+    expect(needsHand(server(1, { print_height_mm: 200 }), 200)).toBe(false)
+    expect(needsHand(server(1), 200)).toBeNull()
+    expect(needsHand(server(1, { print_height_mm: 240 }), null)).toBeNull()
+    expect(needsHand(server(1, { status: 'done', by_hand: true }), null)).toBe(true)
   })
 
   it('Reihenfolge der wartenden', () => {

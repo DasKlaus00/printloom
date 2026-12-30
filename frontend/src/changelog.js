@@ -4,6 +4,39 @@
 
 export const CHANGELOG = [
   {
+    version: '1.1.103',
+    de: [
+      'Farm läuft weiter: Ein Netzfehler beim Senden kostet keinen Job mehr, die Datei wird wiederholt und die Platte weiterbenutzt. Fehlt das Filament oder ist das Magazin leer, wird ein passender anderer Job vorgezogen oder die Farm wartet und sagt, was zu tun ist.',
+      'Neustart von Printloom während eines Drucks: Der laufende Druck lässt sich auf Knopfdruck übernehmen, danach geht es mit Auswerfen und der Warteschlange weiter.',
+      'Fehldruck: Hält die Farm an, wählst du auf der Karte „Platte ist sauber“ oder „Platte tauschen“. „Fortsetzen“ druckt nicht mehr ungefragt auf die Reste.',
+      'Hohe Drucke: Ist ein Druck höher, als der Arm beim Auswerfen holen kann, fährt nichts. Die Farm wartet, bis du ihn herausnimmst. Die Grenze steht ab Werk auf 200 mm und lässt sich einstellen; ab etwa 140 mm weist Printloom darauf hin, sie erst zu messen.',
+      'Original- und Kompakt-Regale lassen sich mischen (nur mit Magnet-Greifer): Bauart, Fächer und Abstand je Regal im Setup. Ältere Versionen kennen das nicht: Mische erst, wenn du nicht mehr zurückwechseln willst.',
+      'Neue Regalansicht auf Auto-Farm, Dashboard und Regal: Gestrichelte Platten zeigen, wohin die nächsten Drucke kommen. Vor dem Start siehst du eine Vorschau. Der Tag- und Nachtplan schlägt eine Reihenfolge vor, geändert wird nur auf Knopfdruck.',
+      'Tägliche Sicherung auf diesem Rechner, ohne Zugangsdaten, mit Zurückholen unter System. Dazu Wartungszähler, Fotos zu Fehlern und auf Wunsch ein Morgenbericht als Mitteilung.',
+      'Versuch, ab Werk aus: Meldet die Kamera des Druckers Spaghetti oder eine schlechte erste Schicht, warnt Printloom oder hält Farm und Drucker an.',
+      'Der Start ist jetzt gesperrt, wenn der Zyklus das Bett mit G28 referenziert, solange der fertige Druck darauf steht, oder wenn der eingetragene Platz je Fach nicht zum gefahrenen Abstand passt. Die Meldung nennt den Schritt oder das Regal. Trage bei einem neuen Magazin den Bestand ein, es zählt jetzt ab 0.',
+      'Sicherer: Die Farm hält an, wenn der Drucker zwischendurch aus war und die Lage seines Betts nicht mehr kennt, oder wenn während einer Wartezeit jemand am Drucker selbst gedruckt hat. Bei vollem Regal wird der laufende Druck weiter überwacht.',
+      'Behoben: Ein nach einem Neustart übernommener Druck wird nicht mehr wegen der Mindestdruckzeit abgebrochen. Geänderte Betriebszeiten wirken auch, während die Farm darauf wartet. Die KI hebt keine Pause auf, die schon am Drucker selbst bestand.',
+      'Bedienung: Jedes Feld und jede Taste hat einen Namen für Vorleseprogramme, dazu größere Tasten und besserer Kontrast.',
+      'Alles ist in der Simulation geprüft, noch nicht an einer echten Anlage. Bleib beim ersten Lauf daneben.',
+    ],
+    en: [
+      'The farm keeps going: a network error while sending no longer costs a job, the file is sent again and the plate is reused. If filament is missing or the magazine is empty, a suitable other job goes first or the farm waits and says what to do.',
+      'Restarting Printloom during a print: you can take over the running print with one button, then ejecting and the queue continue.',
+      'Failed print: when the farm stops, you choose “Plate is clean” or “Swap plate” on the card. “Resume” no longer prints onto the remains without asking.',
+      'Tall prints: if a print is taller than the arm can take when ejecting, nothing moves. The farm waits until you remove it. The limit is 200 mm by default and can be changed; from about 140 mm Printloom reminds you to measure it first.',
+      'Original and compact racks can be mixed (magnetic gripper only): type, slots and spacing per rack in the setup. Older versions do not know this: only mix them once you no longer want to go back.',
+      'New rack view on Auto Farm, dashboard and rack: dashed plates show where the next prints will go. Before starting you see a preview. The day and night plan suggests an order, nothing changes until you press the button.',
+      'Daily backup on this computer, without credentials, with restore under System. Also maintenance counters, photos of errors and, if you want, a morning report as a notification.',
+      'Experimental, off by default: if the printer’s camera reports spaghetti or a bad first layer, Printloom warns or pauses the farm and the printer.',
+      'The farm no longer starts if the cycle homes the bed with G28 while the finished print is still on it, or if the entered space per slot does not match the spacing the arm moves. The message names the step or the rack. Enter the stock of a new magazine, it now counts from 0.',
+      'Safer: the farm stops if the printer was off in between and no longer knows where its bed is, or if someone printed at the printer itself while the farm was waiting. With a full rack the running print is still monitored.',
+      'Fixed: a print taken over after a restart is no longer cancelled because of the minimum print time. Changed operating hours also apply while the farm is waiting for them. The AI does not lift a pause that already existed at the printer itself.',
+      'Usability: every field and button has a name for screen readers, plus larger buttons and better contrast.',
+      'Everything was checked in a simulation, not yet on a real machine. Stay next to it for the first run.',
+    ],
+  },
+  {
     version: '1.1.102',
     de: [
       'Neue Seite „Kalibrierung“: Einmessen geht jetzt an einer Stelle und der Reihe nach, mit Fortschritt je Stufe (Regale, Nehmen, Ablegen, Drucker, Tür, Testen, Feinjustieren). Nach „Position übernehmen“ steht dort der gespeicherte Wert, und genau dorthin fährt der Arm ab jetzt. Der Setup-Assistent führt nach dem letzten Schritt direkt auf diese Seite.',

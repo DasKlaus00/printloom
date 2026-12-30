@@ -3,6 +3,7 @@ import HoldButton from './HoldButton'
 import { apiError } from '../services/apiError'
 import { calibrationService, controlService } from '../services/api'
 import { patchGeometry as patchGeometryRev } from '../services/geometryClient'
+import { rackMeasured } from '../services/geometryDraft'
 import { useLanguage } from '../services/i18n'
 import { SLOT_Z_EXTRA } from '../services/hardware'
 import TeachIn from './TeachIn'
@@ -96,7 +97,7 @@ export default function FirstCalibration({ numRacks = 1, magazineSlot = 7, onDon
     await patchGeometry(g => {
       const rg = { ...(g.rack_geo || {}) }
       rg['1'] = { ...(rg['1'] || {}), x: num(pos.x), y_engage: num(pos.y), first_z: num(pos.z) }
-      return { ...g, rack_geo: rg }
+      return rackMeasured({ ...g, rack_geo: rg }, 1)
     })
     finish('rack1', 'ok')
   }
@@ -191,7 +192,7 @@ export default function FirstCalibration({ numRacks = 1, magazineSlot = 7, onDon
         <p className="text-xs text-surface-500">
           {tr('Anfahren, mit den Pfeilen justieren, übernehmen — der Wert kommt aus der echten Ist-Position, nicht aus einem Eingabefeld.')}
         </p>
-        <span className="text-[10px] font-mono text-surface-600 shrink-0">{okCount}/{total}</span>
+        <span className="text-[11px] font-mono text-surface-600 shrink-0">{okCount}/{total}</span>
       </div>
 
       {/* Referenzfahrt zuerst — ohne sie verweigert Klipper jede Bewegung. */}
@@ -203,7 +204,7 @@ export default function FirstCalibration({ numRacks = 1, magazineSlot = 7, onDon
           hint={tr('Der OTTOeject-Arm fährt sofort los. Arbeitsbereich vorher prüfen.')}>
           {homing === 'run' ? tr('Fährt…') : tr('⌂ OTTOeject homen')}
         </HoldButton>
-        <span className={`text-[10px] leading-snug ${
+        <span className={`text-[11px] leading-snug ${
           homing === 'ok' ? 'text-emerald-300' : homing === 'err' ? 'text-red-300' : 'text-amber-300'}`}>
           {homing === 'ok'  ? tr('✓ Referenzfahrt gemacht — jetzt kannst du anfahren und justieren.')
            : homing === 'err' ? tr('Referenzfahrt fehlgeschlagen — ohne sie verweigert der OTTOeject jede Bewegung.')
@@ -219,7 +220,7 @@ export default function FirstCalibration({ numRacks = 1, magazineSlot = 7, onDon
             <div key={st.id}>
               <button type="button" onClick={() => setOpen(isOpen ? null : st.id)}
                 className="w-full flex items-center gap-2.5 px-3 py-2 text-left hover:bg-surface-900/40 transition-colors">
-                <span className={`w-5 h-5 rounded-full border shrink-0 flex items-center justify-center text-[10px] font-mono ${
+                <span className={`w-5 h-5 rounded-full border shrink-0 flex items-center justify-center text-[11px] font-mono ${
                   state === 'ok'   ? 'bg-emerald-600 border-emerald-500 text-white'
                   : state === 'skip' ? 'border-surface-700 text-surface-600'
                   : isOpen           ? 'bg-select text-ink border-edge'
@@ -228,8 +229,8 @@ export default function FirstCalibration({ numRacks = 1, magazineSlot = 7, onDon
                 </span>
                 <span className={`text-xs flex-1 min-w-0 truncate ${
                   state === 'ok' ? 'text-emerald-300' : 'text-surface-300'}`}>{st.label}</span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface-800 text-surface-500 shrink-0">{st.tag}</span>
-                <span className="text-[10px] text-surface-600 shrink-0">{isOpen ? '▾' : '▸'}</span>
+                <span className="text-[11px] px-1.5 py-0.5 rounded bg-surface-800 text-surface-500 shrink-0">{st.tag}</span>
+                <span className="text-[11px] text-surface-600 shrink-0">{isOpen ? '▾' : '▸'}</span>
               </button>
               {isOpen && (
                 <div className="px-3 pb-3 space-y-2">
@@ -250,7 +251,7 @@ export default function FirstCalibration({ numRacks = 1, magazineSlot = 7, onDon
       {err && <p className="text-[11px] text-red-400">{err}</p>}
       {busy && <p className="text-[11px] text-surface-600">{tr('Speichere…')}</p>}
 
-      <p className="text-[10px] text-surface-600">
+      <p className="text-[11px] text-surface-600">
         {tr('Übersprungene Stationen behalten die Werte der Drucker-Vorlage. Nachholen kannst du sie jederzeit im Drucker-Tab über .')}
       </p>
       {onDone && (

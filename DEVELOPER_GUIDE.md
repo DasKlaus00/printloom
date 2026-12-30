@@ -12,10 +12,11 @@ Sprache im Projekt ist **Deutsch**: Kommentare, Commits, Oberfläche (Englisch �
 1. [Aufbau](#aufbau)
 2. [Lokal entwickeln](#lokal-entwickeln)
 3. [Arbeitsweise und Releases](#arbeitsweise-und-releases)
-4. [Regeln im Code](#regeln-im-code)
-5. [Testing](#testing)
-6. [Sprachen (i18n)](#sprachen-i18n)
-7. [Design](#design)
+4. [Farm: Störungen, Neustart, Handgriffe](#farm-störungen-neustart-handgriffe)
+5. [Regeln im Code](#regeln-im-code)
+6. [Testing](#testing)
+7. [Sprachen (i18n)](#sprachen-i18n)
+8. [Design](#design)
 
 ---
 
@@ -41,6 +42,14 @@ backend/                 FastAPI (Python 3.11), SQLite + JSON-Dateien unter db/
     print_file.py        .3mf/.gcode lesen (Platten, Höhe, Filament, AMS-Zuordnung)
     ams_match.py         AMS-Abgleich (Material + Farbe)
     rack_store.py        Regal-Datei mit Sperre
+    rack_logic.py        Belegung, Plattenquelle, Ablagefach; Bauart und Inhalt je Regal
+    rack_setup.py        Umbau: Regale je Bauart neu berechnen (auch gemischt)
+    forecast.py          Vorhersage: welcher Auftrag kommt in welches Fach (nur lesen)
+    nightly.py           Tägliche Sicherung auf diesem Rechner, Morgenbericht
+    maintenance.py       Wartungszähler: Plattenfahrten und Druckstunden
+    end_height.py        Höchster Druck, den der Arm holt; Bettfahrt nach dem Druck
+    farm_help.py         Störungen: Titel, was zu tun ist, erlaubte Knöpfe
+    hms.py               Meldungen des Bambu-Druckers, auch die seiner Kamera
     mcp_tools.py         Werkzeuge für KI-Programme (rufen die eigenen Endpunkte auf)
     mcp_access.py        Betriebsart und Schlüssel (nur als Hash gespeichert)
     bed_check.py         Druckbett-Prüfung: Fahrt berechnen, Druckhöhe, Referenzbild, Protokoll
@@ -199,6 +208,13 @@ in `TOOLS` (`services/mcp_tools.py`):
 - `clean` in `bed_print` sagt, ob das Bett vor dem Druck nachweislich frei war. „empty“ oder „plate“
   allein beweist das nicht, denn einen Druck vom Display bucht Printloom nie. `plate_after` merkt sich
   deshalb, welcher Druck der letzte war, bevor die Platte hineinkam.
+- Die laufende Farm merkt sich den letzten Druck, den der Drucker nannte (`_known_run`). Meldet er vor
+  dem Homing, Einlegen oder Senden einen fremden, gilt das Bett als belegt (`_foreign_print`, geprüft in
+  `_printer_gate`). Lag schon eine Platte darin, beginnt der Job neu. Ohne vollständigen Bericht hält die
+  Farm an. Bei gestoppter Farm und bei Druckern, die keine `gcode_start_time` melden, greift das nicht.
+- `bed` gehört zu EINEM Drucker. Ein Direktdruck auf einem anderen steht in `_other_beds` (überlebt den
+  Neustart): Ein Farmstart auf diesem Drucker fragt erst nach dem Bett, die Übernahme eines Laufs auf
+  dem ersten bleibt möglich.
 - Prüfhöhe und Referenzbild legt ein Mensch auf der Seite KI-Zugriff fest. Bis dahin wird die Fahrt nur
   berechnet und ins Log geschrieben.
 - Bestätigt wird „plate“ (leere Platte liegt), nie „empty“: Sonst legte der Arm eine zweite darauf.
@@ -206,6 +222,28 @@ in `TOOLS` (`services/mcp_tools.py`):
 - Printloom kann nicht prüfen, ob die KI das Bild richtig beurteilt.
 
 Tests: `backend/tests/test_mcp.py`, `backend/tests/test_bed_check.py`, `frontend/src/services/mcpSetup.test.js`.
+
+## Farm: Störungen, Neustart, Handgriffe
+
+- Eine Störungsklasse braucht einen Eintrag in `farm_help` und, wenn die Reaktion wählbar ist, in
+  `farm_settings` und im `ERROR_CATALOG` der Konfiguration.
+- `camera_warning` (ab Werk aus) wertet kein Bild aus. Printloom liest nur die Meldung des Druckers
+  und darf warnen oder anhalten, nie etwas starten oder bewegen.
+- Nach einem Neustart fährt nichts von allein weiter. Übernehmen lässt sich ein Druck nur, wenn der
+  Drucker nachweislich noch genau diesen Druck meldet (`_adoptable`). Der Snapmaker U1 meldet keine
+  Startzeit; dort geht das nie.
+- Reservierte Fächer („printing“) werden erst frei, wenn Greifer und Drucker als leer bestätigt sind
+  (`_end_recovery`). Lief beim Neustart das Einlagern, ist das Fach gesperrt („locked“).
+- Greift jemand von Hand, merkt sich `set_hand_plate` die Platte am Greifer. Der Schnelltest der
+  Kalibrierung fährt dann nicht. „Auswerfen“ von Hand bucht den Greifer als „unknown“.
+- „Ablegen“ von Hand sperrt das Zielfach (`hand_store`), wenn ein Druck am Greifer hängen kann oder
+  einer im Drucker liegt, der kein gebuchter Direktdruck ist (`bed_print.direct`). Nennt der Befehl
+  dann kein Fach, fährt der Arm nicht. `bed_job_id` im Zustand sagt auch nach einem Neustart, wessen
+  Druck im Drucker liegt. Buchungen am Bett nimmt nur `restore_bed` zurück.
+- Der Tag- und Nachtplan (`dayNightPlan.js`, `dayNightCompute.js`) ist nur ein Vorschlag. Er rechnet
+  mit der Vorhersage des Servers (`forecast.py`); sortiert wird erst auf Knopfdruck.
+- `rack_overrides` in der Regal-Datei (Bauart und Inhalt je Regal) kennen Versionen bis 1.1.102 nicht:
+  Wer eine gemischte Anlage zurückstuft, muss vorher auf eine Bauart umstellen.
 
 ## Regeln im Code
 
@@ -289,6 +327,12 @@ oder Zusagen bricht**, nicht die Menge an Code:
 | `test_geometry_revision.py` | Geometrie nur auf den gelesenen Stand speichern (If-Match, 409/428), Positionsfeld ohne Zahl 422 |
 | `test_device_ids.py`     | Gelöschtes Gerät hinterlässt nichts, IDs werden nie wiederverwendet, Backup ordnet Drucker-Positionen neu zu |
 | `test_rack_config_guard.py` | Regal-Eingaben löschen keine belegten Fächer, kein Magazin-Fach als Ablage, Sollzahl setzt den Bestand nicht zurück |
+| `test_regal_golden.py` / `test_regal_gemischt.py` | Einheitliche Anlagen rechnen genau wie vor der Mischung; gemischt gelten Bauart, Abstand und Inhalt je Regal |
+| `test_farm_gemischt.py`  | Ganzer Farm-Zyklus mit Original- und Kompakt-Regal, Umbau nur bei ruhender Farm |
+| `test_abnahme_gemischt.py` | Unabhängige Abnahme: Vorhersage gegen zufällige Anlagen und die echte Farm, Umbau, Unsinn als Eingabe |
+| `test_nightly.py` / `test_maintenance.py` | Sicherung einmal am Tag, Zurückholen, Bericht; Zähler überstehen Neustart und Backup |
+| `test_farm_foto_wartung.py` | Foto bei jedem Fehler, Wartungszähler zählt nur echte Fahrten |
+| `test_forecast.py`       | Vorhersage nennt dasselbe Fach und dieselbe Plattenquelle, die die Farm danach wählt |
 | `test_echtes_fach.py`    | Höhe nie geraten, nur echte Fächer (nie „1-0“, nie Magazin), keine geratene Plattenquelle, eindeutige Job-IDs |
 | `test_broken_files.py`   | Kaputte Datendatei: nichts wird überschrieben, Start verweigert, Meldung und bewusstes Zurücksetzen |
 | `test_parallel_gruppe.py` | ∥-Gruppen in Reihenfolge mit Abbruch, Hänger nie optional, ⏱ nur für Ungefährliches (gleiche Regel wie der Editor), Startprüfung der Sequenz |
@@ -323,6 +367,9 @@ oder Zusagen bricht**, nicht die Menge an Code:
   Fehlerfall, den er verhindert. Ein Test ohne Schadensbild ist meist überflüssig.
 
 ### Frontend
+
+`a11yNames.test.js` verlangt für jedes Feld und jede Taste einen Namen (Text, `<label>` oder
+`aria-label`). Trefferflächen kommen aus `.hit` und `.btn-icon`, Schrift ist mindestens 11 px groß.
 
 Vitest liegt in `frontend/` (`npm test` = `vitest run`, `npm run test:watch`).
 Getestet werden vor allem die Rechenteile (`src/services/…`), nicht das Markup.
