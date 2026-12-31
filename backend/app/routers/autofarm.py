@@ -1821,6 +1821,8 @@ _arm_waiting: list = []                # wer wartet (Reihenfolge = Warteschlange
 
 # Läuft gerade eine Arm-Fahrt der Arm-Kette einer ∥-Gruppe? Nur _run_group setzt das.
 _arm_drive: contextvars.ContextVar = contextvars.ContextVar("arm_drive", default=None)
+# Läuft dieser Schritt in einer ∥-Gruppe neben Arm-Schritten?
+_beside_arm: contextvars.ContextVar = contextvars.ContextVar("beside_arm", default=False)
 
 
 class arm_access:
@@ -3860,6 +3862,7 @@ async def _prep_steps(steps: list, slot: str, device: Device) -> bool:
         val = _subst(step.get("value"), rack_num, slot_num, stack_rack, stack_slot)
 
         async def one():
+            nonlocal complete
             t = step.get("type", "")
             _farm["_prep_moves"] = t != "delay"
             if t == "macro":
@@ -5710,6 +5713,12 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
         # gcode_line executes immediately; since it gives no gcode_state feedback we
         # can't poll FINISH, so we wait a short computed settle instead.
         await _bed_move_gate(step, job, device, "Bett-Fahrt")
+        # Läuft die Bettfahrt neben dem Arm, kann er die Farm inzwischen angehalten haben.
+        while _beside_arm.get() and _farm["paused"]:
+            await _sleep_while_paused()
+            if _farm["stopping"]:
+                raise RuntimeError("Gestoppt")
+            await _bed_move_gate(step, job, device, "Bett-Fahrt")    # in der Pause kann sich alles geändert haben
         z    = int(step.get("z", 200) or 200)
         feed = int(step.get("feed", 3000) or 3000)
         loop = asyncio.get_running_loop()
@@ -6147,8 +6156,10 @@ async def _run_group(group: list, job: dict, device: Device, use_ams: bool, poll
             await _run_step_checked(s, job, device, use_ams, poll_sec, min_min, prep_steps, fail_steps)
 
     arm_task = asyncio.ensure_future(arm_chain()) if arm else None
+    beside = _beside_arm.set(bool(arm))        # gilt für die hier gestarteten Aufgaben
     names = {asyncio.ensure_future(_run_step_checked(s, job, device, use_ams, poll_sec, min_min,
                                                      prep_steps, fail_steps)): label(s) for s in rest}
+    _beside_arm.reset(beside)
     tasks = ([arm_task] if arm else []) + list(names)
     try:
         done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)

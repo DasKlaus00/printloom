@@ -344,7 +344,7 @@ async def _reset_accel_first(db: Session) -> None:
     except HTTPException:
         return
     before = _before_restore()
-    await _assert_arm_ours(_base(klipper), lenient=True)
+    await _assert_arm_ours(_base(klipper))       # bei unbekanntem Besitz nichts schicken
     try:
         await arm_accel.restore(f"{_base(klipper)}/printer/gcode/script")
     except arm_accel.NotRestored as e:

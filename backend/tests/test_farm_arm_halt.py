@@ -243,3 +243,63 @@ def test_send_script_nimmt_den_gelesenen_stand(hand, monkeypatch):
         asyncio.run(control._send_script(db, FAHRT, "grab", read_at=stand))
     assert e.value.detail == control.ARM_MOVED
     assert len(hand.fahrten()) == 1 and not af._farm.get("_hand_plate")
+
+
+# ── Zurücksetzen nur am eigenen Arm ─────────────────────────────────────────
+
+@pytest.mark.parametrize("fehler", [arm_owner.ArmRefused, arm_owner.ArmUnreachable])
+def test_nach_gescheiterter_fahrt_nichts_an_einen_fremden_arm(farm, monkeypatch, fehler):
+    async def require(base, **kw):
+        raise fehler("fremd")
+
+    monkeypatch.setattr(arm_owner, "require", require)
+    offen()
+    asyncio.run(arm_accel.restore_quietly(f"{farm.base}/printer/gcode/script"))
+    assert farm.fahrten() == [] and arm_accel.pending()
+
+
+def test_unbekannter_besitz_setzt_vor_der_handfahrt_nichts_zurueck(farm, monkeypatch):
+    async def require(base, **kw):
+        raise arm_owner.ArmUnreachable(arm_owner.NO_ANSWER)
+
+    monkeypatch.setattr(arm_owner, "require", require)
+    monkeypatch.setattr(af, "motion_owner", lambda **kw: None)
+    offen()
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(control._reset_accel_first(FakeDB(farm.server.server_port)))
+    assert e.value.status_code == 502
+    assert farm.fahrten() == [] and arm_accel.pending()
+
+
+# ── Bettfahrt neben dem Arm, Vorstart ───────────────────────────────────────
+
+def test_bettfahrt_wartet_eine_inzwischen_ausgeloeste_pause_ab(farm, monkeypatch):
+    gesendet = []
+
+    async def tor(*a, **kw):
+        if not gesendet and not af._farm.get("_einmal"):
+            af._farm["_einmal"] = af._farm["paused"] = True      # der Arm hält gerade an
+
+    async def fahrt(*a, **kw):
+        pass
+
+    monkeypatch.setattr(af, "_bed_move_gate", tor)
+    monkeypatch.setattr(af, "_do_macro", fahrt)
+    monkeypatch.setattr(af, "_assert_may_command_printer", lambda *a: None)
+    monkeypatch.setattr(af.printer_link, "send_gcode", lambda d, g: gesendet.append(g) or True)
+
+    async def lauf():
+        task = asyncio.create_task(af._run_group([G, {"type": "bambu_move", "z": 200}], JOB, None,
+                                                 False, 1, 0, [], []))
+        await asyncio.sleep(0.8)
+        assert gesendet == []
+        await _weiter()
+        await _bis(lambda: gesendet)
+        task.cancel()
+    asyncio.run(lauf())
+    assert len(gesendet) == 1
+
+
+def test_unbekannte_op_im_vorstart_macht_ihn_unvollstaendig(farm):
+    steps = [{"type": "app_op", "value": "gibtsnicht"}]
+    assert asyncio.run(af._prep_steps(steps, "1-1", None)) is False

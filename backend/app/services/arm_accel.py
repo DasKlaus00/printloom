@@ -14,7 +14,7 @@ import uuid
 import httpx
 
 from app.paths import db_path
-from app.services import storage
+from app.services import arm_owner, storage
 
 logger = logging.getLogger(__name__)
 
@@ -163,8 +163,12 @@ def drop_after_restart(snapshot: bytes) -> None:
 
 
 async def restore_quietly(url: str) -> None:
-    """Nach einer gescheiterten Fahrt gleich versuchen; der Merker bleibt sonst stehen."""
+    """Nach einer gescheiterten Fahrt gleich versuchen; der Merker bleibt sonst stehen. Einem
+    fremden Arm oder bei unbekanntem Besitz wird nichts geschickt."""
+    if not pending():
+        return
     try:
+        await arm_owner.require(url.rsplit("/printer/gcode/script", 1)[0])
         await restore(url)
-    except NotRestored:
+    except (NotRestored, arm_owner.ArmRefused):
         logger.warning("Acceleration stays noted, restoring before the next move")

@@ -850,3 +850,21 @@ def test_defekte_schrittdauer_bricht_nichts(feld, wert):
         assert json.loads(Path(step_times.PATH).read_text("utf-8"))["last"]["steps"] == []
     finally:
         Path(step_times.PATH).unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize("vorn", [1, 2])
+@pytest.mark.parametrize("rack", [1, 2])
+@pytest.mark.parametrize("y", [0.0, 100.0, 340.0])
+def test_querfahrt_bei_gemischten_regalen_stoesst_nirgends_an(vorn, rack, y):
+    """Die Querfahrt liegt vor JEDEM Regal. Anfahren zieht dafür nie nach vorn, Holen in einem
+    Zug endet vor dem vordersten Regal und damit nie weiter vorn als vor dem Zielfach allein."""
+    g = _gemischt(fetch=True)
+    g["rack_geo"][str(vorn)]["y_engage"] = 200
+    g["rack_geo"][str(3 - vorn)]["y_engage"] = 330
+    clear = m._magnet_y(g)[1]
+    frei = min(m.slot_position(g, r, 1)[1] - clear for r in m.real_racks(g))
+    assert frei == 200 - clear
+    anfahrt = m.build_op(g, "approach", rack=rack, slot=2, check=False, empty_y=y).split("\n")
+    assert moves(anfahrt)[0] == f"G1 Y{m._n(min(y, frei))} F3000"
+    holen = m.build_op(g, "grab", rack=rack, slot=2, check=False, empty_arm={**ARM, "y": y}).split("\n")
+    assert next(ln for ln in moves(holen) if " Z" in ln).split()[2] == f"Y{m._n(frei)}"
