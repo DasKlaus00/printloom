@@ -364,7 +364,7 @@ def test_offener_neustart_verhindert_das_parken_nicht(lage, monkeypatch):
             af._farm.update(_restart_job=True, stopping=True)
             raise RuntimeError("Gestoppt")
 
-    async def makro(script, _recover=True):
+    async def makro(script, _recover=True, **kw):
         af._check_restart()
         lage["sent"].append((script, _recover))
     monkeypatch.setattr(af, "_do_macro", makro)

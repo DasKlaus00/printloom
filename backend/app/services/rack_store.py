@@ -20,6 +20,7 @@ import os
 import threading
 import time
 from contextlib import contextmanager
+from typing import Optional
 
 from app.paths import db_path
 from app.services import rack_logic, storage
@@ -122,14 +123,21 @@ def release_expired(data: dict) -> None:
             _finish_taken(data, key)
 
 
-def settle(data: dict, key: str) -> None:
-    """Jemand bucht dieses Fach neu: Die Entnahme gilt ab sofort, kein Rückgängig mehr."""
+def settle(data: dict, key: str) -> Optional[str]:
+    """Jemand bucht dieses Fach neu: Die Entnahme gilt ab sofort, kein Rückgängig mehr.
+    → Kennung der Frist. Sie endet erst nach dem Speichern (`end_hold`): Scheitert das, steht die
+    Vormerkung noch in der Datei und bliebe ohne Frist kein Rückgängig mehr übrig."""
     slot = (data.get("slots") or {}).get(key)
     if isinstance(slot, dict) and TAKEN in slot:
         mark = slot[TAKEN]
         _finish_taken(data, key)
         if isinstance(mark, dict):
-            HOLDS.pop(mark.get("token"), None)
+            return mark.get("token")
+    return None
+
+
+def end_hold(token: Optional[str]) -> None:
+    HOLDS.pop(token, None)
 
 
 def settled_copy(data: dict, key: str) -> dict:
@@ -784,7 +792,7 @@ def update_slot(slot: str, status: str, file_name: str = None,
         s = data["slots"].get(str(slot))
         if s is None:
             return False
-        settle(data, str(slot))
+        token = settle(data, str(slot))
         s["status"] = status
         if file_name is not None:
             s["file_name"] = file_name
@@ -794,4 +802,5 @@ def update_slot(slot: str, status: str, file_name: str = None,
             s.update(object_height_mm=None, file_id=None, file_name=None)
         if empty_plate is not None:
             s["empty_plate"] = bool(empty_plate)
+    end_hold(token)
     return True
