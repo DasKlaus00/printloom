@@ -1,0 +1,245 @@
+"""Vor der Fahrt aufgehalten (Beschleunigung nicht zurückgesetzt, Arm anderweitig belegt):
+Gesendet wurde nichts, also darf daraus weder ein Fehlschlag noch ein Erfolg werden."""
+import asyncio
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+
+from fastapi import HTTPException  # noqa: E402
+
+from app.routers import autofarm as af  # noqa: E402
+from app.routers import control  # noqa: E402
+from app.services import arm_accel, arm_owner, farm_help  # noqa: E402
+from app.services import ottoeject_motion as motion  # noqa: E402
+from test_arm_owner import FAHRT, G, FakeDB, _bis, _schritt, _weiter, farm, mr  # noqa: E402,F401
+
+JOB = {"id": 1, "slot": "1-2"}
+
+
+@pytest.fixture(autouse=True)
+def merker(monkeypatch):
+    Path(arm_accel.PATH).unlink(missing_ok=True)
+    monkeypatch.setattr(af, "ACCEL_STILL_PAUSE_S", 0, raising=False)
+    yield
+    Path(arm_accel.PATH).unlink(missing_ok=True)
+
+
+def kaputt():
+    Path(arm_accel.PATH).write_text("{kaputt", "utf-8")
+
+
+def offen():
+    arm_accel.prepare("SET_VELOCITY_LIMIT ACCEL=400 ; printloom-accel old=100")
+
+
+def scheitert(monkeypatch, fehler, mal=10_000, dabei=None):
+    rest, rufe = [mal], []
+
+    async def restore(url):
+        rufe.append(url)
+        if dabei:
+            dabei()
+        if rest[0]:
+            rest[0] -= 1
+            raise fehler()
+        Path(arm_accel.PATH).unlink(missing_ok=True)
+
+    monkeypatch.setattr(arm_accel, "restore", restore)
+    offen()
+    return rufe
+
+
+async def _haelt(task):
+    await _bis(lambda: af._farm["paused"] or task.done())
+    assert not task.done(), task.exception() or "Schritt gilt als erledigt"
+
+
+@pytest.mark.parametrize("fehler,cls,text", [
+    (arm_accel.NotRestored, "arm_accel", arm_accel.NOT_RESTORED),
+    (arm_accel.BrokenNote, "arm_accel_broken", arm_accel.BROKEN_NOTE),
+    (arm_accel.StillMoving, "arm_busy", arm_accel.STILL_MOVING),
+])
+def test_optionales_tuer_oeffnen_gilt_nicht_als_erledigt(farm, monkeypatch, fehler, cls, text):
+    scheitert(monkeypatch, fehler)
+
+    async def lauf():
+        task = asyncio.create_task(_schritt(optional=True, label="Tür öffnen", **G))
+        await _haelt(task)
+        assert af._farm["error_class"] == cls and af._farm["error"] == text
+        assert "resume" in farm_help.help_for(cls, {"running": True, "paused": True})["actions"]
+        assert farm.fahrten() == []
+        Path(arm_accel.PATH).unlink()                     # behoben
+        await _weiter()
+        await asyncio.wait_for(task, 10)
+    asyncio.run(lauf())
+    assert len(farm.fahrten()) == 1
+
+
+def test_halt_vor_dem_homen_laesst_den_fertigen_druck_liegen(farm, monkeypatch):
+    async def leer(*a, **kw):
+        pass
+    for name in ("_saved_gate", "_require_plate", "_eject_room_gate"):
+        monkeypatch.setattr(af, name, leer)
+    monkeypatch.setattr(motion, "build_op", lambda *a, **kw: FAHRT)
+    af._farm.update(bed="printed", needs_home=True)
+    kaputt()
+
+    async def lauf():
+        task = asyncio.create_task(_schritt(type="app_op", value="eject"))
+        await _haelt(task)
+        assert farm.fahrten() == [] and af._farm["needs_home"] is True
+        assert af._farm["bed"] == "printed" and af._farm["arm"]["holding"] == "none"
+        assert "_moving_plate" not in af._farm
+        Path(arm_accel.PATH).unlink()
+        await _weiter()
+        await asyncio.wait_for(task, 10)
+    asyncio.run(lauf())
+    fahrten = farm.fahrten()
+    assert len(fahrten) == 2 and "OTTOEJECT_HOME" in fahrten[0] and "G1 X5" in fahrten[1]
+
+
+def test_einlagern_sperrt_das_fach_nicht(farm, monkeypatch):
+    gesperrt = []
+    monkeypatch.setattr(af, "_lock_store_slot", lambda *a, **kw: gesperrt.append(a))
+    af._farm["arm"] = {"holding": "printed", "from": "", "job_id": 1}
+    kaputt()
+
+    async def lauf():
+        af._mark_in_motion("store")
+        task = asyncio.create_task(af._redo(lambda: af._drive_step("store", FAHRT, JOB)))
+        await _haelt(task)
+        assert not gesperrt and af._farm["arm"]["holding"] == "printed" and "_storing" not in af._farm
+        # Der Ausweg aus dem Halt: Notaus, dann „Betrieb fortsetzen“.
+        await control.emergency_stop(FakeDB(farm.server.server_port))
+        with pytest.raises(RuntimeError, match="Gestoppt"):
+            await asyncio.wait_for(task, 10)
+
+        async def bestaetigt(klipper):
+            return True
+        monkeypatch.setattr(control, "_restarted_with_config", bestaetigt)
+        assert (await control.resume_operations(FakeDB(farm.server.server_port)))["success"]
+    asyncio.run(lauf())
+    assert farm.fahrten() == [] and not gesperrt and not arm_accel.pending()
+    assert af._farm["arm"]["holding"] == "printed"
+
+
+def test_arm_noch_unterwegs_wird_abgewartet(farm, monkeypatch):
+    rufe = scheitert(monkeypatch, arm_accel.StillMoving, mal=3)
+    asyncio.run(_schritt(**G))
+    assert len(rufe) == 4 and len(farm.fahrten()) == 1 and not af._farm["paused"]
+
+
+def test_arm_noch_unterwegs_wird_begrenzt_abgewartet(farm, monkeypatch):
+    rufe = scheitert(monkeypatch, arm_accel.StillMoving)
+
+    async def lauf():
+        task = asyncio.create_task(_schritt(**G))
+        await _haelt(task)
+        assert len(rufe) == af.ACCEL_STILL_TRIES
+        task.cancel()
+    asyncio.run(lauf())
+
+
+@pytest.mark.parametrize("was", ["stopp", "notaus"])
+def test_beim_abwarten_gelten_stopp_und_notaus(farm, monkeypatch, was):
+    def dabei():
+        if was == "stopp":
+            af._farm["stopping"] = True
+        else:
+            control._estops += 1
+
+    rufe = scheitert(monkeypatch, arm_accel.StillMoving, dabei=dabei)
+    with pytest.raises(RuntimeError, match="Gestoppt"):
+        asyncio.run(_schritt(**G))
+    assert len(rufe) == 1 and farm.fahrten() == []
+
+
+def test_inzwischen_belegt_haelt_an(farm, monkeypatch):
+    def dabei():
+        af._hand_moves += 1
+
+    scheitert(monkeypatch, arm_accel.NotRestored, mal=0, dabei=dabei)
+
+    async def lauf():
+        task = asyncio.create_task(_schritt(optional=True, **G))
+        await _haelt(task)
+        assert af._farm["error_class"] == "arm_busy" and af._farm["error"] == af.ARM_TAKEN
+        assert farm.fahrten() == []
+        task.cancel()
+    asyncio.run(lauf())
+
+
+def test_ausserhalb_der_farm_ist_es_eine_ablehnung(farm, monkeypatch):
+    af._farm["running"] = False
+    scheitert(monkeypatch, arm_accel.NotRestored)
+    with pytest.raises(arm_owner.ArmRefused) as e:
+        asyncio.run(af._do_macro(FAHRT))
+    assert e.value.status == 502 and str(e.value) == arm_accel.NOT_RESTORED
+
+
+# ── Handfahrt mit verrechneter Lage ─────────────────────────────────────────
+
+def _zweites_fenster(monkeypatch):
+    """Nach allen Prüfungen, während der Frage nach dem Arm-Besitz: eine zweite Handfahrt."""
+    echt = arm_owner.require
+
+    async def require(base, **kw):
+        await echt(base, **kw)
+        if kw.get("claim"):
+            af.hand_move()
+
+    monkeypatch.setattr(arm_owner, "require", require)
+
+
+@pytest.fixture
+def hand(farm, monkeypatch):
+    af._farm["running"] = False
+    monkeypatch.setitem(af._farm, "_hand_plate", False)
+    monkeypatch.setattr(af, "_persist_state", lambda: True)
+    monkeypatch.setattr(control.start_checks, "grab_problem", lambda *a, **k: None)
+    monkeypatch.setattr(control, "_load_geometry", lambda: motion.merge_defaults({"gripper": "magnet"}))
+
+    async def lage(*a):
+        return {"x": 293.0, "y": 100.0, "accel": None}
+    monkeypatch.setattr(af, "_empty_arm", lage)
+
+    async def tief(*a):               # der Arm steckt im Fach: Auch ein Pfeil-Schritt kann berühren
+        return {"position": [10, 340, 10, 0], "homed_axes": "xyz"}
+    monkeypatch.setattr(control, "_toolhead", tief)
+    return farm
+
+
+def _op(mr):
+    return control.run_ottoeject_op({"op": "grab", "rack": 1, "slot": 2}, FakeDB(mr.server.server_port))
+
+
+def _jog(mr):
+    return control.jog_ottoeject({"axis": "x", "delta": 1}, FakeDB(mr.server.server_port))
+
+
+@pytest.mark.parametrize("weg", [_op, _jog])
+def test_zweite_handfahrt_nach_der_pruefung_sendet_und_bucht_nichts(hand, monkeypatch, weg):
+    _zweites_fenster(monkeypatch)
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(weg(hand))
+    assert e.value.status_code == 409 and e.value.detail == control.ARM_MOVED
+    assert hand.fahrten() == [] and not af._farm.get("_hand_plate")
+
+
+@pytest.mark.parametrize("weg", [_op, _jog])
+def test_ohne_zweite_handfahrt_wird_gesendet_und_gebucht(hand, weg):
+    asyncio.run(weg(hand))
+    assert len(hand.fahrten()) == 1 and af._farm["_hand_plate"] is True
+
+
+def test_send_script_nimmt_den_gelesenen_stand(hand, monkeypatch):
+    db = FakeDB(hand.server.server_port)
+    stand = af.hand_moves()
+    asyncio.run(control._send_script(db, FAHRT, read_at=stand))          # eigene Fahrt zählt mit
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(control._send_script(db, FAHRT, "grab", read_at=stand))
+    assert e.value.detail == control.ARM_MOVED
+    assert len(hand.fahrten()) == 1 and not af._farm.get("_hand_plate")

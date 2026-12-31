@@ -2950,4 +2950,9 @@ export default {
   "Der Merker zur erhöhten Beschleunigung des OTTOeject ist unlesbar. Keine Fahrt: Notaus auslösen und dann „Fortsetzen“, Klipper nimmt beim Neustart wieder den Wert aus seiner Konfiguration": "OTTOeject 加速度提高的记录无法读取。不会移动：请触发急停，然后点“继续”，Klipper 重启时会恢复其配置中的数值",
   "Der Arm fährt noch — gleich noch einmal. Die neue Fahrt wurde nicht gesendet": "机械臂仍在移动 — 请稍后重试。新的运动未发送",
   "Das genannte Fach räumen und im Regal auf leer stellen, dann fortsetzen. Oder den Druck herausnehmen und bestätigen.": "请清空所示格位并在货架中将其设为空，然后继续。或者取出打印件并确认。",
+  "OTTOeject ist belegt": "OTTOeject 正忙",
+  "Warten, bis der Arm steht und nichts anderes ihn bewegt, dann fortsetzen.": "请等到机械臂停止且没有其他操作在移动它，然后继续。",
+  "Beschleunigung des OTTOeject noch erhöht": "OTTOeject 加速度仍处于调高状态",
+  "OTTOeject und Netzwerk prüfen, dann fortsetzen.": "请检查 OTTOeject 和网络，然后继续。",
+  "Notaus auslösen, dann „Betrieb fortsetzen“ und die Farm neu starten.": "请触发急停，然后点击“恢复运行”并重新启动农场。",
 }

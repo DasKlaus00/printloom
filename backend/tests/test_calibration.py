@@ -446,7 +446,7 @@ def anlage(tmp_path, monkeypatch):
         return {"toolhead": {"position": st["pos"], "homed_axes": st["homed"]},
                 "idle_timeout": {"state": st["state"]}}
 
-    async def send(_db, script, _kind=None, *_rest):
+    async def send(_db, script, _kind=None, *_rest, **_kw):
         st["sent"].append(script)
         return script, False
 
@@ -560,7 +560,7 @@ def moonraker(monkeypatch):
     class Arm:
         ip_address, port, is_active = "arm.invalid", 7125, True
 
-    async def feuer(url, script):
+    async def feuer(url, script, expect=None, book=None):
         return False
     monkeypatch.setattr(control, "_klipper", lambda db, **kw: Arm())
     monkeypatch.setattr(control, "_fire_moonraker_script", feuer)
@@ -607,7 +607,7 @@ async def test_ablegen_in_schritten_gilt_erst_nach_dem_letzten(anlage, monkeypat
     ids, gesperrt = ["carry", "drop", "leave"], []
     monkeypatch.setattr(cal, "step_script", lambda *a, **k: ("G1 Y10", {"id": ids[a[4]], "y": 10}))
 
-    async def senden(db, script, kind=None, slot=None, stores=False, touches=False):
+    async def senden(db, script, kind=None, slot=None, stores=False, touches=False, **_kw):
         if stores:
             gesperrt.append([slot])
         kinds.append(kind)

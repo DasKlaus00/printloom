@@ -2056,6 +2056,15 @@ class _ArmHeld(BaseException):
         self.cls = cls
 
 
+class _ArmBlocked(arm_owner.ArmRefused):
+    """Vor dem Senden aufgehalten, ohne dass der Arm einem anderen gehört (Beschleunigung,
+    anderweitig belegt). Als Ablehnung behandelt: kein Fehlschlag, nichts „erledigt“."""
+
+    def __init__(self, reason: str, cls: str, status: int = 409):
+        super().__init__(reason)
+        self.cls, self.status = cls, status
+
+
 def _farm_drives() -> bool:
     return bool(_farm.get("running")) and not _farm.get("_returning")
 
@@ -2068,7 +2077,8 @@ def _arm_refusal(e: Exception) -> BaseException:
         return e
     if _farm["stopping"]:
         return arm_owner.ArmRefused("Gestoppt")
-    cls = ("arm_unreachable" if isinstance(e, arm_owner.ArmUnreachable) else
+    cls = (e.cls if isinstance(e, _ArmBlocked) else
+           "arm_unreachable" if isinstance(e, arm_owner.ArmUnreachable) else
            "arm_unchecked" if isinstance(e, arm_owner.ArmUnchecked) else "arm_foreign")
     return _ArmHeld(str(e), cls)
 
@@ -2139,8 +2149,36 @@ def _recheck_before_send(name: str, owner: Optional[str], moves: int) -> None:
         db.close()
     # Ohne die Farm selbst und ohne die Arm-Sperre: Beide hält der Aufrufer.
     if motion_owner(ignore_farm=True) not in (None, owner) or hand_moves() != moves:
-        raise RuntimeError(ARM_TAKEN)
+        raise _ArmBlocked(ARM_TAKEN, "arm_busy")
     _check_restart()
+
+
+# Eine noch laufende Fahrt ist nach Sekunden bis einer Minute durch: so lange warten, dann halten.
+ACCEL_STILL_TRIES, ACCEL_STILL_PAUSE_S = 12, 2.0
+
+
+async def _restore_accel(url: str, estops: int, was_stopping: bool) -> None:
+    """Die liegengebliebene Beschleunigung vor einer Fahrt der Farm zurücksetzen. Gelingt das
+    nicht, ist nichts gefahren: _ArmBlocked."""
+    from app.routers import control as _control
+    for left in range(ACCEL_STILL_TRIES - 1, -1, -1):
+        try:
+            return await arm_accel.restore(url)
+        except arm_accel.StillMoving as e:
+            if not left:
+                raise _ArmBlocked(str(e), "arm_busy") from e
+        except arm_accel.BrokenNote as e:
+            raise _ArmBlocked(str(e), "arm_accel_broken", 502) from e
+        except arm_accel.NotRestored as e:
+            raise _ArmBlocked(str(e), "arm_accel", 502) from e
+        await asyncio.sleep(ACCEL_STILL_PAUSE_S)
+        if _control.estop_count() != estops or _notaus_silent() or (
+                _farm.get("running") and _farm.get("stopping") and not was_stopping):
+            raise arm_owner.ArmRefused("Gestoppt")
+        _check_restart()
+        # Während des Wartens kann der Arm den Besitzer gewechselt haben.
+        await arm_owner.require(url.rsplit("/printer/gcode/script", 1)[0], claim=True, moves=True,
+                                farm_running=bool(_farm.get("running")))
 
 
 def _stop_on_emergency(name: str, db) -> None:
@@ -2255,7 +2293,7 @@ async def _do_macro(name: str, _recover: bool = True, _home: bool = True,
             waited = arm_accel.pending()
             if waited:
                 owner, moves = motion_owner(ignore_farm=True), hand_moves()
-                await arm_accel.restore(url)
+                await _restore_accel(url, estops, was_stopping)
                 await still_ours()
             try:
                 async with httpx.AsyncClient(timeout=limit) as client:

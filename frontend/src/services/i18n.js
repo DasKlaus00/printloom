@@ -3313,6 +3313,11 @@ const EN_STRINGS = {
   "Der Merker zur erhöhten Beschleunigung des OTTOeject ist unlesbar. Keine Fahrt: Notaus auslösen und dann „Fortsetzen“, Klipper nimmt beim Neustart wieder den Wert aus seiner Konfiguration": "The note about the raised OTTOeject acceleration is unreadable. No move: trigger the emergency stop and then \"Resume\"; on restart Klipper takes the value from its configuration again",
   "Der Arm fährt noch — gleich noch einmal. Die neue Fahrt wurde nicht gesendet": "The arm is still moving — try again in a moment. The new move was not sent",
   "Das genannte Fach räumen und im Regal auf leer stellen, dann fortsetzen. Oder den Druck herausnehmen und bestätigen.": "Clear the slot named here and set it to empty in the rack, then resume. Or take the print out and confirm.",
+  "OTTOeject ist belegt": "OTTOeject is busy",
+  "Warten, bis der Arm steht und nichts anderes ihn bewegt, dann fortsetzen.": "Wait until the arm has stopped and nothing else is moving it, then resume.",
+  "Beschleunigung des OTTOeject noch erhöht": "OTTOeject acceleration still raised",
+  "OTTOeject und Netzwerk prüfen, dann fortsetzen.": "Check the OTTOeject and the network, then resume.",
+  "Notaus auslösen, dann „Betrieb fortsetzen“ und die Farm neu starten.": "Press the emergency stop, then \"Resume operation\" and start the farm again.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

@@ -2950,4 +2950,9 @@ export default {
   "Der Merker zur erhöhten Beschleunigung des OTTOeject ist unlesbar. Keine Fahrt: Notaus auslösen und dann „Fortsetzen“, Klipper nimmt beim Neustart wieder den Wert aus seiner Konfiguration": "De notitie over de verhoogde versnelling van de OTTOeject is onleesbaar. Geen beweging: activeer de noodstop en daarna „Hervatten”; bij de herstart neemt Klipper weer de waarde uit zijn configuratie",
   "Der Arm fährt noch — gleich noch einmal. Die neue Fahrt wurde nicht gesendet": "De arm beweegt nog — probeer het zo meteen opnieuw. De nieuwe beweging is niet verzonden",
   "Das genannte Fach räumen und im Regal auf leer stellen, dann fortsetzen. Oder den Druck herausnehmen und bestätigen.": "Maak het genoemde vak leeg en zet het in het rek op leeg, hervat dan. Of haal de print eruit en bevestig.",
+  "OTTOeject ist belegt": "OTTOeject is bezet",
+  "Warten, bis der Arm steht und nichts anderes ihn bewegt, dann fortsetzen.": "Wacht tot de arm stilstaat en niets anders hem beweegt, en ga dan verder.",
+  "Beschleunigung des OTTOeject noch erhöht": "Versnelling van de OTTOeject nog verhoogd",
+  "OTTOeject und Netzwerk prüfen, dann fortsetzen.": "Controleer de OTTOeject en het netwerk en ga dan verder.",
+  "Notaus auslösen, dann „Betrieb fortsetzen“ und die Farm neu starten.": "Activeer de noodstop, daarna „Bedrijf hervatten” en start de farm opnieuw.",
 }
