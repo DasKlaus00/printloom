@@ -774,3 +774,13 @@ def test_abgebrochene_anfrage_behauptet_nichts(welt):
     assert arm()[0] == "unknown" and af._farm["needs_home"] is True
     assert dry.status()["state"] == "failed" and fach("3-3")["empty_plate"] is True
 
+
+
+def test_stopp_vor_dem_senden_ist_kein_fremder_arm(welt):
+    async def waehrend():
+        raise dry_run.arm_owner.ArmRefused("Gestoppt")
+    start()
+    weiter(1)
+    weiter(2)
+    welt.waehrend = waehrend
+    assert codes(abgelehnt(lambda: weiter(3))) == ["emergency_stop"]
