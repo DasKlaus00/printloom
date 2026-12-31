@@ -279,8 +279,11 @@ async def _check(run: Optional[dry.Run], device_id: Optional[int]) -> tuple:
         reasons.append(reason("no_target", "Kein freies Fach für die Platte"))
     if target:
         rack, fach = target.split("-")
-        if start_checks.store_problem(geom, data, "store", rack, fach):
+        text = start_checks.store_problem(geom, data, "store", rack, fach)
+        if text == start_checks.STORE_LIFT.format(rack):
             reasons.append(reason("rack_not_ready", start_checks.STORE_LIFT, [int(rack)]))
+        elif text:
+            reasons.append(reason("rack_not_ready", text))
     if run and (source, target) != (run.source, run.target):
         reasons.append(reason("plan_changed", "Der Regal-Bestand oder die Positionen haben sich "
                                               "geändert — Trockenlauf beenden und neu starten"))
