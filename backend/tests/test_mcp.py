@@ -871,7 +871,8 @@ def test_handfahrt_aus_zweitem_tab_waehrend_home_bleibt_bekannt(db, monkeypatch,
                 assert (await home()).success
                 assert autofarm._farm["hand_moved"] is False
             return httpx.Response(200, json={"result": {"status": {"toolhead": {
-                "position": [100.0, 100.0, 100.0, 0.0], "homed_axes": "xyz"}}}})
+                "position": [100.0, 100.0, 100.0, 0.0], "homed_axes": "xyz"},
+                    "idle_timeout": {"state": "Ready"}}}})
 
         async def post(self, url, json=None):
             gesendet.append(json["script"])

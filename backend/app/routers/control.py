@@ -258,6 +258,29 @@ async def _toolhead(klipper: Device) -> dict:
     return (await _arm_objects(klipper, "toolhead")).get("toolhead") or {}
 
 
+ARM_STILL_MOVING = "Der Arm fährt noch. Kurz warten, bis er steht."
+# Klipper meldet nach einer Fahrt noch rund eine halbe Sekunde „Printing“: beim schnellen Tippen
+# kurz nachfragen statt abzulehnen.
+REST_TRIES, REST_PAUSE_S = 6, 0.3
+
+
+class _ArmMoving(Exception):
+    """Der Arm steht nicht, oder Klipper sagt nichts dazu."""
+
+
+async def _toolhead_at_rest(klipper: Device) -> dict:
+    """`toolhead`, aber nur im Stillstand. Mitten in einer Fahrt gelesen wäre das Ziel eines
+    kleinen Schritts eine Stelle, an der der Arm nach der Fahrt längst nicht mehr ist."""
+    for left in range(REST_TRIES - 1, -1, -1):
+        objects = await _arm_objects(klipper, "toolhead&idle_timeout")
+        state = (objects.get("idle_timeout") or {}).get("state")
+        if state and state != "Printing":
+            return objects.get("toolhead") or {}
+        if left:
+            await asyncio.sleep(REST_PAUSE_S)
+    raise _ArmMoving()
+
+
 # Moonraker's /printer/gcode/script blocks until the G-code has FULLY executed. For a
 # manual trigger/test that is fragile: a real grab/eject/place move runs 20-60 s — longer
 # than any sane HTTP timeout, and longer than a reverse proxy (or the vite dev proxy) in
@@ -1226,7 +1249,9 @@ async def jog_ottoeject(request: dict, db: Session = Depends(get_db)):
     # Ist-Position lesen — ohne sie wüssten wir das Ziel nicht und könnten es nicht prüfen.
     read_at = autofarm.hand_moves()
     try:
-        th = await _toolhead(klipper)
+        th = await _toolhead_at_rest(klipper)
+    except _ArmMoving:
+        raise HTTPException(409, ARM_STILL_MOVING)
     except HTTPException as e:
         raise HTTPException(502, f"Position nicht lesbar: {e.detail}")
     pos = th.get("position") or []

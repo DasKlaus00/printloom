@@ -209,6 +209,7 @@ def hand(farm, monkeypatch):
     async def tief(*a):               # der Arm steckt im Fach: Auch ein Pfeil-Schritt kann berühren
         return {"position": [10, 340, 10, 0], "homed_axes": "xyz"}
     monkeypatch.setattr(control, "_toolhead", tief)
+    monkeypatch.setattr(control, "_toolhead_at_rest", tief)
     return farm
 
 
@@ -303,3 +304,38 @@ def test_bettfahrt_wartet_eine_inzwischen_ausgeloeste_pause_ab(farm, monkeypatch
 def test_unbekannte_op_im_vorstart_macht_ihn_unvollstaendig(farm):
     steps = [{"type": "app_op", "value": "gibtsnicht"}]
     assert asyncio.run(af._prep_steps(steps, "1-1", None)) is False
+
+
+@pytest.mark.parametrize("wann", ["beim Warten", "nach dem Zurücksetzen"])
+def test_pause_waehrend_des_wartens_haelt_die_fahrt_auf(farm, monkeypatch, wann):
+    """Nach „Pause“ steht vielleicht jemand am Arm: Er darf nicht losfahren, sobald Klipper ruht."""
+    gedrueckt = []
+
+    def dabei():
+        if not gedrueckt:
+            gedrueckt.append(1)
+            af._farm["paused"] = True
+    scheitert(monkeypatch, arm_accel.StillMoving, mal=1 if wann == "beim Warten" else 0, dabei=dabei)
+
+    async def lauf():
+        task = asyncio.create_task(_schritt(**G))
+        await _bis(lambda: af._farm.get("error_class") == "arm_busy" or task.done())
+        assert not task.done() and af._farm["paused"] and farm.fahrten() == []
+        await _weiter()
+        await asyncio.wait_for(task, 10)
+    asyncio.run(lauf())
+    assert len(farm.fahrten()) == 1
+
+
+def test_abgenommener_druck_waehrend_der_referenzfahrt_bleibt_von_hand(farm, monkeypatch):
+    af._farm.update(needs_home=True)
+    echt = af._do_macro
+
+    async def fahrt(name, *a, **kw):
+        if "OTTOEJECT_HOME" in name:
+            raise af._TakenByHand("Druck von Hand vom Greifer genommen — nicht eingelagert")
+        return await echt(name, *a, **kw)
+    monkeypatch.setattr(af, "_do_macro", fahrt)
+    with pytest.raises(af._TakenByHand):
+        asyncio.run(echt(FAHRT))
+    assert af._farm["needs_home"] is True and farm.fahrten() == []

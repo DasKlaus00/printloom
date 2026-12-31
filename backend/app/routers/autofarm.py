@@ -2191,6 +2191,13 @@ def _recheck_before_send(name: str, owner: Optional[str], moves: int) -> None:
 ACCEL_STILL_TRIES, ACCEL_STILL_PAUSE_S = 12, 2.0
 
 
+def _refuse_paused() -> None:
+    """Während des Wartens auf „Pause“ gedrückt: Dann steht vielleicht jemand am Arm. Nichts
+    senden; der Schritt läuft nach dem Fortsetzen neu."""
+    if _farm_drives() and _farm.get("paused"):
+        raise _ArmBlocked(arm_accel.STILL_MOVING, "arm_busy")
+
+
 async def _restore_accel(url: str, estops: int, after_stop: bool) -> None:
     """Die liegengebliebene Beschleunigung vor einer Fahrt der Farm zurücksetzen. Gelingt das
     nicht, ist nichts gefahren: _ArmBlocked."""
@@ -2210,6 +2217,7 @@ async def _restore_accel(url: str, estops: int, after_stop: bool) -> None:
                 _farm.get("running") and _farm.get("stopping") and not after_stop):
             raise arm_owner.ArmRefused("Gestoppt")
         _check_restart()
+        _refuse_paused()
         # Während des Wartens kann der Arm den Besitzer gewechselt haben.
         await arm_owner.require(url.rsplit("/printer/gcode/script", 1)[0], claim=True, moves=True,
                                 farm_running=bool(_farm.get("running")))
@@ -2274,7 +2282,7 @@ async def _do_macro(name: str, _recover: bool = True, _home: bool = True,
         _farm["needs_home"] = False
         try:
             await _do_macro("OTTOEJECT_HOME", _recover=False, _after_stop=_after_stop)
-        except (_ArmHeld, arm_owner.ArmRefused):
+        except (_ArmHeld, arm_owner.ArmRefused, _TakenByHand, _RestartJob):
             _farm["needs_home"] = True      # nichts gefahren
             raise
         except Exception as e:
@@ -2348,6 +2356,7 @@ async def _do_macro(name: str, _recover: bool = True, _home: bool = True,
                         raise arm_owner.ArmRefused("Gestoppt")
                     if waited:
                         _recheck_before_send(name, owner, moves)
+                        _refuse_paused()
                     _refuse_taken_store()
                     send, note = arm_accel.prepare(send)
                     r = await client.post(url, json={"script": send})
