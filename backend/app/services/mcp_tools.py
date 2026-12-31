@@ -376,9 +376,11 @@ async def _print_now(api: Api, a: dict) -> dict:
         await api.raw("POST", f"/printer/send/{farm['device_id']}/{a['file_id']}", params=params)
     except ToolError as e:
         from app.routers.autofarm import AI_PRINT_REFUSED
+        from app.services import arm_owner
         # Diese Sperren gelten nur der KI. Verschwiegen, schickte sie den Menschen auf
         # „Drucken“, während der Arm vielleicht noch im Drucker steht.
-        if mcp_access.allows(api.rights, "printer", "read") or str(e).startswith(AI_PRINT_REFUSED):
+        if mcp_access.allows(api.rights, "printer", "read") or str(e).startswith(
+                (AI_PRINT_REFUSED, arm_owner.FOREIGN, arm_owner.UNREADABLE, arm_owner.UNCHECKED, arm_owner.NO_ANSWER)):
             raise
         # Die Gründe nennen Druckerzustand und geladenes Filament.
         raise ToolError("The print was not started. The reason concerns the printer, which the user has "

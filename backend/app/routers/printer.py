@@ -546,18 +546,25 @@ async def _assert_printer_may_move(db: Session, device, allow_pause: bool = Fals
     keine Farm läuft (auch keine pausierte: dann kann der Arm im Bauraum stehen) und
     der Drucker laut FRISCHEM Status frei ist. Bis v1.1.43 reichte ein leerer oder
     alter Cache-Status, und ein G-code fürs Bett ging auch mitten in die Farm."""
-    from app.routers.control import assert_released
-    from app.services import printer_guard
+    from app.routers.control import NOTAUS_AKTIV, assert_released
+    from app.services import arm_owner, printer_guard
     assert_released(db)
     grund = _motion_reason(device, allow_pause)
     if grund:
         raise HTTPException(409, grund)
+    from app.routers import autofarm
+    await autofarm.assert_arm_not_foreign()      # vor dem Status: Ist der OTTOeject aus, dauert es Sekunden
     loop = asyncio.get_running_loop()
     state = await loop.run_in_executor(bambu_manager.executor, printer_guard.live_state, device)
     # Die Abfrage dauert Sekunden: Inzwischen kann etwas anderes losgefahren sein.
     grund = printer_guard.busy_reason(state, allow_pause=allow_pause) or _motion_reason(device, allow_pause)
     if grund:
         raise HTTPException(409, grund)
+    if autofarm._farm.get("arm_check"):
+        raise HTTPException(409, arm_owner.UNCHECKED)
+    if autofarm._notaus_aktiv():
+        raise HTTPException(409, NOTAUS_AKTIV)
+    mcp_access.check_acting()
 
 
 def _motion_reason(device, allow_pause: bool = False) -> Optional[str]:
@@ -1211,8 +1218,12 @@ async def moonraker_action(device_id: int, body: Optional[dict] = None, db: Sess
     device = _need_moonraker(device_id, db)
     action = str((body or {}).get("action") or "")
     if action == "resume":
-        from app.routers.control import assert_released
+        from app.routers.control import NOTAUS_AKTIV, assert_released
+        from app.routers import autofarm
         assert_released(db)
+        await autofarm.assert_arm_not_foreign()
+        if autofarm._notaus_aktiv():
+            raise HTTPException(409, NOTAUS_AKTIV)
     try:
         await moonraker_printer.print_action(device, action)
     except _MOON_ERRORS as e:

@@ -169,7 +169,8 @@ def test_endpunkte(monkeypatch, tmp_path):
     assert out["unsure"] == {"id": 1, "reason": "duration"}      # Datei 1 gibt es nicht
     assert open(rack_store.SLOTS_PATH, "rb").read() == before
     assert client.get("/api/autofarm/night-report").json()["pending"] == 2
-    assert client.get("/api/autofarm/night-report", params={"since": "gestern"}).status_code == 422
+    for since in ("gestern", "0001-01-01T00:00", "0001-01-01T00:00+14:00", "9999-12-31T23:59-14:00"):
+        assert client.get("/api/autofarm/night-report", params={"since": since}).status_code == 422, since
 
 
 def test_harmloser_halt_verdeckt_den_stillstand_nicht():

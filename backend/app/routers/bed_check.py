@@ -135,6 +135,7 @@ async def _assert_free(db: Session, device, ai: bool) -> None:
     await printer._assert_printer_may_move(db, device)
     await _assert_live(device)
     await autofarm._assert_arm_idle_for_start(strict=True)
+    await autofarm.assert_arm_not_foreign()
     # Auch eine Farm, die gerade einen anderen Drucker fährt: Der Arm ist dann unterwegs.
     grund = autofarm.motion_owner(include_paused=True)
     if grund:
@@ -153,6 +154,7 @@ async def _drive(device, steps: list, before: tuple) -> None:
     global _moving_until
     loop = asyncio.get_running_loop()
     for gcode, wait_s in steps:
+        await autofarm.assert_arm_not_foreign()
         _assert_still(device, before)
         logger.info("Bed check move: " + gcode.replace("\n", " | "))
         # 5 s für die Quittung: Auch ohne sie kann der Befehl angekommen sein.

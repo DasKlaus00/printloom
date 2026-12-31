@@ -1,6 +1,6 @@
 # Printloom — Roadmap
 
-**Stand: 26.12.2026 (v1.1.101)**
+**Stand: 31.12.2026 (v1.1.107)**
 
 ## Wo Printloom heute steht
 
@@ -68,11 +68,12 @@ Eine Nacht soll mit fertigen Teilen enden, nicht mit einer Pause um zwei Uhr.
    das OrcaSlicer-Plugin die Gramm im Slicer mit dem Rest im AMS (`spool_check`).
    Die Farm soll das vor jedem Job tun und alle wartenden Jobs zusammenzählen, die
    dieselbe Spule brauchen. `remain = -1` heißt „unbekannt“ und nicht „leer“.
-2. ⚡ **Bericht am Morgen.** Nach der Nacht kommt eine Push-Nachricht (Web-Push gibt es
-   schon): was fertig ist, was fehlgeschlagen ist, was zurückgestellt wurde und in welchem
-   Fach jedes Teil liegt. Die Daten dafür stehen schon in der Historie.
-3. ⚡ **Warnen, bevor das Regal voll ist**, und nicht erst stehen bleiben. Die Warnung
-   sagt auch, wie viele wartende Jobs noch passen.
+2. ⚡ **Morgenbericht als Push-Nachricht.** In Auto Farm gibt es ihn seit v1.1.107: was
+   über Nacht gedruckt wurde und wo es liegt. Es fehlt die Nachricht aufs Handy
+   (Web-Push gibt es schon).
+3. ⚡ **Vor dem vollen Regal warnen, auch per Push.** Die Vorschau in Auto Farm zeigt seit
+   v1.1.107, bis wann die Farm läuft und was dann fehlt. Sie meldet sich aber nicht von
+   selbst.
 
 ## 3 · Mehrere Drucker an einem Arm 🏗
 

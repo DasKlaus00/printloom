@@ -205,7 +205,9 @@ cors_domains:
 Do not forward Moonraker's port (7125) to the internet.
 
 If two Printloom installations reach the same OTTOeject, only one can move the arm (noted in
-Moonraker's database). The other one can watch until you choose **Take over the arm here**.
+Moonraker's database, together with the computer name so the other one can show who has it). The
+other one can watch until you choose **Take over the arm here**; until then it does not start
+prints or move the printer bed either.
 Both need a version with this lock. Do not copy `db/instance_id.json` to another installation.
 
 ### Cameras

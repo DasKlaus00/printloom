@@ -4,6 +4,31 @@
 
 export const CHANGELOG = [
   {
+    version: '1.1.107',
+    de: [
+      'Zwei Printloom an einem Arm: Nur eines darf fahren. Das andere zeigt, wer den Arm hat, und du kannst ihn bewusst übernehmen. Danach musst du Greifer, Druckbett und Regal ansehen und bestätigen; bis dahin sind auch Handfahrten, Direktdruck und Bettfahrten gesperrt. Das wirkt erst, wenn beide Printloom diese Version haben.',
+      'Kompakt-Regal: Beim Einlagern rechnet Printloom in Millimetern und berücksichtigt, wie hoch der Arm die Platte anhebt. Manche Drucke brauchen dadurch ein Fach mehr. Auch von Hand legt der Arm nicht mehr direkt über etwas ab, das im Fach darunter liegt.',
+      'Kompakt-Regal, freiwillig: Trag unter Regal → Einstellungen die Dicke des Greifers und die freie Höhe über Fach 1 ein. Dann legt die Farm Drucke auch zwischen und über vorhandene. Ohne die Maße bleibt diese Funktion aus. Ist kein Fach frei, nennt Printloom je Regal den Grund.',
+      '„Entnommen“: Halte die Taste am Fach kurz gedrückt, wenn du einen Druck herausnimmst. Zehn Sekunden lang kannst du das rückgängig machen. Danach zeigt Printloom, in welches Fach die nächste leere Platte gehört; eingetragen wird sie erst mit „Liegt drin“.',
+      'Auto Farm: „iPad“ als eigene Ansicht. „Zu tun“ sammelt, was gerade jemand erledigen muss. Eine Vorschau zeigt, bis wann die Farm läuft und was dann fehlt, und der Morgenbericht, was über Nacht gedruckt wurde und wo es liegt. Ist das Regal voll, schlägt Printloom vor, was du entnehmen oder vorziehen kannst.',
+      '„Greifen testen“ direkt am Fach, mit Zurücklegen. Rote Meldungen in der Kalibrierung nennen den falschen Wert und springen zur Stelle.',
+      'Schnellere Armfahrten (Kalibrierung, ganz unten) und Bett senken, während die Tür aufgeht (Konfiguration → Allgemein): einzeln schaltbar, ab Werk aus. Auto Farm zeigt, wie lange die Schritte eines Plattenwechsels dauern.',
+      'Fehler behoben: Nimmst du in der Pause den fertigen Druck vom Greifer und bestätigst das, fährt der Arm nicht mehr leer ins Regal. „Fach anfahren“ rechnete bei gemischten Regalen mit der falschen Bauart. Auf lange Bettfahrten wartete Printloom höchstens 30 Sekunden.',
+      'Alles ist in der Simulation geprüft, noch nicht an einer echten Anlage. Bleib beim ersten Lauf daneben, auch wenn du einen der neuen Schalter einschaltest.',
+    ],
+    en: [
+      'Two Printlooms on one arm: only one of them may move it. The other shows who has the arm, and you can deliberately take it over. After that you have to look at the gripper, print bed and rack and confirm; until then manual moves, direct prints and bed moves are locked too. This only works once both Printlooms run this version.',
+      'Compact rack: when storing a print, Printloom calculates in millimetres and takes into account how far the arm lifts the plate. Some prints therefore need one more slot. Manual moves no longer put a plate directly above something lying in the slot below either.',
+      'Compact rack, optional: under Rack → Settings, enter the thickness of the gripper and the free height above slot 1. The farm then also stores prints between and above existing ones. Without these measurements this feature stays off. If no slot is free, Printloom gives the reason for each rack.',
+      '“Removed”: briefly hold the button on the slot when you take out a print. You can undo it for ten seconds. Printloom then shows which slot the next empty plate belongs in; it is only entered once you confirm “It is in”.',
+      'Auto Farm: “iPad” as its own view. “To do” collects what somebody has to take care of right now. A preview shows how long the farm will run and what will be missing then, and the morning report shows what was printed overnight and where it is. If the rack is full, Printloom suggests what to take out or which job to move forward.',
+      'Test gripping directly on the slot, including putting the plate back. Red messages in the calibration name the wrong value and jump to it.',
+      'Faster arm moves (Calibration, at the very bottom) and lowering the bed while the door opens (Configuration → General): each can be switched separately and is off by default. Auto Farm shows how long the steps of a plate change take.',
+      'Fixed: if you take the finished print off the gripper during a pause and confirm it, the arm no longer drives to the rack empty. “Move to slot” used the wrong rack type with mixed racks. Printloom waited no more than 30 seconds for long bed moves.',
+      'Everything was checked in a simulation, not yet on a real machine. Stay next to it for the first run, and also when you turn on one of the new switches.',
+    ],
+  },
+  {
     version: '1.1.106',
     de: [
       'Kompakt-Regal: Im Setup-Assistenten wählst du beim Schritt „Regal“, wo du mit den leeren Platten beginnst: „Oben, ab Fach 1“ (wie bisher) oder „Unten, ab dem letzten Fach“. Bei „Unten“ trägt Printloom sie im letzten Regal von unten nach oben ein, bei 22 Fächern also 22, 21, 20 und so weiter. Geholt wird weiter immer die unterste.',

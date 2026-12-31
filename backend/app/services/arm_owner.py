@@ -63,6 +63,11 @@ class ArmUnreachable(ArmRefused):
     status = 502
 
 
+class ArmOffline(ArmUnreachable):
+    """Gar keine Verbindung: Der OTTOeject ist aus. Ein Fehler oder Zeitlimit zählt nicht dazu,
+    dann läuft er womöglich und gehört einem anderen."""
+
+
 class ArmUnchecked(ArmRefused):
     """Der Arm gehört wieder hierher, aber zuletzt fuhr ein anderer: erst nachsehen."""
 
@@ -124,7 +129,8 @@ async def _request(method: str, base: str, body: Optional[dict] = None) -> tuple
         if base not in _down:       # nur beim Wechsel melden, sonst läuft das Log voll
             _down.add(base)
             logger.warning(f"Moonraker database not reachable: {type(e).__name__}")
-        raise ArmUnreachable(NO_ANSWER) from e
+        offline = isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout))
+        raise (ArmOffline if offline else ArmUnreachable)(NO_ANSWER) from e
     if base in _down:
         _down.discard(base)
         logger.info("Moonraker database answers again")

@@ -920,9 +920,9 @@ async def emergency_state(db: Session = Depends(get_db)):
 async def get_arm_owner(db: Session = Depends(get_db)):
     """Steuert ein anderes Printloom den Arm? Liest nur."""
     klipper = db.query(Device).filter(Device.device_type == PrinterType.KLIPPER).first()
-    if not klipper:
-        return {"state": "none", "foreign": False}
     from app.routers import autofarm
+    if not klipper:         # Gerät gelöscht: Eine offene Bestätigung sperrt weiter und muss erreichbar bleiben
+        return {"state": "none", "foreign": False, "check": bool(autofarm._farm.get("arm_check"))}
     out = await arm_owner.status(_base(klipper))
     out["check"] = bool(autofarm._farm.get("arm_check")) or out["check"]
     return out

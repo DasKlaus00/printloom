@@ -31,9 +31,11 @@ def as_aware(ts) -> Optional[datetime]:
         return None
     try:
         d = datetime.fromisoformat(str(ts))
-    except ValueError:
+        d = d if d.tzinfo else d.astimezone()
+        d.astimezone(timezone.utc)      # am Rand des Kalenders nicht umrechenbar
+    except (ValueError, OverflowError, OSError):
         return None
-    return d if d.tzinfo else d.astimezone()
+    return d
 
 
 def as_aware_iso(ts):

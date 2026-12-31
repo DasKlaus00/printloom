@@ -1286,7 +1286,7 @@ def _refuse_ai(what: str, magazin: bool = True, bett_offen: bool = False) -> Non
     cls = help_["class"] if help_ else _farm.get("error_class")
     if magazin and cls == "magazine_empty" and _magazine_count() <= 0:
         raise HTTPException(409, f"{what} abgelehnt: " + (
-            _tight_top() or
+            # Ohne Fachnummer: Das Regal kann der Nutzer für die KI gesperrt haben.
             "Die übrigen leeren Platten liegen dicht über einem Druck oder belegten Fach, der Arm kommt nicht heran"
             if _rack_logic.compact_tight(_planned(_rack_data())) else "Es sind noch keine leeren Platten eingetragen"))
     if cls == "bed_unknown" and bett_offen and not _farm.get("running"):
@@ -2026,6 +2026,10 @@ async def arm_checked() -> None:
     if base:
         try:
             await arm_owner.confirm(base, bool(_farm.get("running")))
+        except arm_owner.ArmOffline:
+            # OTTOeject aus: Er fährt nicht, der Drucker soll aber nutzbar bleiben. Am Arm steht weiter,
+            # dass zuletzt ein anderer fuhr; ist er wieder da, wird vor der nächsten Fahrt neu gefragt.
+            logger.warning("Arm check confirmed locally only, Moonraker does not answer")
         except arm_owner.ArmRefused as e:
             raise HTTPException(e.status, str(e))
     _farm.pop("arm_check", None)
@@ -2118,6 +2122,28 @@ async def _arm_gate(moves: bool = False) -> None:
         raise _arm_refusal(e) from e
     except arm_owner.ArmRefused as e:
         raise _arm_refusal(e) from e
+
+
+async def assert_arm_not_foreign() -> None:
+    """Vor Druck, Bettfahrt und Filamentwechsel von Hand: Steuert ein anderes Printloom den Arm,
+    kann er im Drucker stehen, ohne dass es hier jemand weiß. Kommt keine Verbindung zustande
+    (OTTOeject ausgeschaltet), entscheidet ein Mensch wie bisher selbst, eine KI darf es nicht."""
+    if _farm.get("arm_check"):
+        raise HTTPException(409, arm_owner.UNCHECKED)
+    base = _arm_base()
+    if not base:         # kein OTTOeject; ist die Datenbank nicht lesbar, sperrt danach _notaus_aktiv
+        return
+    try:
+        await arm_owner.require(base)
+    except arm_owner.ArmOffline as e:
+        if mcp_access.is_acting():
+            raise HTTPException(e.status, str(e))
+    except arm_owner.ArmRefused as e:
+        if isinstance(e, arm_owner.ArmUnchecked):
+            need_arm_check()
+        raise HTTPException(e.status, str(e))
+    if _farm.get("arm_check"):              # während der Abfrage dazugekommen
+        raise HTTPException(409, arm_owner.UNCHECKED)
 
 
 # So lange liest die Farm im Leerlauf nach einem Ausfall nicht erneut.
@@ -2638,6 +2664,7 @@ async def _send_file_once(job: dict, device: Device, use_ams: bool, book_bed: bo
     height = await loop.run_in_executor(None, bed_check.file_height, file.file_path, file.file_type, job.get("plate"))
     await asyncio.sleep(5)
     # Kam während des Uploads Stopp oder Notaus, geht kein Druckstart mehr raus.
+    await _arm_gate()        # während Upload und Haltepausen kann ein anderes Printloom den Arm geholt haben
     _assert_may_command_printer("Druck starten")
     if book_bed:
         _note_sent_print(job, device, print_name, height)
@@ -2710,6 +2737,7 @@ async def _do_send_file_moonraker(job: dict, device: Device, file, book_bed: boo
     if tmp:
         _log(f"📦 G-code aus der .3mf ausgepackt (Platte {job.get('plate') or 'erste'})", en=f"📦 G-code unpacked from the .3mf (plate {job.get('plate') or 'first'})")
     # Kam während des Uploads Stopp oder Notaus, geht kein Druckstart mehr raus.
+    await _arm_gate()        # während Upload und Haltepausen kann ein anderes Printloom den Arm geholt haben
     _assert_may_command_printer("Druck starten")
     if book_bed:
         _note_sent_print(job, device, remote)
@@ -4146,7 +4174,8 @@ async def _wait_print(job: dict, device: Device, poll_sec: int, min_min: int,
         prep_started, prep_task = False, None        # der Vorstart gehört zum neuen Druckende
         use_ams = bool(_live("use_ams", True))
         _set_job(job["id"], {"status": "sending", "progress": 0, "remaining": 0})
-        await _do_send_file(job, device, use_ams, check_filament=True)
+        # Hält der Arm das Senden auf, wird nur gesendet, nicht das ganze Warten wiederholt.
+        await _redo(lambda: _do_send_file(job, device, use_ams, check_filament=True))
         _set_job(job["id"], {"status": "printing"})
         new_attempt()
         _farm["_waits_for_print"] = True             # der Arm steht wieder: übernehmbar
@@ -5379,6 +5408,7 @@ async def _start_homing_once(device: Device) -> None:
     (homing_gcode_klipper). Er läuft im Executor; _wait_bambu_finish wartet auf ihn."""
     if printer_link.is_moonraker(device):
         await _printer_gate(device, "Homing senden")
+        await _arm_gate()
         _assert_may_command_printer("Homing starten")
         _log("[↑] Homing an den Drucker (G28 + Bett auf Ladeposition)…", en="[↑] Homing on the printer (G28 + bed to loading position)…")
         loop = asyncio.get_running_loop()
@@ -5407,6 +5437,7 @@ async def _start_homing_once(device: Device) -> None:
     if not connected:
         raise _SendFailed("Drucker nicht erreichbar")
     await asyncio.sleep(5)
+    await _arm_gate()
     _assert_may_command_printer("Homing starten")
     ok = await loop.run_in_executor(
         bambu_manager.executor,
@@ -8246,7 +8277,11 @@ async def recovery_action(body: RecoveryActionBody):
         await stop_farm()
     elif action == "skip_job":
         _farm["_skip_job"] = True
-        await pause_farm(PauseBody(paused=False))
+        try:
+            await pause_farm(PauseBody(paused=False))
+        except HTTPException:
+            _farm.pop("_skip_job", None)                 # abgelehnt: später nicht doch überspringen
+            raise
     elif action in ("plate_clean", "swap_plate"):
         _farm["_failed_plate"]["choice"] = "clean" if action == "plate_clean" else "swap"
         try:
@@ -8971,6 +9006,11 @@ async def pause_farm(body: Optional[PauseBody] = None):
     if ziel == _farm["paused"]:
         return {"success": True, "paused": ziel}
     if not ziel:
+        await assert_arm_not_foreign()        # „Fortsetzen“ bewegt sofort den Drucker
+        if not _farm["running"]:
+            raise HTTPException(400, "Auto Farm läuft nicht")
+        if not _farm["paused"]:
+            return {"success": True, "paused": False}
         if by == "ai":
             _refuse_ai("Fortsetzen")
         _assert_released()
@@ -8983,6 +9023,8 @@ async def pause_farm(body: Optional[PauseBody] = None):
     if not ziel and by == "ai" and _farm.get("_printer_held"):
         raise HTTPException(409, "Fortsetzen abgelehnt: Der Drucker stand schon vor dieser Pause — "
                                  "am Drucker nachsehen und dort oder in Printloom fortsetzen")
+    if not ziel:
+        mcp_access.check_acting()             # die Abfrage oben dauert: Rechte können inzwischen weg sein
     # Wer den Drucker angehalten hat (ein Mensch am Gerät, eine leere Spule), weiß hier niemand.
     # Nur die KI braucht das. Bis die Antwort da ist, gilt „ja“; die Farm pausiert sofort.
     _farm["_printer_held"] = ziel and by == "ai"

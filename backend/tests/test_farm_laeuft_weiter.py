@@ -297,6 +297,36 @@ def test_fehldruck_saubere_platte_druckt_darauf_neu(farm):
     assert sum(f.startswith("Grab") for f in farm.fahrten) == 1
 
 
+def test_fremder_arm_waehrend_des_neuen_sendens_wiederholt_nur_das_senden(farm, monkeypatch):
+    """Sonst liefe danach das Warten neu, und die Datei würde nie gestartet."""
+    regal(farm)
+    jobs(1)
+    strategie(print_failed="pause")
+    _scheitert_einmal(farm)
+    senden, aufrufe = af._do_send_file, []
+
+    async def send(*a, **kw):
+        aufrufe.append(1)
+        if len(aufrufe) == 2:
+            raise af._ArmHeld(af.arm_owner.FOREIGN, "arm_foreign")
+        return await senden(*a, **kw)
+    monkeypatch.setattr(af, "_do_send_file", send)
+
+    async def ablauf():
+        async with api() as c:
+            await _bis_fehldruck(c, farm)
+            farm.bett = "leer"
+            assert (await druecke(c, "plate_clean")).status_code == 200
+            assert await bis(angehalten("arm_foreign"))
+            assert len(farm.starts) == 1
+            await weiter(c)
+            assert await bis(fertig)
+            await ende(c)
+    lauf(ablauf())
+    alles_gut(farm, 2)
+    assert len(aufrufe) == 3
+
+
 def test_fehldruck_platte_tauschen_lagert_ein_und_beginnt_neu(farm):
     regal(farm)
     jobs(1)
