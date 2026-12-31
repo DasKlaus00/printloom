@@ -2898,6 +2898,7 @@ export default {
   "Fach {0}: Was in Fach {1} liegt, reicht zu weit herauf, der Greifer passt nicht unter die leere Platte": "Vak {0}: wat in vak {1} ligt, komt te ver omhoog, de grijper past niet onder de lege plaat",
   "Über Fach 1 ist nicht genug frei, um die Platte aus Fach {0} anzuheben": "Boven vak 1 is niet genoeg ruimte om de plaat uit vak {0} op te tillen",
   "Kein Platz für den Greifer": "Geen ruimte voor de grijper",
+  "Am Greifer ist kein fertiger Druck gebucht — nicht eingelagert. Greifer ansehen": "Er is geen voltooide print op de grijper geregistreerd — niet weggelegd. Controleer de grijper",
   "Regal {0}: Der Arm hebt beim Ablegen zu hoch an, die Platte stieße an die darüber (Kalibrierung, Ablegen)": "Rek {0}: de arm tilt bij het wegzetten te hoog op, de plaat zou de plaat erboven raken (Kalibratie, wegzetten)",
   "Die Moonraker-Datenbank antwortet nicht: Wer den Arm steuert, ist unbekannt. Es fährt nichts.": "De Moonraker-database antwoordt niet: onbekend wie de arm bestuurt. Niets beweegt.",
   "Ein anderes Printloom hat den Arm bewegt. Greifer, Druckbett und Regal ansehen und bestätigen — bis dahin fährt von hier nichts.": "Een andere Printloom heeft de arm bewogen. Controleer grijper, printbed en rek en bevestig — tot dan beweegt hier niets.",

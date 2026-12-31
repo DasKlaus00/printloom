@@ -826,3 +826,41 @@ def test_nicht_erreichbarer_arm_wird_einmal_gemeldet_und_seltener_gelesen(farm, 
     for _ in range(5):
         asyncio.run(af._idle_arm_gate())
     assert len(gelesen) == 1
+
+
+# ── Drittes Gegenlesen: Vermerk je Druck, geänderte Sequenz, Bestätigung kurz vor dem Senden ─
+def test_vermerk_gilt_nicht_fuer_den_naechsten_druck_desselben_jobs(farm, monkeypatch):
+    echt = af._book_op
+    _druck_am_greifer(monkeypatch)
+    af._farm["_print_taken"] = 1                 # voriger Versuch: von Hand abgenommen
+    monkeypatch.setattr(af, "_set_bed", lambda *a: None)
+    echt("eject", af._farm["jobs"][0], 1, 2)     # neu gedruckt und ausgeworfen
+    asyncio.run(_lagern(EINLAGERN[0]))
+    assert len(farm.fahrten()) == 1
+
+
+@pytest.mark.parametrize("schritt", EINLAGERN)
+def test_ohne_gebuchten_druck_gilt_der_greifer_als_unklar(farm, monkeypatch, schritt):
+    """Niemand hat „leer“ bestätigt: Ein eigener G-code kann den Druck geholt haben."""
+    _druck_am_greifer(monkeypatch, holding="none")
+    with pytest.raises(af._TakenByHand, match="kein fertiger Druck gebucht"):
+        asyncio.run(_lagern(schritt))
+    assert af._farm["arm"]["holding"] == "unknown" and farm.fahrten() == []
+
+
+@pytest.mark.parametrize("schritt", EINLAGERN)
+def test_abgenommen_waehrend_die_datenbank_antwortet(farm, monkeypatch, schritt):
+    regal = _druck_am_greifer(monkeypatch)
+    echt, nimmt = arm_owner.require, []
+
+    async def require(*a, **kw):
+        await echt(*a, **kw)
+        if af._farm.get("_storing") and not nimmt:
+            nimmt.append(1)
+            af._print_off_gripper((af._farm.get("arm") or {}).get("holding"))
+            af._set_arm("none")
+    monkeypatch.setattr(arm_owner, "require", require)
+    with pytest.raises(af._TakenByHand):
+        asyncio.run(_lagern(schritt))
+    assert nimmt and farm.fahrten() == [] and not af._farm.get("_storing")
+    assert regal["slots"]["1-2"]["status"] == "locked" and af._farm["arm"]["holding"] == "none"

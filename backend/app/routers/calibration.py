@@ -249,6 +249,11 @@ async def step(request: dict, db: Session = Depends(get_db)):
         text = start_checks.grab_problem(g, control._rack_config(), op, w["rack"], w["slot"], removable=set())
         if text:
             raise HTTPException(409, text)
+    # Lösen und Herausfahren bleiben frei, sonst säße der Arm im Fach fest.
+    if op == "store" and point["id"] not in ("release", "leave"):
+        text = start_checks.store_problem(g, control._rack_config(), op, w["rack"], w["slot"])
+        if text:
+            raise HTTPException(409, text)
     # Beim Ablegen ist die Platte erst nach dem Herausfahren vom Greifer. Der letzte Schritt
     # allein genügt nicht: Vor dem Einlernen des Einlege-Punkts endet der Ablauf vor dem Regal.
     if index == 0:

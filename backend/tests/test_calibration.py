@@ -625,6 +625,25 @@ async def test_ablegen_in_schritten_gilt_erst_nach_dem_letzten(anlage, monkeypat
 
 
 @run
+async def test_ablegen_in_schritten_nicht_direkt_ueber_etwas_liegendes(anlage, monkeypatch):
+    if not motion.is_compact(control._load_geometry()):
+        pytest.skip("nur Kompakt-Regal")
+    monkeypatch.setattr(control, "_rack_config", lambda: {
+        **COMPACT, "slots": {"1-6": {"status": "free", "empty_plate": True}}})
+    schritt = {"id": "carry"}
+    monkeypatch.setattr(cal, "step_script", lambda *a, **k: ("G1 Y10", {**schritt, "y": 10}))
+    anlage["pos"][1] = 5.0
+    for schritt["id"] in ("carry", "entry", "level", "push"):
+        with pytest.raises(HTTPException) as e:
+            await api.step({"op": "store", "index": 1, "rack": 1, "slot": 5}, None)
+        assert e.value.status_code == 409 and "Fach darunter ist belegt" in e.value.detail
+    assert not anlage["sent"]
+    for schritt["id"] in ("release", "leave"):          # der Arm muss wieder heraus
+        await api.step({"op": "store", "index": 5, "rack": 1, "slot": 5}, None)
+    assert len(anlage["sent"]) == 2
+
+
+@run
 async def test_api_achse_ohne_wirkung(anlage):
     await api.teach({"key": "rack"}, None)
     with pytest.raises(HTTPException) as e:
