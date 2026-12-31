@@ -5,6 +5,7 @@ Farm (auch eine Pause zählt nicht), nur aus einem Fach mit eingetragener leerer
 sicher leerem Greifer. Zurückgelegt wird nur dorthin, woher die Platte eben kam."""
 import asyncio
 import functools
+import re
 
 import pytest
 
@@ -309,7 +310,9 @@ async def test_abgebrochener_griff_ist_nicht_geholt(anlage):
 
 @run
 async def test_verbindung_bricht_beim_senden_ab(anlage, monkeypatch):
-    async def weg(*_a):
+    async def weg(*_a, expect=None, book=None):
+        book()                                    # wie beim echten Senden: erst buchen
+        control._posts += 1
         raise HTTPException(502, "Verbindung zu Moonraker fehlgeschlagen")
     monkeypatch.setattr(control, "_fire_moonraker_script", weg)
     with pytest.raises(HTTPException):
@@ -376,3 +379,45 @@ async def test_nach_greifer_ist_leer_gilt_nichts_mehr_als_gehalten(anlage):
     await fahre(anlage)
     autofarm.set_hand_plate(False)
     assert not stand(anlage)["held"]
+
+
+@run
+async def test_vor_dem_senden_abgelehnt_bleibt_die_platte_ruecklegbar(anlage, monkeypatch):
+    """WLAN weg bei der letzten Besitzabfrage: Es fuhr nichts, „Platte zurücklegen“ geht weiter."""
+    await fahre(anlage)
+    echt = control._fire_moonraker_script
+
+    async def abgelehnt_(*_a, **_kw):
+        raise HTTPException(502, "Arm nicht erreichbar")
+    monkeypatch.setattr(control, "_fire_moonraker_script", abgelehnt_)
+    for _ in range(2):
+        with pytest.raises(HTTPException):
+            await fahre(anlage, "store")
+        assert stand(anlage)["held"] and stand(anlage)["store"] is None
+
+    async def fremde_fahrt(*_a, **_kw):
+        autofarm.hand_move()
+        raise HTTPException(409, control.ARM_MOVED)
+    monkeypatch.setattr(control, "_fire_moonraker_script", fremde_fahrt)
+    with pytest.raises(HTTPException):
+        await fahre(anlage, "store")
+    assert stand(anlage)["store"] == control.RACK_TEST_MOVED
+    monkeypatch.setattr(control, "_fire_moonraker_script", echt)
+
+
+@pytest.mark.parametrize("aendern", [{"compact_entry_mm": None}, {"compact_path": {"on": True}, "z": 6}])
+@run
+async def test_nicht_greifen_wenn_das_ablegen_nicht_fahrbar_ist(anlage, aendern):
+    """Einlege-Punkt fehlt oder das unterste Fach liegt so tief, dass nur das Lösen unter 0 führe."""
+    geo = {**storage.read_json(control.GEOMETRY_PATH, {}), **aendern}
+    tief = geo.pop("z", None)
+    storage.write_json(control.GEOMETRY_PATH, geo)
+    if tief is not None:                     # Fachhöhe = tiefster Punkt beim Holen + 5 mm
+        holen = motion.build_op(control._load_geometry(), "grab", rack=2, slot=23)
+        fach = min(float(v) for v in re.findall(r"Z(-?[\d.]+)", holen)) + 5
+        geo["storage"]["first_z_flat"] += tief - fach
+        storage.write_json(control.GEOMETRY_PATH, geo)
+    motion.build_op(control._load_geometry(), "grab", rack=2, slot=23)       # Holen allein ginge
+    grund = stand(anlage)["grab"]
+    assert grund and grund != control.RACK_TEST_BELOW
+    await abgelehnt(anlage, grund)

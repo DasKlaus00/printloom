@@ -379,6 +379,9 @@ async def _reset_accel_first(db: Session) -> None:
     _recheck_before_send(before)
 
 
+_posts = 0      # an den Arm abgeschickte Scripts. Unverändert heißt: Es ging sicher nichts raus.
+
+
 async def _fire_moonraker_script(url: str, script: str, expect: Optional[int] = None,
                                  book=None) -> bool:
     """POST a G-code script to Moonraker and wait briefly. Returns True if the move is
@@ -387,6 +390,7 @@ async def _fire_moonraker_script(url: str, script: str, expect: Optional[int] = 
 
     `expect`: Das Script rechnet mit der gelesenen Armlage; so muss autofarm.hand_moves()
     beim Senden stehen. `book`: Buchung erst, wenn wirklich gesendet wird (ohne await)."""
+    global _posts
     script = _force_absolute(script)
     estops = _estops
     base = url.rsplit("/printer/gcode/script", 1)[0]
@@ -409,6 +413,7 @@ async def _fire_moonraker_script(url: str, script: str, expect: Optional[int] = 
             if book:
                 book()
             script, note = arm_accel.prepare(script)
+            _posts += 1
             r = await client.post(url, json={"script": script})
         if r.status_code != 200:
             await arm_accel.restore_quietly(url)
@@ -1447,7 +1452,13 @@ def _rack_test_problem(db: Session, op: str, rack: int, slot: int) -> Optional[s
     problem = start_checks.store_problem(geom, data, "store", rack, slot)
     if problem == start_checks.STORE_LIFT.format(rack):
         return RACK_TEST_NO_LIFT
-    return RACK_TEST_BELOW if problem else None
+    if problem:
+        return RACK_TEST_BELOW
+    try:                     # Einlege-Punkt fehlt, oder die Fahrt verließe die Achse
+        _motion.build_op(geom, "store", rack=rack, slot=slot)
+    except (_geometry_check.GeometryError, ValueError) as e:
+        return str(e)
+    return None
 
 
 @router.get("/ottoeject/rack-test")
@@ -1558,14 +1569,17 @@ async def run_rack_test(request: dict, db: Session = Depends(get_db)):
             check_again()
         # Ab hier keine Abfrage mehr bis zum Senden. Der Stand VOR dem Senden zählt: Eine fremde
         # Fahrt während des Wartens auf die Antwort fiele sonst nicht auf.
-        before, stand = _rack_test, autofarm.hand_moves() + 1
+        before, stand, posts = _rack_test, autofarm.hand_moves() + 1, _posts
         last = _rack_test = {"key": f"{rack}-{slot}", "op": op, "state": "pending",
                              "moves": stand, "end": None}
         try:
             result = await run_ottoeject_op({"op": op, "rack": rack, "slot": slot}, db)
         except Exception:
-            if autofarm.hand_moves() < stand:
-                _rack_test = before              # nichts gesendet
+            if _posts == posts:                  # nichts gesendet: alles wie vorher
+                if before and autofarm.hand_moves() >= stand:
+                    # Nur die eigene, nicht gefahrene Fahrt; eine fremde sperrt weiter.
+                    before = {**before, "moves": before["moves"] + 1}
+                _rack_test = before
             else:
                 last["state"] = "unsure"         # der Arm fährt womöglich trotzdem
             raise
