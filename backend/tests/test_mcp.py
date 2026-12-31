@@ -842,8 +842,9 @@ def test_sperre_geht_nach_home_von_hand_wieder_auf(client, db, monkeypatch):
 
 @pytest.mark.parametrize("home_endet", ["vor dem Senden der Handfahrt", "nach der Handfahrt"])
 def test_handfahrt_aus_zweitem_tab_waehrend_home_bleibt_bekannt(db, monkeypatch, home_endet):
-    """Tab 1 schickt „Home“, Tab 2 fährt von Hand: Egal, was zuerst fertig ist, die Lage
-    des Arms bleibt danach ungeklärt."""
+    """Tab 1 schickt „Home“, Tab 2 fährt von Hand. Kommt „Home“ nach dem Lesen der Lage, rechnet
+    die Handfahrt mit der alten und wird abgelehnt. Fährt sie während „Home“, bleibt die Lage des
+    Arms danach ungeklärt."""
     from app.routers import control
     from fastapi import HTTPException
     gesendet = []
@@ -883,7 +884,14 @@ def test_handfahrt_aus_zweitem_tab_waehrend_home_bleibt_bekannt(db, monkeypatch,
     monkeypatch.setitem(autofarm._farm, "needs_home", True)
     _arm(db)
 
-    asyncio.run(jog() if home_endet.startswith("vor") else home())
+    if home_endet.startswith("vor"):
+        with pytest.raises(HTTPException) as e:
+            asyncio.run(jog())
+        assert e.value.status_code == 409 and e.value.detail == control.ARM_MOVED
+        assert len(gesendet) == 1 and "OTTOEJECT_HOME" in gesendet[0]
+        assert autofarm._farm["hand_moved"] is False
+        return
+    asyncio.run(home())
     assert any("OTTOEJECT_HOME" in s for s in gesendet) and any("G1 X105" in s for s in gesendet)
     assert autofarm._farm["hand_moved"] is True
     monkeypatch.setattr(mcp_access, "is_acting", lambda: True)

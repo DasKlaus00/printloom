@@ -140,9 +140,11 @@ def anlage(tmp_path, monkeypatch):
         return {"toolhead": {"position": st["pos"], "homed_axes": st["homed"]},
                 "idle_timeout": {"state": st["state"]}}
 
-    async def fire(_url, script):
+    async def fire(_url, script, expect=None, book=None):
         if st["weg"]:
             raise HTTPException(502, "Verbindung zu Moonraker fehlgeschlagen")
+        if book:
+            book()
         st["sent"].append(script)
         return False
 
