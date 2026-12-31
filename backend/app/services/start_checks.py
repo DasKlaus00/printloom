@@ -155,6 +155,10 @@ def store_problem(geom: dict, data: dict, op: str, rack, slot):
         return STORE_LIFT.format(rack)
     if rack_logic.slot_has_plate(rack, slot + 1, (data or {}).get("slots") or {}):
         return STORE_BELOW.format(f"{rack}-{slot}")
+    view = rack_logic.rack_cfg(store_room.planning(data, geom), rack)
+    if rack_logic.compact_gap_values(view):         # gemessen: Millimeter wie in der Farm
+        problem = rack_logic.compact_room_problem(view, rack, slot, rack_logic.PLATE_MM)
+        return store_room.room_text(problem, f"{rack}-{slot}") if problem else None
     below = rack_logic.compact_covered(data, gap=1).get(f"{rack}-{slot}")
     return STORE_COVERED.format(f"{rack}-{slot}", below[0]) if below else None
 
