@@ -47,6 +47,7 @@ NEU = ALT[:4] + [step(9, "wait_cool", "30")] + ALT[4:]
 
 @pytest.fixture
 def seq_file(tmp_path, monkeypatch):
+    monkeypatch.setitem(af._farm, "_cycle", list(ALT))
     p = tmp_path / "farm_sequences.json"
     monkeypatch.setattr(af, "SEQ_PATH", str(p))
 
@@ -93,6 +94,7 @@ def test_geaenderte_sequenz_liefert_den_neuen_rest(seq_file):
     rest = af._fresh_cycle_tail(ALT)
     assert [s["type"] for s in rest] == ["wait_cool", "app_op", "app_op"]
     assert [s.get("value") for s in rest] == ["30", "eject", "store"]
+    assert af._farm["_cycle"] == NEU          # danach fragen die Tore (z. B. _require_print)
 
 
 def test_ersetzt_wird_nur_was_hinter_dem_druckende_steht(seq_file):

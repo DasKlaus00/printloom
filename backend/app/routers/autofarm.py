@@ -2222,6 +2222,15 @@ def _stop_on_emergency(name: str, db) -> None:
         raise RuntimeError("Gestoppt")
 
 
+def _refuse_taken_store() -> None:
+    """Unmittelbar vor dem Senden: Während der Prüfungen kann jemand pausiert, den Druck vom
+    Greifer genommen und das bestätigt haben."""
+    if (_farm.get("running") and _farm.get("_storing") and not _farm.get("_returning")
+            and _farm.get("_print_taken") is not None
+            and _farm["_print_taken"] == _farm.get("current_job_id")):
+        raise _TakenByHand("Druck von Hand vom Greifer genommen — nicht eingelagert")
+
+
 async def _do_macro(name: str, _recover: bool = True, _home: bool = True,
                     _time_factor: float = 1.0, _after_stop: bool = False):
     """`_after_stop`: in der gestoppten Farm trotzdem fahren (nur das Parken am Ende).
@@ -2339,6 +2348,7 @@ async def _do_macro(name: str, _recover: bool = True, _home: bool = True,
                         raise arm_owner.ArmRefused("Gestoppt")
                     if waited:
                         _recheck_before_send(name, owner, moves)
+                    _refuse_taken_store()
                     send, note = arm_accel.prepare(send)
                     r = await client.post(url, json={"script": send})
                 if r.status_code == 200:
@@ -5318,6 +5328,7 @@ def _book_op(op: Optional[str], job: dict, rack=None, slot=None) -> None:
         # Fertige Platte kommt aus dem Drucker → sie hängt jetzt am Arm, das Bett ist frei.
         _farm["_door_shut"] = False          # der Arm kam hindurch, egal wer sie geöffnet hat
         _set_arm("printed", "", job.get("id"))
+        _farm.pop("_print_taken", None)
         _set_bed("empty")
     elif op in ("place", "load"):
         # Leere Platte ist im Drucker abgesetzt → Arm frei, auf dem Bett liegt sie.
@@ -5432,7 +5443,7 @@ async def _drive_step(op: Optional[str], script: str, job: dict) -> None:
     undone = False
     try:
         await _do_macro(script)
-    except _RestartJob:
+    except (_RestartJob, _TakenByHand):
         _farm.pop("_storing", None)      # nichts gesendet
         raise
     except _NotHomed as e:
@@ -6141,6 +6152,7 @@ def _fresh_cycle_tail(started_with: list) -> Optional[list]:
              "\"Wait for print end\" step — the rest of this cycle runs on the old "
              "version, the new one applies from the next job.")
         return None
+    _farm["_cycle"] = neu["seq_next"]      # danach fragen die Tore, was der Zyklus noch tut
     return normal[wps[0] + 1:]
 
 
@@ -6427,6 +6439,8 @@ async def _defer_reason(job: dict, device: Device, use_ams: bool,
                                          data=_rack_after_grab(data)) is None:
                     return "no_slot", f"kein freies Fach für {height:.0f} mm"
     except Exception as e:
+        if str(e) == "Gestoppt":
+            return None                 # der Aufrufer prüft den Stopp selbst
         # Nicht prüfbar = unbekannt; der Job wird genommen und die Tore entscheiden.
         _log(f"⚠ Zurückstellen nicht prüfbar für {job.get('fileName')}: {e}", en=f'⚠ Cannot check whether to defer {job.get("fileName")}: "{e}"')
         return keep if _estrat("ams_unmatched") == "defer" and use_ams else None
@@ -6726,6 +6740,7 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
 
             _farm["current_job_id"] = job["id"]
             _farm.pop("_restart_job", None)
+            _farm.pop("_print_taken", None)     # galt dem vorigen Druck dieses Jobs
             cur_slot = job["slot"]
             _log(f"── Job: {job['fileName']} ──", en=f"── Job: {job['fileName']} ──")
 
@@ -8026,6 +8041,9 @@ def _lock_taken_slot(job: dict) -> None:
         _lock_hand_slot(slot, job.get("object_height_mm"))
 
 
+NO_PRINT_ON_GRIPPER = "Am Greifer ist kein fertiger Druck gebucht — nicht eingelagert. Greifer ansehen"
+
+
 def _require_print(op: Optional[str], job: dict) -> None:
     """Vor jedem Einlagern der Farm: Hängt laut Buchung der fertige Druck am Greifer? Sonst
     führe der Arm leer ins Fach, oder in den Druck, den jemand dort von Hand abgelegt hat.
@@ -8041,6 +8059,10 @@ def _require_print(op: Optional[str], job: dict) -> None:
             holding = ((_farm.get("_moving_plate") or {}).get("arm") or {}).get("holding")
         if holding == "printed":
             return
+        # Niemand hat bestätigt, dass der Greifer leer ist: Das Greif-Tor fragt vor der nächsten Fahrt.
+        gripper_uncertain()
+        _lock_taken_slot(job)
+        raise _TakenByHand(NO_PRINT_ON_GRIPPER)
     _lock_taken_slot(job)
     raise _TakenByHand("Druck von Hand vom Greifer genommen — nicht eingelagert")
 

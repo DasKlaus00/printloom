@@ -2898,6 +2898,7 @@ export default {
   "Fach {0}: Was in Fach {1} liegt, reicht zu weit herauf, der Greifer passt nicht unter die leere Platte": "格位 {0}：格位 {1} 中的物体伸得太高，夹爪无法伸到空打印板下方",
   "Über Fach 1 ist nicht genug frei, um die Platte aus Fach {0} anzuheben": "1 号格位上方空间不足，无法抬起格位 {0} 中的打印板",
   "Kein Platz für den Greifer": "夹爪没有足够空间",
+  "Am Greifer ist kein fertiger Druck gebucht — nicht eingelagert. Greifer ansehen": "夹爪上没有登记已完成的打印件 — 未入架。请检查夹爪",
   "Regal {0}: Der Arm hebt beim Ablegen zu hoch an, die Platte stieße an die darüber (Kalibrierung, Ablegen)": "料架 {0}：机械臂放置时抬得过高，打印板会撞到上方的打印板（校准，放置）",
   "Die Moonraker-Datenbank antwortet nicht: Wer den Arm steuert, ist unbekannt. Es fährt nichts.": "Moonraker 数据库无响应：无法得知由谁控制机械臂。任何部件都不会移动。",
   "Ein anderes Printloom hat den Arm bewegt. Greifer, Druckbett und Regal ansehen und bestätigen — bis dahin fährt von hier nichts.": "另一个 Printloom 移动过机械臂。请检查夹爪、打印床和料架并确认——在此之前本机不会移动任何部件。",

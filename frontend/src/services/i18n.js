@@ -3261,6 +3261,7 @@ const EN_STRINGS = {
   "Fach {0}: Was in Fach {1} liegt, reicht zu weit herauf, der Greifer passt nicht unter die leere Platte": "Slot {0}: what is in slot {1} reaches too far up, the gripper does not fit under the empty plate",
   "Über Fach 1 ist nicht genug frei, um die Platte aus Fach {0} anzuheben": "Not enough clearance above slot 1 to lift the plate out of slot {0}",
   "Kein Platz für den Greifer": "No room for the gripper",
+  "Am Greifer ist kein fertiger Druck gebucht — nicht eingelagert. Greifer ansehen": "No finished print is recorded on the gripper — not stored. Check the gripper",
   "Regal {0}: Der Arm hebt beim Ablegen zu hoch an, die Platte stieße an die darüber (Kalibrierung, Ablegen)": "Rack {0}: the arm lifts too high when storing, the plate would hit the one above (Calibration, storing)",
   "Die Moonraker-Datenbank antwortet nicht: Wer den Arm steuert, ist unbekannt. Es fährt nichts.": "The Moonraker database is not answering: who controls the arm is unknown. Nothing moves.",
   "Ein anderes Printloom hat den Arm bewegt. Greifer, Druckbett und Regal ansehen und bestätigen — bis dahin fährt von hier nichts.": "Another Printloom has moved the arm. Check the gripper, print bed and rack and confirm — until then nothing moves from here.",
