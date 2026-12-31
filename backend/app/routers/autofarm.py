@@ -7094,7 +7094,7 @@ async def start_farm(req: StartRequest):
 async def _start_or_release(req: StartRequest, adopt=None):
     """Scheitert der Start nach dem Eintrag am Arm, „Farm läuft“ dort zurücknehmen."""
     try:
-        return await _start_farm(req, adopt)
+        return await (_start_farm(req) if adopt is None else _start_farm(req, adopt))
     except BaseException:
         _release_farm_flag()
         raise
