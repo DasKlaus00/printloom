@@ -774,7 +774,7 @@ def test_vorstart_prueft_nach_der_haltepause_ob_er_noch_darf(farm, monkeypatch):
     monkeypatch.setattr(af, "_do_macro", fahrt)
     monkeypatch.setattr(af, "_arm_hold", halt)
     af._farm["_prep_stop"] = False
-    asyncio.run(af._prep_steps([{"type": "macro", "value": "OPEN_DOOR"}], "1-1", None))
+    assert asyncio.run(af._prep_steps([{"type": "macro", "value": "OPEN_DOOR"}], "1-1", None)) is False
     assert len(fahrten) == 1
 
 
