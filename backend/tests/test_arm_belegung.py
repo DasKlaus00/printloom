@@ -103,7 +103,9 @@ def test_handfahrt_bei_pausierter_farm_markiert_position_unbekannt(monkeypatch):
     monkeypatch.setattr(af, "_persist_state", lambda: None)
     gesendet = []
 
-    async def merken(url, script):
+    async def merken(url, script, expect=None, book=None):
+        if book:
+            book()
         gesendet.append(script)
         return False
     monkeypatch.setattr(control, "_fire_moonraker_script", merken)

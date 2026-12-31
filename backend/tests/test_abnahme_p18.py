@@ -85,10 +85,10 @@ def arm(tmp_path, monkeypatch):
         return {"toolhead": {"position": st["pos"], "homed_axes": "xyz"}, "idle_timeout": {"state": "Ready"}}
 
     async def feuer(_url, script, expect=None, book=None):
-        if st["ablehnen"]:
-            raise HTTPException(502, "abgelehnt")
         if book:
             book()
+        if st["ablehnen"]:
+            raise HTTPException(502, "abgelehnt")
         st["sent"].append(script)
         return False
 
@@ -160,7 +160,7 @@ def test_abgelehnter_griff_laesst_sich_wieder_freigeben(arm):
     arm["ablehnen"] = True
     with pytest.raises(HTTPException):
         asyncio.run(control.send_klipper_gcode({"gcode": "GRAB_FROM_RACK RACK=1 SLOT=1"}, None))
-    assert gesperrt()                       # vorsichtig gesperrt, obwohl nichts fuhr
+    assert gesperrt()                       # Klipper lehnt erst nach dem Senden ab: vorsichtig gesperrt
     asyncio.run(api.gripper_empty())
     assert not gesperrt()
 

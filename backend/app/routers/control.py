@@ -379,18 +379,14 @@ async def _reset_accel_first(db: Session) -> None:
     _recheck_before_send(before)
 
 
-_posts = 0      # an den Arm abgeschickte Scripts. Unverändert heißt: Es ging sicher nichts raus.
-
-
 async def _fire_moonraker_script(url: str, script: str, expect: Optional[int] = None,
                                  book=None) -> bool:
     """POST a G-code script to Moonraker and wait briefly. Returns True if the move is
     still running when the wait window elapsed, False if it already finished. Raises
     HTTPException on a real failure (Klipper rejected it, or the host is unreachable).
 
-    `expect`: Das Script rechnet mit der gelesenen Armlage; so muss autofarm.hand_moves()
-    beim Senden stehen. `book`: Buchung erst, wenn wirklich gesendet wird (ohne await)."""
-    global _posts
+    `expect`: So muss autofarm.hand_moves() beim Senden stehen, sonst kam eine andere Handfahrt
+    dazwischen. `book`: zählt und bucht die Fahrt unmittelbar vor dem Senden (ohne await)."""
     script = _force_absolute(script)
     estops = _estops
     base = url.rsplit("/printer/gcode/script", 1)[0]
@@ -413,7 +409,6 @@ async def _fire_moonraker_script(url: str, script: str, expect: Optional[int] = 
             if book:
                 book()
             script, note = arm_accel.prepare(script)
-            _posts += 1
             r = await client.post(url, json={"script": script})
         if r.status_code != 200:
             await arm_accel.restore_quietly(url)
@@ -551,23 +546,23 @@ async def _send_script(db: Session, script: str, kind: Optional[str] = None,
     await _reset_accel_first(db)
     if read_at is not None and autofarm.hand_moves() != read_at:
         raise HTTPException(409, ARM_MOVED)
-    klipper = _klipper(db, bewegt=True, greift=not _only_xz(script), faehrt=_moves(script))
-    sent = autofarm.hand_moves()                 # die eigene Fahrt zählt schon mit
+    klipper = _klipper(db, bewegt=True, faehrt=_moves(script), bucht=False)
     kinds = [kind, *(autofarm._macro_kind(name) for name in _command_names(script))]
     own = script                                 # vor dem Spiegeln: Printlooms Fach-Zählung
 
     def book() -> None:
+        # Zählen, buchen und senden in einem Zug: Sonst sähe ein zweites Gerät die Fahrt schon
+        # gezählt, den Greifer aber noch leer.
+        _klipper(db, bewegt=True, greift=not _only_xz(own), faehrt=_moves(own))
         autofarm.hand_plate(kinds)
         if touches:
             autofarm.set_hand_plate(True)
         if stores or "store" in kinds:
             autofarm.hand_store([slot] if slot else _store_slots(own))
 
-    if read_at is None:
-        book()
     script = _mirror_for_device(script)
-    extra = {} if read_at is None else {"expect": sent, "book": book}
-    running = await _fire_moonraker_script(f"{_base(klipper)}/printer/gcode/script", script, **extra)
+    running = await _fire_moonraker_script(f"{_base(klipper)}/printer/gcode/script", script,
+                                           expect=read_at, book=book)
     if not running and not touches:      # fährt er noch, kann das Ablegen noch scheitern
         autofarm.hand_plate(kinds, done=True)
     # Support-Log: was der Arm von Hand bekam (G-code enthält keine Geheimnisse).
@@ -596,11 +591,8 @@ async def execute_macro(request: MacroExecutionRequest, db: Session = Depends(ge
     await _reset_accel_first(db)
     kinds = [autofarm._macro_kind(request.macro_name)]
     _assert_free_way(kinds, request.macro_name)
-    klipper = _klipper(db, bewegt=True)
-    stand = autofarm.hand_moves()
-    autofarm.hand_plate(kinds)
-    if "store" in kinds:
-        autofarm.hand_store(_store_slots(request.macro_name))
+    klipper = _klipper(db, bewegt=True, bucht=False)
+    read_at = autofarm.hand_moves()
     # Wie jedes Script absolut (G90), und mit dem globalen Vorschub: Das Makro setzt
     # beides nicht selbst und führe sonst relativ bzw. im Tempo der letzten Operation.
     script = _force_absolute(f"{_motion.speed_line(_load_geometry())}\n{request.macro_name}")
@@ -625,6 +617,13 @@ async def execute_macro(request: MacroExecutionRequest, db: Session = Depends(ge
         async with httpx.AsyncClient(timeout=120.0) as client:
             _assert_still_allowed(estops, script)
             _recheck_before_send(before)
+            if autofarm.hand_moves() != read_at:
+                raise HTTPException(409, ARM_MOVED)
+            _klipper(db, bewegt=True)          # zählen, buchen und senden in einem Zug
+            stand = autofarm.hand_moves()
+            autofarm.hand_plate(kinds)
+            if "store" in kinds:
+                autofarm.hand_store(_store_slots(request.macro_name))
             response = await client.post(f"{_base(klipper)}/printer/gcode/script",
                                          json={"script": script})
     except arm_owner.ArmUnreachable as e:
@@ -635,7 +634,7 @@ async def execute_macro(request: MacroExecutionRequest, db: Session = Depends(ge
         raise HTTPException(e.status, str(e))
     except arm_accel.NotRestored as e:
         return antwort(False, str(e))
-    except HTTPException:
+    except (HTTPException, _storage.BrokenFile):     # auch aus der Buchung: nichts gesendet
         raise
     except Exception as e:
         return antwort(False, f"Moonraker nicht erreichbar: {e}")
@@ -1319,15 +1318,18 @@ async def jog_ottoeject(request: dict, db: Session = Depends(get_db)):
     if (magnet and not leer and not loaded and axis == "y" and abs(delta) > JOG_NEAR_MM
             and target > JOG_LOADED_Y_MM and target > current):
         raise HTTPException(409, JOG_BIG_LOADED)
-    klipper = _klipper(db, bewegt=True, greift=axis == "y")
-    sent = autofarm.hand_moves()                   # die eigene Fahrt zählt schon mit
+    klipper = _klipper(db, bewegt=True, bucht=False)
     # Im Fach oder Drucker genügt eine Berührung, dann hält der Magnet eine Platte. Fährt der
     # leere Arm nur gerade zurück (so steht er nach jedem Ablegen), berührt er nichts mehr.
     touched = magnet and not (leer and axis == "y" and delta < 0) \
         and not _in_front(pos, homed, target if axis == "y" else None)
-    book = (lambda: autofarm.set_hand_plate(True)) if touched else None
+
+    def book() -> None:                            # zählen, buchen und senden in einem Zug
+        _klipper(db, bewegt=True, greift=axis == "y")
+        if touched:
+            autofarm.set_hand_plate(True)
     running = await _fire_moonraker_script(f"{_base(klipper)}/printer/gcode/script", script,
-                                           expect=sent, book=book)
+                                           expect=read_at, book=book)
     return {"success": True, "axis": axis, "from": round(current, 3), "to": target,
             "running": running, "hand_plate": bool(autofarm._farm.get("_hand_plate"))}
 
@@ -1569,17 +1571,14 @@ async def run_rack_test(request: dict, db: Session = Depends(get_db)):
             check_again()
         # Ab hier keine Abfrage mehr bis zum Senden. Der Stand VOR dem Senden zählt: Eine fremde
         # Fahrt während des Wartens auf die Antwort fiele sonst nicht auf.
-        before, stand, posts = _rack_test, autofarm.hand_moves() + 1, _posts
+        before, stand = _rack_test, autofarm.hand_moves() + 1
         last = _rack_test = {"key": f"{rack}-{slot}", "op": op, "state": "pending",
                              "moves": stand, "end": None}
         try:
             result = await run_ottoeject_op({"op": op, "rack": rack, "slot": slot}, db)
         except Exception:
-            if _posts == posts:                  # nichts gesendet: alles wie vorher
-                if before and autofarm.hand_moves() >= stand:
-                    # Nur die eigene, nicht gefahrene Fahrt; eine fremde sperrt weiter.
-                    before = {**before, "moves": before["moves"] + 1}
-                _rack_test = before
+            if autofarm.hand_moves() < stand:    # gezählt wird erst beim Senden
+                _rack_test = before              # nichts gesendet: alles wie vorher
             else:
                 last["state"] = "unsure"         # der Arm fährt womöglich trotzdem
             raise

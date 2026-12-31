@@ -312,7 +312,6 @@ async def test_abgebrochener_griff_ist_nicht_geholt(anlage):
 async def test_verbindung_bricht_beim_senden_ab(anlage, monkeypatch):
     async def weg(*_a, expect=None, book=None):
         book()                                    # wie beim echten Senden: erst buchen
-        control._posts += 1
         raise HTTPException(502, "Verbindung zu Moonraker fehlgeschlagen")
     monkeypatch.setattr(control, "_fire_moonraker_script", weg)
     with pytest.raises(HTTPException):

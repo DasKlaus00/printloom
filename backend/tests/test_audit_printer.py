@@ -491,7 +491,9 @@ def arm(lage, monkeypatch):
     db.commit()
     welt = {"state": "RUNNING", "sent": [], "compact": False}
 
-    async def fire(url, script):
+    async def fire(url, script, expect=None, book=None):
+        if book:
+            book()
         welt["sent"].append(script)
         return False
     monkeypatch.setattr(control, "_fire_moonraker_script", fire)

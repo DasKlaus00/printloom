@@ -42,7 +42,9 @@ def leitung(tmp_path, monkeypatch):
         rack_store.apply_config(d, COMPACT)
     st = {"laeuft_noch": False}
 
-    async def feuer(_url, _script):
+    async def feuer(_url, _script, expect=None, book=None):
+        if book:
+            book()
         return st["laeuft_noch"]
 
     class Arm:

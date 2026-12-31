@@ -108,7 +108,9 @@ def test_stresstest(monkeypatch):
 def test_nach_dem_fortsetzen_geht_es_wieder(monkeypatch):
     gesendet = []
 
-    async def merken(url, script):
+    async def merken(url, script, expect=None, book=None):
+        if book:
+            book()
         gesendet.append(script)
         return False
     monkeypatch.setattr(control, "_fire_moonraker_script", merken)

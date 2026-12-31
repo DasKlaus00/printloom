@@ -262,3 +262,27 @@ def test_zweites_geraet_faehrt_nicht_hinterher(monkeypatch):
     with pytest.raises(HTTPException) as e:
         asyncio.run(control._send_script(FakeDB(), "G1 Z10 F600\nG1 Y300 F600", "grab", "1-1"))
     assert e.value.status_code == 409 and e.value.detail == control.ARM_MOVED and not SENT
+
+
+def test_gezaehlt_wird_erst_beim_senden(monkeypatch):
+    """Tablet A ist noch bei der letzten Abfrage. Zählte seine Fahrt da schon, ohne gebucht zu
+    sein, hielte Tablet B den Greifer für leer und führe mit der Platte ein zweites Mal ins Regal."""
+    from app.routers import autofarm
+    monkeypatch.setattr(control, "httpx", _fake_httpx())
+    monkeypatch.setattr(autofarm, "motion_owner", lambda *a, **kw: None)
+    monkeypatch.setitem(autofarm._farm, "_hand_plate", False)
+    moves, dabei = autofarm.hand_moves(), []
+
+    async def besitz(*a, **kw):
+        dabei.append((autofarm.hand_moves(), autofarm._farm["_hand_plate"]))
+        await asyncio.sleep(0)               # wie eine echte Abfrage: Das andere Gerät kommt dazwischen
+    monkeypatch.setattr(control, "_assert_arm_ours", besitz)
+    monkeypatch.setattr(control, "_assert_arm_ours_early", besitz)
+
+    async def beide():
+        return await asyncio.gather(*(control._send_script(FakeDB(), "G1 Z10 F600", "grab", "1-1")
+                                      for _ in range(2)), return_exceptions=True)
+    ergebnisse = asyncio.run(beide())
+    assert set(dabei) <= {(moves, False), (moves + 1, True)}      # nie gezählt ohne gebucht
+    assert len(SENT) == 1 and autofarm._farm["_hand_plate"] and autofarm.hand_moves() == moves + 1
+    assert [getattr(e, "detail", None) for e in ergebnisse].count(control.ARM_MOVED) == 1
