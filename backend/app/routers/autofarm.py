@@ -2132,6 +2132,13 @@ async def _idle_arm_gate() -> None:
 
 
 async def _arm_hold(held: _ArmHeld) -> None:
+    if _farm["paused"] or held.cls == PAUSED:
+        # Schon angehalten (von Hand, Kamera, Druckbett …): Dieser Grund bleibt auf der Karte.
+        # Besteht das Hindernis am Arm danach noch, hält die Wiederholung mit ihrem eigenen Grund.
+        await _sleep_while_paused()
+        if _farm["stopping"]:
+            raise RuntimeError("Gestoppt")
+        return
     await _hold_until_resumed(str(held), f"⏸ Printloom — {held}", cls=held.cls)
 
 
@@ -2191,11 +2198,14 @@ def _recheck_before_send(name: str, owner: Optional[str], moves: int) -> None:
 ACCEL_STILL_TRIES, ACCEL_STILL_PAUSE_S = 12, 2.0
 
 
+PAUSED = "paused"                # keine Fehlerklasse: Die Farm steht schon, siehe _arm_hold
+
+
 def _refuse_paused() -> None:
-    """Während des Wartens auf „Pause“ gedrückt: Dann steht vielleicht jemand am Arm. Nichts
-    senden; der Schritt läuft nach dem Fortsetzen neu."""
+    """Während des Wartens angehalten: Dann steht vielleicht jemand am Arm. Nichts senden;
+    der Schritt läuft nach dem Fortsetzen neu."""
     if _farm_drives() and _farm.get("paused"):
-        raise _ArmBlocked(arm_accel.STILL_MOVING, "arm_busy")
+        raise _ArmBlocked(arm_accel.STILL_MOVING, PAUSED)
 
 
 async def _restore_accel(url: str, estops: int, after_stop: bool) -> None:

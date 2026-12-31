@@ -470,7 +470,9 @@ def test_von_hand_abgelegter_druck_sperrt_das_zielfach(reserviert, monkeypatch, 
     class Arm:
         ip_address, port, is_active = "arm.invalid", 7125, True
 
-    async def feuer(_url, _script):
+    async def feuer(_url, _script, expect=None, book=None):
+        if book:
+            book()
         return False
     monkeypatch.setattr(control, "_klipper", lambda *a, **k: Arm())
     monkeypatch.setattr(control, "_fire_moonraker_script", feuer)
@@ -491,7 +493,9 @@ def hand(reserviert, monkeypatch):
         ip_address, port, is_active = "arm.invalid", 7125, True
     gesendet = []
 
-    async def feuer(_url, script):
+    async def feuer(_url, script, expect=None, book=None):
+        if book:
+            book()                               # wie echt: unmittelbar vor dem Senden
         gesendet.append(script)
         return False
     monkeypatch.setattr(control, "_klipper", lambda *a, **k: Arm())
