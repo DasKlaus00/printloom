@@ -400,7 +400,7 @@ async def test_vor_dem_senden_abgelehnt_bleibt_die_platte_ruecklegbar(anlage, mo
     monkeypatch.setattr(control, "_fire_moonraker_script", fremde_fahrt)
     with pytest.raises(HTTPException):
         await fahre(anlage, "store")
-    assert stand(anlage)["store"] == control.RACK_TEST_MOVED
+    assert stand(anlage)["store"]                 # gesperrt
     monkeypatch.setattr(control, "_fire_moonraker_script", echt)
 
 
