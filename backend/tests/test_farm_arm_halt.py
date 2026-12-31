@@ -312,6 +312,7 @@ def test_pause_waehrend_des_wartens_haelt_die_fahrt_auf(farm, monkeypatch, wann,
     """Nach „Pause“ steht vielleicht jemand am Arm: Er darf nicht losfahren, sobald Klipper ruht.
     Hat etwas anderes angehalten, bleibt dessen Grund auf der Karte stehen."""
     gedrueckt = []
+    monkeypatch.setitem(af._farm, "error_class", None)
 
     def dabei():
         if not gedrueckt:

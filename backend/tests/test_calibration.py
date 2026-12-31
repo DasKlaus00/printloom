@@ -561,6 +561,8 @@ def moonraker(monkeypatch):
         ip_address, port, is_active = "arm.invalid", 7125, True
 
     async def feuer(url, script, expect=None, book=None):
+        if book:
+            book()
         return False
     monkeypatch.setattr(control, "_klipper", lambda db, **kw: Arm())
     monkeypatch.setattr(control, "_fire_moonraker_script", feuer)

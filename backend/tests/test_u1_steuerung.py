@@ -184,7 +184,7 @@ def test_bambu_macro_ohne_bambu_gesperrt(makro):
 
 
 def test_bambu_macro_mit_bambu_wie_bisher(monkeypatch):
-    def weiter(db, bewegt=False):
+    def weiter(db, bewegt=False, **_kw):
         raise HTTPException(418, "bis zum Arm gekommen")
     monkeypatch.setattr(control, "_klipper", weiter)
     with pytest.raises(HTTPException) as e:
@@ -194,7 +194,7 @@ def test_bambu_macro_mit_bambu_wie_bisher(monkeypatch):
 
 
 def test_arm_macros_ohne_bambu_frei(monkeypatch):
-    def weiter(db, bewegt=False):
+    def weiter(db, bewegt=False, **_kw):
         raise HTTPException(418, "bis zum Arm gekommen")
     monkeypatch.setattr(control, "_klipper", weiter)
     with pytest.raises(HTTPException) as e:

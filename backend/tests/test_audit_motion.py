@@ -60,7 +60,9 @@ def gesendet(monkeypatch):
     """Alles, was an Klipper ginge."""
     scripts = []
 
-    async def fire(url, script):
+    async def fire(url, script, expect=None, book=None):
+        if book:
+            book()
         scripts.append(script)
         return False
 
