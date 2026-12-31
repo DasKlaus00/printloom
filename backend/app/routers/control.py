@@ -345,7 +345,7 @@ async def _reset_accel_first(db: Session) -> None:
     except HTTPException:
         return
     before = _before_restore()
-    await _assert_arm_ours(_base(klipper), lenient=True)
+    await _assert_arm_ours(_base(klipper))       # bei unbekanntem Besitz nichts schicken
     try:
         await arm_accel.restore(f"{_base(klipper)}/printer/gcode/script")
     except arm_accel.NotRestored as e:
@@ -353,10 +353,14 @@ async def _reset_accel_first(db: Session) -> None:
     _recheck_before_send(before)
 
 
-async def _fire_moonraker_script(url: str, script: str) -> bool:
+async def _fire_moonraker_script(url: str, script: str, expect: Optional[int] = None,
+                                 book=None) -> bool:
     """POST a G-code script to Moonraker and wait briefly. Returns True if the move is
     still running when the wait window elapsed, False if it already finished. Raises
-    HTTPException on a real failure (Klipper rejected it, or the host is unreachable)."""
+    HTTPException on a real failure (Klipper rejected it, or the host is unreachable).
+
+    `expect`: Das Script rechnet mit der gelesenen Armlage; so muss autofarm.hand_moves()
+    beim Senden stehen. `book`: Buchung erst, wenn wirklich gesendet wird (ohne await)."""
     script = _force_absolute(script)
     estops = _estops
     base = url.rsplit("/printer/gcode/script", 1)[0]
@@ -372,6 +376,12 @@ async def _fire_moonraker_script(url: str, script: str) -> bool:
         async with httpx.AsyncClient(timeout=_MOONRAKER_TRIGGER_TIMEOUT) as client:
             _assert_still_allowed(estops, script)
             _recheck_before_send(before)
+            if expect is not None:
+                from app.routers import autofarm
+                if autofarm.hand_moves() != expect:
+                    raise HTTPException(409, ARM_MOVED)
+            if book:
+                book()
             script, note = arm_accel.prepare(script)
             r = await client.post(url, json={"script": script})
         if r.status_code != 200:
@@ -382,7 +392,7 @@ async def _fire_moonraker_script(url: str, script: str) -> bool:
     except httpx.ReadTimeout:
         # Connected + command sent, but the move is still running → treat as started.
         return True
-    except HTTPException:
+    except (HTTPException, _storage.BrokenFile):     # auch aus der Buchung: nichts gesendet
         raise
     except asyncio.CancelledError:
         await arm_accel.restore_quietly(url)
@@ -492,24 +502,37 @@ def _assert_free_way(kinds, script: str = "") -> None:
 
 
 async def _send_script(db: Session, script: str, kind: Optional[str] = None,
-                       slot: Optional[str] = None, stores: bool = False, touches: bool = False) -> tuple:
+                       slot: Optional[str] = None, stores: bool = False, touches: bool = False,
+                       read_at: Optional[int] = None) -> tuple:
     """Script an den OTTOeject (Notaus-Sperre, RACK=-Spiegelung) → (gesendet, läuft).
     `kind`, `slot`: Operation und Fach dahinter, wenn der G-code sie nicht selbst nennt.
     `stores`: Die Platte ragt schon ins Fach, ist aber noch nicht abgelegt (Einzelschritt).
     `touches`: Der Magnet kann am Ende eine Platte berühren. Vermerkt wird das vor dem Senden:
-    Bricht die Verbindung ab, fährt der Arm trotzdem."""
+    Bricht die Verbindung ab, fährt der Arm trotzdem.
+    `read_at`: autofarm.hand_moves() beim Lesen der Armlage, mit der das Script rechnet. Kam
+    seither eine andere Handfahrt dazu, wird weder gesendet noch gebucht (409)."""
     from app.routers import autofarm
     await _assert_arm_ours_early(db)
     await _reset_accel_first(db)
+    if read_at is not None and autofarm.hand_moves() != read_at:
+        raise HTTPException(409, ARM_MOVED)
     klipper = _klipper(db, bewegt=True, greift=not _only_xz(script), faehrt=_moves(script))
+    sent = autofarm.hand_moves()                 # die eigene Fahrt zählt schon mit
     kinds = [kind, *(autofarm._macro_kind(name) for name in _command_names(script))]
-    autofarm.hand_plate(kinds)
-    if touches:
-        autofarm.set_hand_plate(True)
-    if stores or "store" in kinds:
-        autofarm.hand_store([slot] if slot else _store_slots(script))
+    own = script                                 # vor dem Spiegeln: Printlooms Fach-Zählung
+
+    def book() -> None:
+        autofarm.hand_plate(kinds)
+        if touches:
+            autofarm.set_hand_plate(True)
+        if stores or "store" in kinds:
+            autofarm.hand_store([slot] if slot else _store_slots(own))
+
+    if read_at is None:
+        book()
     script = _mirror_for_device(script)
-    running = await _fire_moonraker_script(f"{_base(klipper)}/printer/gcode/script", script)
+    extra = {} if read_at is None else {"expect": sent, "book": book}
+    running = await _fire_moonraker_script(f"{_base(klipper)}/printer/gcode/script", script, **extra)
     if not running and not touches:      # fährt er noch, kann das Ablegen noch scheitern
         autofarm.hand_plate(kinds, done=True)
     # Support-Log: was der Arm von Hand bekam (G-code enthält keine Geheimnisse).
@@ -1202,6 +1225,7 @@ async def jog_ottoeject(request: dict, db: Session = Depends(get_db)):
     klipper = _klipper(db, bewegt=True, greift=axis == "y")
 
     # Ist-Position lesen — ohne sie wüssten wir das Ziel nicht und könnten es nicht prüfen.
+    read_at = autofarm.hand_moves()
     try:
         th = await _toolhead(klipper)
     except HTTPException as e:
@@ -1252,16 +1276,20 @@ async def jog_ottoeject(request: dict, db: Session = Depends(get_db)):
     # Notaus ausgelöst oder „Home“ losgeschickt worden sein.
     db.expire_all()
     leer = magnet and autofarm.gripper_empty_known()
+    if autofarm.hand_moves() != read_at:
+        raise HTTPException(409, ARM_MOVED)        # das Ziel rechnet mit der alten Lage
     klipper = _klipper(db, bewegt=True, greift=axis == "y")
     if (magnet and not leer and not loaded and axis == "y" and abs(delta) > JOG_NEAR_MM
             and target > JOG_LOADED_Y_MM and target > current):
         raise HTTPException(409, JOG_BIG_LOADED)
-    if magnet and not (leer and axis == "y" and delta < 0) \
-            and not _in_front(pos, homed, target if axis == "y" else None):
-        # Im Fach oder Drucker genügt eine Berührung, dann hält der Magnet eine Platte. Fährt der
-        # leere Arm nur gerade zurück (so steht er nach jedem Ablegen), berührt er nichts mehr.
-        autofarm.set_hand_plate(True)
-    running = await _fire_moonraker_script(f"{_base(klipper)}/printer/gcode/script", script)
+    sent = autofarm.hand_moves()                   # die eigene Fahrt zählt schon mit
+    # Im Fach oder Drucker genügt eine Berührung, dann hält der Magnet eine Platte. Fährt der
+    # leere Arm nur gerade zurück (so steht er nach jedem Ablegen), berührt er nichts mehr.
+    touched = magnet and not (leer and axis == "y" and delta < 0) \
+        and not _in_front(pos, homed, target if axis == "y" else None)
+    book = (lambda: autofarm.set_hand_plate(True)) if touched else None
+    running = await _fire_moonraker_script(f"{_base(klipper)}/printer/gcode/script", script,
+                                           expect=sent, book=book)
     return {"success": True, "axis": axis, "from": round(current, 3), "to": target,
             "running": running, "hand_plate": bool(autofarm._farm.get("_hand_plate"))}
 
@@ -1314,6 +1342,8 @@ RACK_TEST_NOT_HELD = "Zurücklegen geht hier nur direkt nach dem Greifen aus die
 RACK_TEST_MOVED = ("Seit dem Griff wurde der Arm anders bewegt. Die Platte in der Kalibrierung ablegen "
                    "oder abnehmen.")
 RACK_TEST_NO_LIFT = "Beim Ablegen stieße die Platte an die darüber (Kalibrierung, „Ablegen“)"
+RACK_TEST_BELOW = ("Direkt darunter liegt etwas, die Platte ließe sich nicht zurücklegen. "
+                   "Mit der untersten leeren Platte testen.")
 RACK_TEST_NO_SLOT = "Dieses Fach gibt es nicht."
 RACK_TEST_STILL = "Der Arm fährt noch. Kurz warten, bis er steht."
 # Der letzte Griff oder das letzte Zurücklegen: key, op, state (pending = gesendet, aber noch
@@ -1377,12 +1407,14 @@ def _rack_test_problem(db: Session, op: str, rack: int, slot: int) -> Optional[s
     if entry.get("status", "free") not in ("free", "ready") or key in _forecast.covered(data):
         return RACK_TEST_BUSY_SLOT
     if op == "grab":
-        return start_checks.grab_problem(geom, data, "grab", rack, slot, removable=set())
-    if (rack_logic.is_compact(view) and not _motion.op_override(geom, "store")
-            and rack_logic.slot_has_plate(rack, slot - 1, data.get("slots") or {})
-            and not start_checks.fits_under_plate(geom, rack, "store", slot)):
+        problem = start_checks.grab_problem(geom, data, "grab", rack, slot, removable=set())
+        if problem:
+            return problem
+    # Auch vor dem Griff: Sonst hinge die Platte am Arm und ließe sich nicht zurücklegen.
+    problem = start_checks.store_problem(geom, data, "store", rack, slot)
+    if problem == start_checks.STORE_LIFT.format(rack):
         return RACK_TEST_NO_LIFT
-    return None
+    return RACK_TEST_BELOW if problem else None
 
 
 @router.get("/ottoeject/rack-test")
@@ -1567,13 +1599,13 @@ async def run_ottoeject_op(request: dict, db: Session = Depends(get_db)):
     # Falls ein gcode_override ein Geräte-Macro mit RACK=… aufruft: Nummer spiegeln.
     from app.routers import autofarm
     _assert_free_way([_motion.canon_op(op)])           # während der Abfragen kann sich das geändert haben
-    used = empty_arm is not None or (empty_y is not None and _motion.reads_arm_strictly(geom))
+    used = empty_arm is not None or empty_y is not None
     if used and autofarm.hand_moves() != moves:
         raise HTTPException(409, ARM_MOVED)            # das Script rechnet mit der alten Lage
     stand = autofarm.hand_moves() + 1                  # _send_script zählt diese Fahrt mit
     script, running = await _send_script(
         db, script, _motion.canon_op(op),
-        f"{rack}-{slot}")
+        f"{rack}-{slot}", read_at=moves if used else None)
     # Eine selbst geschriebene Referenzfahrt darf danach weiterfahren, auch in den Drucker.
     if not running and [z.upper() for z in _move_lines(script)] == ["OTTOEJECT_HOME"]:
         autofarm.homed_by_hand(stand)

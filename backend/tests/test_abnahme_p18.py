@@ -84,9 +84,11 @@ def arm(tmp_path, monkeypatch):
     async def objects(_k, _q):
         return {"toolhead": {"position": st["pos"], "homed_axes": "xyz"}, "idle_timeout": {"state": "Ready"}}
 
-    async def feuer(_url, script):
+    async def feuer(_url, script, expect=None, book=None):
         if st["ablehnen"]:
             raise HTTPException(502, "abgelehnt")
+        if book:
+            book()
         st["sent"].append(script)
         return False
 

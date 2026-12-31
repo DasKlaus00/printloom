@@ -3007,6 +3007,7 @@ export default {
   "Dieses Regal ist noch nicht eingemessen (Kalibrierung)": "Dit rek is nog niet ingemeten (Kalibratie)",
   "Zurücklegen geht hier nur direkt nach dem Greifen aus diesem Fach.": "Terugleggen kan hier alleen direct na het grijpen uit dit vak.",
   "Seit dem Griff wurde der Arm anders bewegt. Die Platte in der Kalibrierung ablegen oder abnehmen.": "Na het grijpen is de arm anders bewogen. Leg de plaat weg in Kalibratie of haal hem eraf.",
+  "Direkt darunter liegt etwas, die Platte ließe sich nicht zurücklegen. Mit der untersten leeren Platte testen.": "Er ligt iets direct onder, dus de plaat kan niet worden teruggelegd. Test met de onderste lege plaat.",
   "Beim Ablegen stieße die Platte an die darüber (Kalibrierung, „Ablegen“)": "Bij het wegleggen zou de plaat tegen die erboven stoten (Kalibratie, „Wegleggen“)",
   "Dieses Fach gibt es nicht.": "Dit vak bestaat niet.",
   "Zu tun": "Te doen",
@@ -3068,4 +3069,9 @@ export default {
   "„Speichern“ schreibt jetzt nur die Felder, die du geändert hast.": "“Opslaan” schrijft nu alleen de velden die je hebt gewijzigd.",
   "Unbekannt, ob die Fahrt richtig zu Ende ging. Bitte nachsehen, wo die Platte ist. Ist der Greifer leer, hier bestätigen.": "Onbekend of de beweging goed is afgerond. Kijk na waar de plaat is. Is de grijper leeg, bevestig dat dan hier.",
   "Das genannte Fach räumen und im Regal auf leer stellen, dann fortsetzen. Oder den Druck herausnehmen und bestätigen.": "Maak het genoemde vak leeg en zet het in het rek op leeg, hervat dan. Of haal de print eruit en bevestig.",
+  "OTTOeject ist belegt": "OTTOeject is bezet",
+  "Warten, bis der Arm steht und nichts anderes ihn bewegt, dann fortsetzen.": "Wacht tot de arm stilstaat en niets anders hem beweegt, en ga dan verder.",
+  "Beschleunigung des OTTOeject noch erhöht": "Versnelling van de OTTOeject nog verhoogd",
+  "OTTOeject und Netzwerk prüfen, dann fortsetzen.": "Controleer de OTTOeject en het netwerk en ga dan verder.",
+  "Notaus auslösen, dann „Betrieb fortsetzen“ und die Farm neu starten.": "Activeer de noodstop, daarna „Bedrijf hervatten” en start de farm opnieuw.",
 }

@@ -43,7 +43,8 @@ BAD_ID = "Die Kennung dieser Installation ist nicht lesbar. Die Datei instance_i
 NO_DATABASE = "Dieser Moonraker hat keine Datenbank — wer den Arm steuert, lässt sich dort nicht hinterlegen."
 
 # Je Programmstart neu: Zwei Installationen mit derselben Kennung (kopierter Datenordner, geklonte
-# VM) unterscheidet nur das.
+# VM) unterscheidet nur das. Grenze: Eine Kopie, die in diesem Programmlauf noch nie geschrieben
+# hat, hält den Eintrag für ihren eigenen (sonst sperrte jeder normale Neustart die Anlage).
 SESSION = uuid.uuid4().hex
 UNKNOWN_MOVER = "unknown"
 
@@ -73,6 +74,7 @@ class Owner:
 
 
 _unsupported_told: set = set()
+_down: set = set()              # nicht erreichbar, schon gemeldet
 _memory_id: dict = {}
 _written: set = set()           # Arme, an denen DIESER Programmlauf schon geschrieben hat
 
@@ -119,8 +121,13 @@ async def _request(method: str, base: str, body: Optional[dict] = None) -> tuple
             else:
                 r = await client.post(f"{base}{ITEM}", json=body)
     except Exception as e:
-        logger.warning(f"Moonraker database not reachable: {type(e).__name__}")
+        if base not in _down:       # nur beim Wechsel melden, sonst läuft das Log voll
+            _down.add(base)
+            logger.warning(f"Moonraker database not reachable: {type(e).__name__}")
         raise ArmUnreachable(NO_ANSWER) from e
+    if base in _down:
+        _down.discard(base)
+        logger.info("Moonraker database answers again")
     try:
         return r.status_code, r.json()
     except ValueError:
@@ -223,6 +230,8 @@ async def require(base: str, *, claim: bool = False, moves: bool = False,
     if moves:
         value["last_mover"] = value["instance"]
     if owner.kind == "free":
+        # Moonraker schreibt nicht atomar: Zwei erste Einträge zugleich fängt das Zurücklesen nur
+        # ab, wenn das fremde Schreiben davor liegt.
         await _write(base, value)
         return
     if all(owner.entry.get(k) == value[k] for k in ("session", "farm_running", "last_mover")):

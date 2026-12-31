@@ -70,7 +70,9 @@ def anlage(tmp_path, monkeypatch):
                 "idle_timeout": {"state": st["idle"]},
                 "webhooks": {"state": st["webhooks"], "state_message": "Printer is ready"}}
 
-    async def fire(_url, script):
+    async def fire(_url, script, expect=None, book=None):
+        if book:
+            book()
         st["sent"].append(script)
         hook, st["during_send"] = st["during_send"], None
         if hook:
@@ -179,6 +181,15 @@ async def test_zu_wenig_platz_zur_platte_darueber(anlage, monkeypatch):
     with pytest.raises(HTTPException):
         await fahre(anlage)
     assert not anlage["sent"]
+
+
+@run
+async def test_nicht_greifen_was_sich_nicht_zuruecklegen_laesst(anlage):
+    with rack_store.edit() as d:
+        d["slots"]["2-22"] = {"status": "free", "empty_plate": True}
+    assert stand(anlage, slot=22)["grab"] == control.RACK_TEST_BELOW      # 2-23 liegt direkt darunter
+    await abgelehnt(anlage, control.RACK_TEST_BELOW, slot=22)
+    assert stand(anlage)["grab"] is None                                  # die unterste geht
 
 
 @run

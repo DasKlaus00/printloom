@@ -3007,6 +3007,7 @@ export default {
   "Dieses Regal ist noch nicht eingemessen (Kalibrierung)": "此料架尚未测量（校准）",
   "Zurücklegen geht hier nur direkt nach dem Greifen aus diesem Fach.": "只有刚从此槽位抓取后，才能在此放回。",
   "Seit dem Griff wurde der Arm anders bewegt. Die Platte in der Kalibrierung ablegen oder abnehmen.": "抓取之后机械臂又被移动过。请在校准中放下板子或手动取下。",
+  "Direkt darunter liegt etwas, die Platte ließe sich nicht zurücklegen. Mit der untersten leeren Platte testen.": "正下方有东西，板子将无法放回。请用最下面的空板测试。",
   "Beim Ablegen stieße die Platte an die darüber (Kalibrierung, „Ablegen“)": "放下时板子会撞到上方的板子（校准，“放置”）",
   "Dieses Fach gibt es nicht.": "此槽位不存在。",
   "Zu tun": "待处理",
@@ -3068,4 +3069,9 @@ export default {
   "„Speichern“ schreibt jetzt nur die Felder, die du geändert hast.": "“保存”现在只写入你改过的字段。",
   "Unbekannt, ob die Fahrt richtig zu Ende ging. Bitte nachsehen, wo die Platte ist. Ist der Greifer leer, hier bestätigen.": "无法确定移动是否正常完成。请查看板子在哪里。如果夹爪是空的，请在此确认。",
   "Das genannte Fach räumen und im Regal auf leer stellen, dann fortsetzen. Oder den Druck herausnehmen und bestätigen.": "请清空所示格位并在货架中将其设为空，然后继续。或者取出打印件并确认。",
+  "OTTOeject ist belegt": "OTTOeject 正忙",
+  "Warten, bis der Arm steht und nichts anderes ihn bewegt, dann fortsetzen.": "请等到机械臂停止且没有其他操作在移动它，然后继续。",
+  "Beschleunigung des OTTOeject noch erhöht": "OTTOeject 加速度仍处于调高状态",
+  "OTTOeject und Netzwerk prüfen, dann fortsetzen.": "请检查 OTTOeject 和网络，然后继续。",
+  "Notaus auslösen, dann „Betrieb fortsetzen“ und die Farm neu starten.": "请触发急停，然后点击“恢复运行”并重新启动农场。",
 }

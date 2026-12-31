@@ -3369,6 +3369,7 @@ const EN_STRINGS = {
   "Dieses Regal ist noch nicht eingemessen (Kalibrierung)": "This rack has not been measured yet (Calibration)",
   "Zurücklegen geht hier nur direkt nach dem Greifen aus diesem Fach.": "Putting back only works here right after grabbing from this slot.",
   "Seit dem Griff wurde der Arm anders bewegt. Die Platte in der Kalibrierung ablegen oder abnehmen.": "The arm has been moved since the grab. Store the plate in Calibration or take it off.",
+  "Direkt darunter liegt etwas, die Platte ließe sich nicht zurücklegen. Mit der untersten leeren Platte testen.": "There is something directly below, so the plate could not be put back. Test with the lowest empty plate.",
   "Beim Ablegen stieße die Platte an die darüber (Kalibrierung, „Ablegen“)": "When storing, the plate would hit the one above (Calibration, “Store”)",
   "Dieses Fach gibt es nicht.": "This slot does not exist.",
   "Zu tun": "To do",
@@ -3430,6 +3431,11 @@ const EN_STRINGS = {
   "„Speichern“ schreibt jetzt nur die Felder, die du geändert hast.": "“Save” now writes only the fields you changed.",
   "Unbekannt, ob die Fahrt richtig zu Ende ging. Bitte nachsehen, wo die Platte ist. Ist der Greifer leer, hier bestätigen.": "Unknown whether the move finished properly. Please check where the plate is. If the gripper is empty, confirm here.",
   "Das genannte Fach räumen und im Regal auf leer stellen, dann fortsetzen. Oder den Druck herausnehmen und bestätigen.": "Clear the slot named here and set it to empty in the rack, then resume. Or take the print out and confirm.",
+  "OTTOeject ist belegt": "OTTOeject is busy",
+  "Warten, bis der Arm steht und nichts anderes ihn bewegt, dann fortsetzen.": "Wait until the arm has stopped and nothing else is moving it, then resume.",
+  "Beschleunigung des OTTOeject noch erhöht": "OTTOeject acceleration still raised",
+  "OTTOeject und Netzwerk prüfen, dann fortsetzen.": "Check the OTTOeject and the network, then resume.",
+  "Notaus auslösen, dann „Betrieb fortsetzen“ und die Farm neu starten.": "Press the emergency stop, then \"Resume operation\" and start the farm again.",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

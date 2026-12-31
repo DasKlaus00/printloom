@@ -386,7 +386,7 @@ def update_slot(slot_id: str, body: dict):
                     {**checked, "slots": {**checked["slots"], slot_id: after}}, slot_id)
                 if problem:
                     raise HTTPException(400, problem)
-        rack_store.settle(data, slot_id)
+        token = rack_store.settle(data, slot_id)
         slot = data["slots"][slot_id]
         for field in ("status", "file_id", "file_name", "object_height_mm", "note"):
             if field in body:
@@ -434,6 +434,7 @@ def update_slot(slot_id: str, body: dict):
         # Ein Fach, in dem etwas liegt/gedruckt wird, hält keine leere Platte mehr.
         if slot.get("status") in _PLATE_PRESENT or slot.get("status") == "locked":
             slot["empty_plate"] = False
+    rack_store.end_hold(token)
     return {"success": True, "slot": slot}
 
 

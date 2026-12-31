@@ -298,6 +298,24 @@ def test_ablegen_unter_einer_platte_braucht_platz_fuer_den_hub():
     assert pruefen(5, high=13) is None
 
 
+@pytest.mark.parametrize("inhalt", [{"empty_plate": True}, {"status": "blocked"},
+                                    {"status": "done", "object_height_mm": 5}])
+def test_handfahrt_legt_nicht_direkt_ueber_etwas_liegendes(inhalt):
+    """Beim Lösen senkt sich der Greifer unter die Fachhöhe und träfe, was darunter liegt."""
+    data = kompakt()
+    data["slots"]["1-8"].update(inhalt)
+    geom = motion.apply_rack_config(geometrie(), data)
+    assert start_checks.store_problem(geom, data, "store", 1, 7) == start_checks.STORE_BELOW.format("1-7")
+    assert start_checks.store_problem(geom, data, "store", 1, 5) is None
+
+
+def test_handfahrt_legt_nicht_in_einen_hohen_druck_von_unten():
+    data = kompakt()
+    data["slots"]["1-9"].update({"status": "done", "object_height_mm": 20})
+    geom = motion.apply_rack_config(geometrie(), data)
+    assert start_checks.store_problem(geom, data, "store", 1, 7) == start_checks.STORE_COVERED.format("1-7", "1-9")
+
+
 def test_von_hand_eingelagert_und_bett_leer_bestaetigt_bucht_nicht_um(farm, monkeypatch):
     data = kompakt()
     af = farm(data, geometrie())

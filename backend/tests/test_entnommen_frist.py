@@ -368,3 +368,19 @@ def test_neues_magazin_in_der_frist_bekommt_keine_gutschrift(uhr):
         rack_store.apply_config(d, {"slots_per_rack": 5})
     uhr.t += 13
     assert rack_store.load()["magazine_counts"] == [2]
+
+
+def test_frist_endet_erst_wenn_die_aenderung_gespeichert_ist(uhr, monkeypatch):
+    lege(druck(kompakt(), "1-10", 40.0))
+    token = entnommen("1-10")["undo"]["token"]
+
+    def voll(*a, **kw):
+        raise OSError("Platte voll")
+    echt = rack_store.save
+    monkeypatch.setattr(rack_store, "save", voll)
+    with pytest.raises(OSError):
+        rm.update_slot("1-10", {"note": "x"})
+    assert token in rack_store.HOLDS
+    monkeypatch.setattr(rack_store, "save", echt)
+    rm.update_slot("1-10", {"note": "x"})
+    assert token not in rack_store.HOLDS

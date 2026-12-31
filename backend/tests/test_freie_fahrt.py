@@ -319,7 +319,9 @@ def anlage(stand, tmp_path, monkeypatch):
         return {"toolhead": {"position": st["pos"], "homed_axes": st["homed"]},
                 "idle_timeout": {"state": "Ready"}}
 
-    async def fire(_url, script):
+    async def fire(_url, script, expect=None, book=None):
+        if book:
+            book()
         st["sent"].append(script)
         return False
 
@@ -547,7 +549,9 @@ async def test_anfahren_aus_dem_fach_faehrt_erst_heraus(anlage):
 
 @run
 async def test_faehrt_das_herausfahren_noch_bleibt_die_platte_vermerkt(anlage, monkeypatch):
-    async def laeuft(_url, script):
+    async def laeuft(_url, script, expect=None, book=None):
+        if book:
+            book()
         anlage["sent"].append(script)
         return True
     monkeypatch.setattr(control, "_fire_moonraker_script", laeuft)
@@ -710,7 +714,9 @@ async def test_von_hand_am_drucker_mit_tuer_ganz_zurueck(anlage):
 @run
 async def test_moegliche_platte_ist_vor_der_fahrt_vermerkt(anlage, monkeypatch):
     """Bricht die Verbindung ab, fährt der Arm trotzdem ins Fach."""
-    async def weg(_url, _script):
+    async def weg(_url, _script, expect=None, book=None):
+        if book:
+            book()                      # die Verbindung reißt erst nach dem Senden
         raise HTTPException(502, "Verbindung weg")
     anlage["geo"](eingemessen())
     anlage["pos"] = [50.0, 200.0, 100.0, 0]
