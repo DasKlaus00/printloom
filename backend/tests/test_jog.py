@@ -221,7 +221,8 @@ def test_waehrend_einer_fahrt_wird_nicht_gerechnet(monkeypatch, idle):
     monkeypatch.setattr(control, "httpx", _fake_httpx(position=(100.0, 342.0, 50.0), idle=idle))
     with pytest.raises(HTTPException) as e:
         _jog(axis="y", delta=10)
-    assert e.value.status_code == 409 and e.value.detail == control.ARM_STILL_MOVING and not SENT
+    assert e.value.status_code == 409 and not SENT
+    assert e.value.detail == "Der Arm fährt noch. Kurz warten, bis er steht."
 
 
 def test_schnelles_tippen_wartet_kurz(monkeypatch):
@@ -229,3 +230,35 @@ def test_schnelles_tippen_wartet_kurz(monkeypatch):
     monkeypatch.setattr(control, "REST_PAUSE_S", 0)
     monkeypatch.setattr(control, "httpx", _fake_httpx(idle=("Printing", "Printing", "Ready")))
     assert _jog(axis="x", delta=1)["to"] == 101.0 and len(SENT) == 1
+
+
+@pytest.mark.parametrize("farm", [{"running": False}, {"running": True, "paused": True}])
+@pytest.mark.parametrize("idle, delta", [("Printing", 1), ("Ready", -100)])
+def test_abgelehnter_schritt_ist_keine_handfahrt(monkeypatch, farm, idle, delta):
+    """Sonst gälte der Greifer als unbekannt und „Zurücklegen“ wäre gesperrt, obwohl nichts fuhr."""
+    from app.routers import autofarm
+    monkeypatch.setattr(control, "REST_PAUSE_S", 0)
+    monkeypatch.setattr(control, "httpx", _fake_httpx(position=(100.0, 50.0, 50.0), idle=(idle,)))
+    monkeypatch.setattr(autofarm, "_farm", {
+        **autofarm._farm, "needs_home": False, "hand_moved": False,
+        "arm": {"holding": "empty", "from": "1-1", "job_id": 1}, **farm})
+    monkeypatch.setattr(autofarm, "motion_owner", lambda *a, **kw: None)
+    vorher, moves = dict(autofarm._farm), autofarm.hand_moves()
+    with pytest.raises(HTTPException):
+        _jog(axis="y", delta=delta)
+    assert not SENT and autofarm._farm == vorher and autofarm.hand_moves() == moves
+
+
+def test_zweites_geraet_faehrt_nicht_hinterher(monkeypatch):
+    """Zwei Tablets drücken „Holen“: Während das erste den Arm-Besitz abfragt, holt das zweite.
+    Das erste darf dann nicht mit der Platte am Greifer noch einmal ins Regal fahren."""
+    from app.routers import autofarm
+    monkeypatch.setattr(control, "httpx", _fake_httpx())
+    monkeypatch.setattr(autofarm, "motion_owner", lambda *a, **kw: None)
+
+    async def besitz(*a, **kw):
+        autofarm.hand_move()                 # die Fahrt des zweiten Geräts
+    monkeypatch.setattr(control, "_assert_arm_ours_early", besitz)
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(control._send_script(FakeDB(), "G1 Z10 F600\nG1 Y300 F600", "grab", "1-1"))
+    assert e.value.status_code == 409 and e.value.detail == control.ARM_MOVED and not SENT

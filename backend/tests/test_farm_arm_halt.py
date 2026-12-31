@@ -306,21 +306,27 @@ def test_unbekannte_op_im_vorstart_macht_ihn_unvollstaendig(farm):
     assert asyncio.run(af._prep_steps(steps, "1-1", None)) is False
 
 
+@pytest.mark.parametrize("grund", [None, "camera_warning", "bed_unknown"])
 @pytest.mark.parametrize("wann", ["beim Warten", "nach dem Zurücksetzen"])
-def test_pause_waehrend_des_wartens_haelt_die_fahrt_auf(farm, monkeypatch, wann):
-    """Nach „Pause“ steht vielleicht jemand am Arm: Er darf nicht losfahren, sobald Klipper ruht."""
+def test_pause_waehrend_des_wartens_haelt_die_fahrt_auf(farm, monkeypatch, wann, grund):
+    """Nach „Pause“ steht vielleicht jemand am Arm: Er darf nicht losfahren, sobald Klipper ruht.
+    Hat etwas anderes angehalten, bleibt dessen Grund auf der Karte stehen."""
     gedrueckt = []
 
     def dabei():
         if not gedrueckt:
             gedrueckt.append(1)
+            if grund:
+                af._halt(grund, "Grund", pause=True)
             af._farm["paused"] = True
     scheitert(monkeypatch, arm_accel.StillMoving, mal=1 if wann == "beim Warten" else 0, dabei=dabei)
 
     async def lauf():
         task = asyncio.create_task(_schritt(**G))
-        await _bis(lambda: af._farm.get("error_class") == "arm_busy" or task.done())
+        await _bis(lambda: gedrueckt or task.done())
+        await asyncio.sleep(0.05)
         assert not task.done() and af._farm["paused"] and farm.fahrten() == []
+        assert af._farm.get("error_class") == grund
         await _weiter()
         await asyncio.wait_for(task, 10)
     asyncio.run(lauf())

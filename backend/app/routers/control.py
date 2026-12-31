@@ -97,10 +97,11 @@ def _moves(script: str) -> bool:
     return bool(_move_lines(script))
 
 
-def _klipper(db: Session, bewegt: bool = False, greift: bool = True, faehrt: bool = True) -> Device:
+def _klipper(db: Session, bewegt: bool = False, greift: bool = True, faehrt: bool = True,
+             bucht: bool = True) -> Device:
     """Der OTTOeject. `bewegt=True` für alles, was den Arm fahren lässt: dann ist
     ein ausgelöster Notaus ein Grund abzulehnen (409) — auch wenn Klipper selbst
-    den Notaus gar nicht bestätigt hat."""
+    den Notaus gar nicht bestätigt hat. `bucht=False`: nur prüfen, es wird noch nichts gesendet."""
     klipper = db.query(Device).filter(Device.device_type == PrinterType.KLIPPER).first()
     if not klipper:
         raise HTTPException(400, "Klipper / OTTOeject nicht konfiguriert")
@@ -116,6 +117,8 @@ def _klipper(db: Session, bewegt: bool = False, greift: bool = True, faehrt: boo
         grund = autofarm.motion_owner()
         if grund:
             raise HTTPException(409, grund)
+        if not bucht:
+            return klipper
         if autofarm._farm.get("running") and autofarm._farm.get("paused"):
             # Eine Handfahrt in der Pause verschiebt den Arm: Die Farm referenziert
             # vor ihrer nächsten Bewegung, statt von der alten Position auszugehen.
@@ -533,8 +536,12 @@ async def _send_script(db: Session, script: str, kind: Optional[str] = None,
     `touches`: Der Magnet kann am Ende eine Platte berühren. Vermerkt wird das vor dem Senden:
     Bricht die Verbindung ab, fährt der Arm trotzdem.
     `read_at`: autofarm.hand_moves() beim Lesen der Armlage, mit der das Script rechnet. Kam
-    seither eine andere Handfahrt dazu, wird weder gesendet noch gebucht (409)."""
+    seither eine andere Handfahrt dazu, wird weder gesendet noch gebucht (409). Ohne Angabe gilt
+    der Stand beim Aufruf: Holt ein zweites Gerät während der Abfragen eine Platte, fährt dieses
+    Script nicht hinterher."""
     from app.routers import autofarm
+    if read_at is None and _moves(script):
+        read_at = autofarm.hand_moves()
     await _assert_arm_ours_early(db)
     await _reset_accel_first(db)
     if read_at is not None and autofarm.hand_moves() != read_at:
@@ -917,7 +924,7 @@ async def get_arm_owner(db: Session = Depends(get_db)):
     return out
 
 
-ARM_STILL_MOVING = "Der Arm fährt gerade. Erst übernehmen, wenn er stillsteht."
+TAKE_OVER_STILL_MOVING = "Der Arm fährt gerade. Erst übernehmen, wenn er stillsteht."
 
 
 @router.post("/arm-owner/check")
@@ -938,7 +945,7 @@ async def take_over_arm(db: Session = Depends(get_db)):
     except HTTPException:
         state = {}                      # nicht erreichbar: Das Übernehmen selbst meldet es
     if state.get("state") == "Printing":
-        raise HTTPException(409, ARM_STILL_MOVING)
+        raise HTTPException(409, TAKE_OVER_STILL_MOVING)
     try:
         stale = await arm_owner.take_over(_base(klipper), bool(autofarm._farm.get("running")))
     except arm_owner.ArmRefused as e:
@@ -1245,7 +1252,8 @@ async def jog_ottoeject(request: dict, db: Session = Depends(get_db)):
     await _reset_accel_first(db)
     magnet = _is_magnet()
     loaded = bool(request.get("loaded")) or (magnet and not autofarm.gripper_empty_known())
-    klipper = _klipper(db, bewegt=True, greift=axis == "y")
+    # Gebucht wird erst unmittelbar vor dem Senden: Ein abgelehnter Schritt ist keine Handfahrt.
+    klipper = _klipper(db, bewegt=True, bucht=False)
 
     # Ist-Position lesen — ohne sie wüssten wir das Ziel nicht und könnten es nicht prüfen.
     read_at = autofarm.hand_moves()
@@ -1303,10 +1311,10 @@ async def jog_ottoeject(request: dict, db: Session = Depends(get_db)):
     leer = magnet and autofarm.gripper_empty_known()
     if autofarm.hand_moves() != read_at:
         raise HTTPException(409, ARM_MOVED)        # das Ziel rechnet mit der alten Lage
-    klipper = _klipper(db, bewegt=True, greift=axis == "y")
     if (magnet and not leer and not loaded and axis == "y" and abs(delta) > JOG_NEAR_MM
             and target > JOG_LOADED_Y_MM and target > current):
         raise HTTPException(409, JOG_BIG_LOADED)
+    klipper = _klipper(db, bewegt=True, greift=axis == "y")
     sent = autofarm.hand_moves()                   # die eigene Fahrt zählt schon mit
     # Im Fach oder Drucker genügt eine Berührung, dann hält der Magnet eine Platte. Fährt der
     # leere Arm nur gerade zurück (so steht er nach jedem Ablegen), berührt er nichts mehr.
