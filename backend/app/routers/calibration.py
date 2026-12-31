@@ -140,24 +140,29 @@ def _assert_gripper_empty() -> None:
     autofarm.refuse_forward_with_plate()
 
 
-async def _leave_first(db: Session, g: dict, pos: dict, empty: bool = False) -> dict:
+async def _leave_first(db: Session, g: dict, pos: dict, read_at: int, empty: bool = False) -> tuple:
     """Steckt der Arm im Fach: erst die Platte absetzen und gerade herausfahren, als eigene Fahrt.
-    Dann steht fest, dass der Greifer leer ist, bevor die lange Fahrt beginnt. → Lage danach"""
+    Dann steht fest, dass der Greifer leer ist, bevor die lange Fahrt beginnt.
+    → (Lage danach, Handfahrten-Stand dazu)"""
     from app.routers import autofarm
     lowered = cal.leave_slot(g, pos)
     if not lowered:
-        return pos
+        return pos, read_at
     frei = empty and not motion.beside_door(g, pos["x"])
     down, back = cal.sets_down(g, pos), motion.travel_y(g, pos["y"] if frei else None)
-    running = await _run(db, "\n".join([*cal.HEAD, *lowered, f"G1 Y{motion._n(back)} F3000", "M400"]))
+    running = await _run(db, "\n".join([*cal.HEAD, *lowered, f"G1 Y{motion._n(back)} F3000", "M400"]),
+                         read_at=read_at)
+    # Nur die eigene Fahrt übernehmen: Eine fremde dazwischen lehnt die nächste weiter ab.
+    read_at = min(autofarm.hand_moves(), read_at + 1)
     if down and not running:
         autofarm.set_hand_plate(False)
-    return {**pos, "y": back, "z": float(lowered[0].split()[1][1:])}
+    return {**pos, "y": back, "z": float(lowered[0].split()[1][1:])}, read_at
 
 
 async def _run(db: Session, script: str, kind: str | None = None, slot: str | None = None,
-               stores: bool = False, touches: bool = False) -> bool:
-    _script, running = await control._send_script(db, script, kind, slot, stores, touches)
+               stores: bool = False, touches: bool = False, read_at: int | None = None) -> bool:
+    _script, running = await control._send_script(db, script, kind, slot, stores, touches,
+                                                  read_at=read_at)
     return running
 
 
@@ -180,6 +185,7 @@ async def goto(request: dict, db: Session = Depends(get_db)):
     from app.routers import autofarm
     g = control._load_geometry()
     magnet, inside = motion.gripper_motion(g) == "magnet", request.get("inside") is True
+    read_at = autofarm.hand_moves()
     pos = await _arm_position(db)
     empty = magnet and autofarm.gripper_empty_known()
     try:
@@ -201,8 +207,8 @@ async def goto(request: dict, db: Session = Depends(get_db)):
         _assert_gripper_empty()          # während der Abfragen kann sich das geändert haben
     if empty or (magnet and key != "move" and not down):
         autofarm.refuse_forward_with_plate()       # auch, wenn sich der Stand inzwischen geändert hat
-    await _leave_first(db, g, pos, empty)
-    running = await _run(db, script, touches=inside and magnet)     # dort berührt der Greifer die Platte
+    _, read_at = await _leave_first(db, g, pos, read_at, empty)
+    running = await _run(db, script, touches=inside and magnet, read_at=read_at)  # dort berührt der Greifer die Platte
     script = "\n".join([*cal.HEAD, *lowered, script])
     return {"success": True, "script": script, "running": running}
 
@@ -211,13 +217,14 @@ async def goto(request: dict, db: Session = Depends(get_db)):
 async def retract(db: Session = Depends(get_db)):
     """Arm gerade aus Fach oder Drucker zurückziehen; eine Platte bleibt im Fach liegen."""
     from app.routers import autofarm
+    read_at = autofarm.hand_moves()
     pos = await _arm_position(db)
     g = control._load_geometry()
     try:
         script, down = cal.retract_script(g, pos), cal.sets_down(g, pos)
     except cal.CalibrationError as e:
         raise _refuse(e.problem)
-    running = await _run(db, script)
+    running = await _run(db, script, read_at=read_at)
     if down and not running:
         autofarm.set_hand_plate(False)
     return {"success": True, "script": script, "running": running}
@@ -229,6 +236,7 @@ async def step(request: dict, db: Session = Depends(get_db)):
     w, index, op = _where(request), _int(request, "index", 0), str(request.get("op") or "")
     from app.routers import autofarm
     g = control._load_geometry()
+    read_at = autofarm.hand_moves()
     pos = await _arm_position(db)
     empty = autofarm.gripper_empty_known()
     try:
@@ -252,11 +260,12 @@ async def step(request: dict, db: Session = Depends(get_db)):
     # Beim Ablegen ist die Platte erst nach dem Herausfahren vom Greifer. Der letzte Schritt
     # allein genügt nicht: Vor dem Einlernen des Einlege-Punkts endet der Ablauf vor dem Regal.
     if index == 0:
-        danach = await _leave_first(db, g, pos, empty and op == "grab")
+        danach, read_at = await _leave_first(db, g, pos, read_at, empty and op == "grab")
         ganz, script = script, cal.step_script(g, op, w["rack"], w["slot"], 0, danach, empty=empty)[0]
     takes = op == "grab" and point["id"] in ("lift", "out")
     running = await _run(db, script, op if takes or point["id"] == "leave" else None,
-                         f"{w['rack']}-{w['slot']}", stores=op == "store" and point["id"] != "carry")
+                         f"{w['rack']}-{w['slot']}", stores=op == "store" and point["id"] != "carry",
+                         read_at=read_at)
     return {"success": True, "script": ganz if index == 0 else script, "running": running, "step": point["id"]}
 
 

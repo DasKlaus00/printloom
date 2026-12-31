@@ -155,6 +155,18 @@ CLASSES = {
         "Moonraker-Datenbank antwortet nicht",
         "OTTOeject und Netzwerk prüfen, dann fortsetzen. Ohne die Datenbank ist unbekannt, wer den Arm steuert.",
         _RESUME_STOP),
+    "arm_busy": (
+        "OTTOeject ist belegt",
+        "Warten, bis der Arm steht und nichts anderes ihn bewegt, dann fortsetzen.",
+        _RESUME_STOP),
+    "arm_accel": (
+        "Beschleunigung des OTTOeject noch erhöht",
+        "OTTOeject und Netzwerk prüfen, dann fortsetzen.",
+        _RESUME_STOP),
+    "arm_accel_broken": (
+        "Beschleunigung des OTTOeject noch erhöht",
+        "Notaus auslösen, dann „Betrieb fortsetzen“ und die Farm neu starten.",
+        _RESUME_STOP),
     "internal_error": (
         "Unerwarteter Fehler in der Farm",
         "Arm, Drucker und Regal prüfen, dann die Farm neu starten.",
