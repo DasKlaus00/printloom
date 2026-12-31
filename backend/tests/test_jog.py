@@ -48,15 +48,19 @@ class FakeDB:
 SENT = []
 
 
-def _fake_httpx(position=(100.0, 100.0, 100.0), homed="xyz"):
-    """Moonraker-Ersatz: liefert eine Ist-Position und merkt sich gesendete Scripts."""
+def _fake_httpx(position=(100.0, 100.0, 100.0), homed="xyz", idle=("Ready",)):
+    """Moonraker-Ersatz: liefert eine Ist-Position und merkt sich gesendete Scripts.
+    `idle`: was Klipper der Reihe nach über den Stillstand meldet (das Letzte bleibt)."""
+    idle = list(idle)
+
     class Resp:
         status_code = 200
         text = ""
 
         def json(self):
             return {"result": {"status": {"toolhead": {
-                "position": list(position) + [0.0], "homed_axes": homed}}}}
+                "position": list(position) + [0.0], "homed_axes": homed},
+                "idle_timeout": {"state": idle.pop(0) if len(idle) > 1 else idle[0]}}}}
 
     class Client:
         def __init__(self, **kw):
@@ -206,3 +210,22 @@ def test_mit_platte_am_greifer_gelten_engere_grenzen(monkeypatch):
         _jog(axis="y", delta=50, loaded=True)
     assert e.value.status_code == 409 and not SENT
     assert _jog(axis="y", delta=-50, loaded=True)["success"]
+
+
+# ── Nur im Stillstand ────────────────────────────────────────────────────────
+@pytest.mark.parametrize("idle", [("Printing",), (None,)])
+def test_waehrend_einer_fahrt_wird_nicht_gerechnet(monkeypatch, idle):
+    """Mitten in „Holen“ steht der Arm bei Y 342. Ein Tipp auf Y+10 führe ihn nach der Fahrt vom
+    Regalrand mit der Platte bis Y 352 vor."""
+    monkeypatch.setattr(control, "REST_PAUSE_S", 0)
+    monkeypatch.setattr(control, "httpx", _fake_httpx(position=(100.0, 342.0, 50.0), idle=idle))
+    with pytest.raises(HTTPException) as e:
+        _jog(axis="y", delta=10)
+    assert e.value.status_code == 409 and e.value.detail == control.ARM_STILL_MOVING and not SENT
+
+
+def test_schnelles_tippen_wartet_kurz(monkeypatch):
+    """Klipper meldet nach dem Schritt davor noch einen Moment „Printing“."""
+    monkeypatch.setattr(control, "REST_PAUSE_S", 0)
+    monkeypatch.setattr(control, "httpx", _fake_httpx(idle=("Printing", "Printing", "Ready")))
+    assert _jog(axis="x", delta=1)["to"] == 101.0 and len(SENT) == 1
