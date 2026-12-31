@@ -145,16 +145,24 @@ def grab_problem(geom: dict, data: dict, op: str, rack, slot, removable=None):
 
 def store_problem(geom: dict, data: dict, op: str, rack, slot):
     """Vor einem einzelnen Ablegen im Kompakt-Regal: Passt die Platte mit dem Hub unter die
-    darüber? → Text oder None."""
+    darüber, und ist darunter Platz für den Greifer, der sich beim Lösen absenkt? Dieselbe Regel
+    wie in der Farm (nie direkt über etwas Liegendes). → Text oder None."""
     rack, slot = int(rack), int(slot)
     if op != "store" or not rack_logic.is_compact(rack_logic.rack_cfg(data, rack)) or motion.op_override(geom, op):
         return None
-    if not rack_logic.slot_has_plate(rack, slot - 1, (data or {}).get("slots") or {}) \
-            or fits_under_plate(geom, rack, "store", slot):
-        return None
-    return STORE_LIFT.format(rack)
+    if rack_logic.slot_has_plate(rack, slot - 1, (data or {}).get("slots") or {}) \
+            and not fits_under_plate(geom, rack, "store", slot):
+        return STORE_LIFT.format(rack)
+    if rack_logic.slot_has_plate(rack, slot + 1, (data or {}).get("slots") or {}):
+        return STORE_BELOW.format(f"{rack}-{slot}")
+    below = rack_logic.compact_covered(data, gap=1).get(f"{rack}-{slot}")
+    return STORE_COVERED.format(f"{rack}-{slot}", below[0]) if below else None
 
 
+STORE_BELOW = ("Fach {0}: Das Fach darunter ist belegt, der Greifer passt nicht dazwischen — "
+               "ein höheres Fach nehmen")
+STORE_COVERED = ("Fach {0}: Bis dicht darunter reicht der Druck aus Fach {1}, der Greifer passt nicht "
+                 "dazwischen — ein höheres Fach nehmen")
 STORE_LIFT = ("Regal {0}: Der Arm hebt beim Ablegen zu hoch an, die Platte stieße an die darüber "
               "(Kalibrierung, Ablegen)")
 

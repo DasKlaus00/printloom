@@ -132,6 +132,7 @@ def mr(monkeypatch):
     monkeypatch.setattr(arm_owner, "_request", ECHT)
     monkeypatch.setattr(arm_owner, "READ_PAUSE_S", 0)
     arm_owner._written.clear()
+    arm_owner._down.clear()
     af._farm.pop("arm_check", None)
     monkeypatch.setattr(control, "_load_geometry", lambda: motion.merge_defaults(None))
     monkeypatch.setattr(control, "_rack_config", lambda: None)
@@ -578,3 +579,251 @@ def test_jede_sendestelle_am_arm_ist_geschuetzt():
             assert any(w in text for w in ("arm_owner.require(", "_assert_arm_ours(",
                                            "_fire_moonraker_script(f")), f"{datei.name}:{node.name}"
     assert {"_do_macro", "execute_macro", "_fire_moonraker_script", "jog_ottoeject"} <= set(stellen)
+
+
+# ── Zweites Gegenlesen: Druck in der Pause vom Greifer, Stopp, Aufräumen ─────
+def _druck_am_greifer(monkeypatch, holding="printed", status="printing", zyklus=("eject", "store")):
+    """Laufende Farm, Job 1 hat Fach 1-2 reserviert; Buchungen am Regal nur im Speicher."""
+    regal = {"num_racks": 1, "slots": {"1-2": {"status": "printing"}}}
+
+    async def leer(*a, **kw):
+        pass
+
+    def buchen(slot, status, *a, **kw):
+        regal["slots"][slot]["status"] = status
+
+    def pruefen(job):
+        if regal["slots"][job["slot"]]["status"] != "printing":
+            raise RuntimeError("nicht reserviert")
+    for name, ersatz in (("_saved_gate", leer), ("_rack_data", lambda: regal), ("_rack_update", buchen),
+                         ("_assert_store_slot", pruefen), ("_store_problem", lambda job: None),
+                         ("_book_op", lambda *a: None)):
+        monkeypatch.setattr(af, name, ersatz)
+    monkeypatch.setattr(motion, "build_op", lambda *a, **kw: FAHRT)
+    monkeypatch.setattr(motion, "op_uses_gcode", lambda *a, **kw: False)
+    af._farm.update(jobs=[{"id": 1, "status": status, "slot": "1-2", "fileName": "a.3mf"}], current_job_id=1,
+                    arm={"holding": holding, "from": "1-1", "job_id": 1},
+                    _cycle=[{"type": "app_op", "value": op} for op in zyklus])
+    af._farm.pop("_print_taken", None)
+    return regal
+
+
+EINLAGERN = [{"type": "app_op", "value": "store"}, {"type": "macro", "value": "STORE_TO_RACK RACK=1 SLOT=2"}]
+
+
+def _lagern(schritt):
+    return af._run_step_checked(dict(schritt), af._farm["jobs"][0], None, False, 1, 0, [], [])
+
+
+@pytest.mark.parametrize("schritt", EINLAGERN)
+@pytest.mark.parametrize("weg", ["bestaetigt", "quittiert"])
+def test_druck_vom_greifer_genommen_wird_nicht_eingelagert(farm, monkeypatch, schritt, weg):
+    regal = _druck_am_greifer(monkeypatch)
+    if weg == "bestaetigt":
+        af._farm["arm_check"] = True
+
+    async def lauf():
+        if weg == "quittiert":
+            af._farm["paused"] = True
+        task = asyncio.create_task(_lagern(schritt))
+        await _bis(lambda: af._farm["paused"])
+        if weg == "bestaetigt":
+            await control.confirm_arm_check()
+        else:
+            await af.dismiss_recovery({"bed_cleared": False})
+        await _weiter()
+        with pytest.raises(af._TakenByHand):
+            await asyncio.wait_for(task, 10)
+    asyncio.run(lauf())
+    assert farm.fahrten() == [] and regal["slots"]["1-2"]["status"] == "locked"
+    assert not af._farm.get("_restart_job")
+
+
+def test_leere_platte_in_der_pause_abgenommen_beginnt_den_job_neu(farm, monkeypatch):
+    regal = _druck_am_greifer(monkeypatch, holding="empty", status="running")
+    af._farm.update(arm_check=True, paused=True)
+    asyncio.run(control.confirm_arm_check())
+    assert af._farm["_restart_job"] is True and regal["slots"]["1-2"]["status"] == "printing"
+
+
+@pytest.mark.parametrize("schritt", EINLAGERN)
+def test_ohne_gebuchten_druck_keine_einlagerfahrt(farm, monkeypatch, schritt):
+    _druck_am_greifer(monkeypatch, holding="none")
+    with pytest.raises(af._TakenByHand):
+        asyncio.run(_lagern(schritt))
+    assert farm.fahrten() == []
+
+
+def test_zyklus_ohne_erkanntes_auswerfen_lagert_wie_bisher(farm, monkeypatch):
+    _druck_am_greifer(monkeypatch, holding="none", zyklus=("store",))
+    asyncio.run(_lagern(EINLAGERN[0]))
+    assert len(farm.fahrten()) == 1
+
+
+@pytest.mark.parametrize("tor", ["_await_release", "_store_gate"])
+def test_stopp_waehrend_der_frist_haengt_nicht(farm, monkeypatch, tor):
+    gefragt = []
+
+    def frist():
+        gefragt.append(1)
+        assert len(gefragt) < 50, "dreht ohne Pause"
+        return True
+    monkeypatch.setattr(af.rack_store, "holding", frist)
+    monkeypatch.setattr(af, "_assert_store_slot", lambda job: None)
+    monkeypatch.setattr(af, "_store_problem", lambda job: ("belegt", "x"))
+    af._farm["stopping"] = True
+    coro = af._await_release() if tor == "_await_release" else af._store_gate({"id": 1, "slot": "1-2"})
+    with pytest.raises(RuntimeError, match="Gestoppt"):
+        asyncio.run(coro)
+
+
+def test_parken_am_ende_darf_den_lauf_nicht_haengen_lassen(farm, monkeypatch):
+    """Die Haltepause des Arms ist keine Exception; im Aufräumen bliebe sonst „läuft“ stehen."""
+    async def fahrt(name, *a, **kw):
+        raise af._ArmHeld("fremd", "arm_foreign")
+
+    async def nichts(*a, **kw):
+        return None
+    geholt = []
+
+    async def wahl(device, use_ams):
+        geholt.append(1)
+        if len(geholt) > 1:
+            raise KeyError("intern")
+        return af._farm["jobs"][0], False
+
+    async def wartend():
+        return af._farm["jobs"][0], False
+    for name in ("_crash_gate", "_ensure_ams_ready", "_read_energy_kwh", "_foreign_print", "_full_report",
+                 "_check_before_job", "_exec_sequence", "_notify", "_redo_gate"):
+        if hasattr(af, name):
+            monkeypatch.setattr(af, name, nichts)
+    for name in ("_record_event", "_record_failure", "_record_completed", "_rack_update", "_release_reserved",
+                 "_book_stored", "_record_success", "_record_duration", "_refresh_live_settings",
+                 "_note_run", "_warn_risky_bed_moves"):
+        monkeypatch.setattr(af, name, lambda *a, **kw: None)
+    monkeypatch.setattr(af, "_job_filament_g", nichts)
+    monkeypatch.setattr(af, "_do_macro", fahrt)
+    monkeypatch.setattr(af, "_arm_gate", nichts)
+    monkeypatch.setattr(af, "_pick_job", wahl)
+    monkeypatch.setattr(af, "_read_sequences", lambda: None)
+    monkeypatch.setattr(af, "_now_in_operating_window", lambda *a: True)
+    monkeypatch.setattr(af, "_free_reserved_slots", lambda: [])
+    monkeypatch.setitem(af._farm, "idle", False)
+    af._farm["jobs"] = [{"id": i, "status": "pending", "fileName": "a.3mf", "slot": "1-0"} for i in (1, 2)]
+    asyncio.run(asyncio.wait_for(af._run_farm(2, False, 1, 0, [], [{"type": "wait_print"}]), 10))
+    assert af._farm["running"] is False and len(geholt) == 2
+
+
+def test_nach_dem_stopp_faehrt_nur_das_gewollte(farm):
+    af._farm["stopping"] = True
+    with pytest.raises(RuntimeError, match="Gestoppt"):
+        asyncio.run(af._do_macro(FAHRT))
+    assert farm.fahrten() == []
+    asyncio.run(af._do_macro(FAHRT, _after_stop=True))
+    assert len(farm.fahrten()) == 1
+
+
+def test_auswurf_tor_merkt_sich_die_frist_vor_der_pruefung(monkeypatch):
+    geprueft = []
+
+    def verloren(job):
+        geprueft.append(1)
+        return ("weg", "x") if len(geprueft) == 1 else None
+
+    async def nichts(*a, **kw):
+        pass
+
+    async def halt(*a, **kw):
+        raise AssertionError("Halt trotz Frist")
+    monkeypatch.setattr(af.rack_store, "holding", lambda: not geprueft)
+    for name, ersatz in (("_eject_gates", nichts), ("_await_release", nichts), ("_reservation_lost", verloren),
+                         ("_store_problem", lambda job: None), ("_move_reservation", lambda *a: False),
+                         ("_hold_until_resumed", halt)):
+        monkeypatch.setattr(af, name, ersatz)
+    asyncio.run(af._eject_room_gate({"slot": "1-1"}, None))
+
+
+def test_ruecknahme_der_fahrtmarke_laesst_den_druckstart_stehen(farm):
+    af._farm.update(arm={"holding": "printed", "from": "", "job_id": 1}, bed="empty")
+    af._mark_in_motion("store")
+    af._set_bed("printing")                      # nebenher in der ∥-Gruppe
+    af._farm["_bed_load"] = {"job": 2, "mm": 10.0}
+    af._undo_mark()
+    assert af._farm["bed"] == "printing" and af._farm["_bed_load"] == {"job": 2, "mm": 10.0}
+    assert af._farm["arm"]["holding"] == "printed"
+
+
+def test_ruecknahme_beim_einlegen_gibt_das_bett_frei(farm):
+    af._farm.update(arm={"holding": "empty", "from": "", "job_id": 1}, bed="empty")
+    af._mark_in_motion("place")
+    af._undo_mark()
+    assert af._farm["bed"] == "empty"
+
+
+def test_vorstart_prueft_nach_der_haltepause_ob_er_noch_darf(farm, monkeypatch):
+    fahrten = []
+
+    async def fahrt(name, *a, **kw):
+        fahrten.append(name)
+        raise af._ArmHeld("fremd", "arm_foreign")
+
+    async def halt(held):
+        af._farm["_prep_stop"] = True
+        assert len(fahrten) < 3
+    monkeypatch.setattr(af, "_do_macro", fahrt)
+    monkeypatch.setattr(af, "_arm_hold", halt)
+    af._farm["_prep_stop"] = False
+    asyncio.run(af._prep_steps([{"type": "macro", "value": "OPEN_DOOR"}], "1-1", None))
+    assert len(fahrten) == 1
+
+
+def test_pruefvermerk_laesst_den_unterbrochenen_lauf_stehen(farm, monkeypatch, tmp_path):
+    monkeypatch.setattr(af, "STATE_PATH", str(tmp_path / "state.json"))
+    monkeypatch.setattr(af, "_lock_reserved_slots", lambda: None)
+    stand = {"running": True, "job_name": "a.3mf", "bed": "empty",
+             "arm": {"holding": "printed", "from": "", "job_id": 1}}
+    af.storage.write_json(af.STATE_PATH, stand)
+    af._farm.update(running=False, recovery=dict(stand), arm=dict(stand["arm"]))
+    af.need_arm_check()
+    gespeichert = af.storage.read_json(af.STATE_PATH, {})
+    assert gespeichert["running"] is True and gespeichert["job_name"] == "a.3mf" and gespeichert["arm_check"]
+    asyncio.run(control.confirm_arm_check())
+    gespeichert = af.storage.read_json(af.STATE_PATH, {})
+    assert gespeichert["running"] is True and gespeichert["arm_check"] is False
+    assert gespeichert["arm"]["holding"] == "none" == af._farm["recovery"]["arm"]["holding"]
+
+
+def test_gescheiterter_start_nimmt_farm_laeuft_am_arm_zurueck(farm, monkeypatch):
+    af._farm["running"] = False
+
+    async def scheitert(req, adopt=None):
+        await arm_owner.require(farm.base, claim=True, farm_running=True)
+        raise HTTPException(409, "x")
+    monkeypatch.setattr(af, "_start_farm", scheitert)
+
+    async def lauf():
+        with pytest.raises(HTTPException):
+            await af.start_farm(af.StartRequest(bambu_id=1, use_ams=False, poll_interval=5, min_print_minutes=1))
+        await asyncio.gather(*af._side_tasks)
+    asyncio.run(lauf())
+    assert farm.items["arm_owner"]["farm_running"] is False
+
+
+def test_nicht_erreichbarer_arm_wird_einmal_gemeldet_und_seltener_gelesen(farm, monkeypatch, caplog):
+    tot = "http://127.0.0.1:9"
+    monkeypatch.setattr(arm_owner, "READ_PAUSE_S", 0)
+    for _ in range(3):
+        with pytest.raises(arm_owner.ArmUnreachable):
+            asyncio.run(arm_owner.read(tot))
+    assert sum("not reachable" in r.message for r in caplog.records) == 1
+    gelesen = []
+
+    async def lesen(base, **kw):
+        gelesen.append(1)
+        raise arm_owner.ArmUnreachable(arm_owner.NO_ANSWER)
+    monkeypatch.setattr(arm_owner, "require", lesen)
+    af._farm["idle"] = True
+    for _ in range(5):
+        asyncio.run(af._idle_arm_gate())
+    assert len(gelesen) == 1

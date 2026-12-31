@@ -1635,6 +1635,8 @@ async def _await_release() -> None:
     abwarten, bevor die Farm deswegen anhält oder einen Job zurückstellt."""
     while rack_store.holding() and not _farm.get("stopping"):
         await asyncio.sleep(0.5)
+    if _farm.get("stopping"):       # sonst drehten die Tore ohne Pause und führen danach los
+        raise RuntimeError("Gestoppt")
 
 
 async def _assign_slot_while_printing(job: dict, height_mm: float) -> bool:
@@ -1998,7 +2000,11 @@ def need_arm_check() -> None:
     if _farm.get("arm_check"):
         return
     _farm["arm_check"] = True
-    mark_position_unknown("Arm übernommen")
+    if _farm.get("recovery"):
+        _farm["needs_home"] = True
+        _patch_state(arm_check=True, needs_home=True)
+    else:
+        mark_position_unknown("Arm übernommen")
     _log("⚠ Ein anderes Printloom hat den Arm bewegt — Greifer, Druckbett und Regal ansehen und bestätigen",
          en="⚠ Another Printloom has moved the arm — check gripper, print bed and rack and confirm")
 
@@ -2023,8 +2029,17 @@ async def arm_checked() -> None:
         except arm_owner.ArmRefused as e:
             raise HTTPException(e.status, str(e))
     _farm.pop("arm_check", None)
-    _print_off_gripper((_farm.get("arm") or {}).get("holding", "none"))
-    _set_arm("none")
+    holding, bed = (_farm.get("arm") or {}).get("holding", "none"), _farm.get("bed")
+    _print_off_gripper(holding)
+    if _farm.get("recovery"):
+        _farm["arm"] = dict(_ARM_EMPTY)
+        for key in ("_moving_plate", "_arm_was_empty", "_hand_plate"):
+            _farm.pop(key, None)
+        _farm["recovery"] = {**_farm["recovery"], "arm": dict(_ARM_EMPTY), "hand_plate": False}
+        _patch_state(arm=dict(_ARM_EMPTY), hand_plate=False, arm_check=False)
+    else:
+        _set_arm("none")
+    _note_plates_removed(holding, bed)
     if _farm.get("error_class") == "arm_unchecked":
         _farm["error_class"], _farm["error"] = "confirmed", None
     _log("✓ Bestätigt — Greifer leer, Druckbett und Regal wie eingetragen",
@@ -2098,10 +2113,22 @@ async def _arm_gate(moves: bool = False) -> None:
             await arm_owner.require(base, claim=moves, moves=moves, farm_running=_farm_drives())
     except arm_owner.ArmUnreachable as e:
         if not moves:
+            _farm["_arm_read_after"] = _time.monotonic() + IDLE_UNREACHABLE_S
             return
         raise _arm_refusal(e) from e
     except arm_owner.ArmRefused as e:
         raise _arm_refusal(e) from e
+
+
+# So lange liest die Farm im Leerlauf nach einem Ausfall nicht erneut.
+IDLE_UNREACHABLE_S = 30.0
+
+
+async def _idle_arm_gate() -> None:
+    """Die Armsperre am Anfang der Job-Schleife. Sie läuft im Leerlauf alle zwei Sekunden."""
+    if _farm.get("idle") and _time.monotonic() < _farm.get("_arm_read_after", 0.0):
+        return
+    await _redo(_arm_gate)
 
 
 async def _arm_hold(held: _ArmHeld) -> None:
@@ -2126,6 +2153,11 @@ def _undo_mark() -> None:
     if before is None:
         return
     for key in _MARKED:
+        # Das Bett nur, wenn diese Fahrt es gebucht hat: In der ∥-Gruppe kann nebenher ein Druck
+        # gestartet worden sein, der sonst vergessen wäre.
+        if key in ("bed", "_bed_load", "_bed_job") and not (
+                before.get("_sets_bed") and _farm.get("bed") == "plate"):
+            continue
         if key in before:
             _farm[key] = before[key]
         else:
@@ -2159,7 +2191,7 @@ def _recheck_before_send(name: str, owner: Optional[str], moves: int) -> None:
 ACCEL_STILL_TRIES, ACCEL_STILL_PAUSE_S = 12, 2.0
 
 
-async def _restore_accel(url: str, estops: int, was_stopping: bool) -> None:
+async def _restore_accel(url: str, estops: int, after_stop: bool) -> None:
     """Die liegengebliebene Beschleunigung vor einer Fahrt der Farm zurücksetzen. Gelingt das
     nicht, ist nichts gefahren: _ArmBlocked."""
     from app.routers import control as _control
@@ -2175,7 +2207,7 @@ async def _restore_accel(url: str, estops: int, was_stopping: bool) -> None:
             raise _ArmBlocked(str(e), "arm_accel", 502) from e
         await asyncio.sleep(ACCEL_STILL_PAUSE_S)
         if _control.estop_count() != estops or _notaus_silent() or (
-                _farm.get("running") and _farm.get("stopping") and not was_stopping):
+                _farm.get("running") and _farm.get("stopping") and not after_stop):
             raise arm_owner.ArmRefused("Gestoppt")
         _check_restart()
         # Während des Wartens kann der Arm den Besitzer gewechselt haben.
@@ -2191,12 +2223,13 @@ def _stop_on_emergency(name: str, db) -> None:
 
 
 async def _do_macro(name: str, _recover: bool = True, _home: bool = True,
-                    _time_factor: float = 1.0):
-    """`_home=False`: nie selbst referenzieren (der Aufrufer fährt das als eigene
+                    _time_factor: float = 1.0, _after_stop: bool = False):
+    """`_after_stop`: in der gestoppten Farm trotzdem fahren (nur das Parken am Ende).
+    `_home=False`: nie selbst referenzieren (der Aufrufer fährt das als eigene
     Fahrt). `_time_factor` streckt das Zeitlimit bei verringertem Tempo."""
     _check_restart()
     from app.routers import control as _control
-    estops, was_stopping = _control.estop_count(), bool(_farm.get("stopping"))
+    estops = _control.estop_count()
     name = "\n".join(name.splitlines())       # Zeilen wie in den Prüfungen (control.send_klipper_gcode)
     db = SessionLocal()
     try:
@@ -2231,7 +2264,7 @@ async def _do_macro(name: str, _recover: bool = True, _home: bool = True,
         _log("⌂ Position unbekannt (Notaus/Abbruch) — referenziere zuerst…", en="⌂ Position unknown (emergency stop/abort) — homing first…")
         _farm["needs_home"] = False
         try:
-            await _do_macro("OTTOEJECT_HOME", _recover=False)
+            await _do_macro("OTTOEJECT_HOME", _recover=False, _after_stop=_after_stop)
         except (_ArmHeld, arm_owner.ArmRefused):
             _farm["needs_home"] = True      # nichts gefahren
             raise
@@ -2295,14 +2328,14 @@ async def _do_macro(name: str, _recover: bool = True, _home: bool = True,
             waited = arm_accel.pending()
             if waited:
                 owner, moves = motion_owner(ignore_farm=True), hand_moves()
-                await _restore_accel(url, estops, was_stopping)
+                await _restore_accel(url, estops, _after_stop)
                 await still_ours()
             try:
                 async with httpx.AsyncClient(timeout=limit) as client:
                     # Ab hier kein await mehr bis zum Senden: Notaus oder Stopp während der
                     # Prüfungen oben gelten noch.
                     if _control.estop_count() != estops or (
-                            _farm.get("running") and _farm.get("stopping") and not was_stopping):
+                            _farm.get("running") and _farm.get("stopping") and not _after_stop):
                         raise arm_owner.ArmRefused("Gestoppt")
                     if waited:
                         _recheck_before_send(name, owner, moves)
@@ -2346,8 +2379,8 @@ async def _do_macro(name: str, _recover: bool = True, _home: bool = True,
             _persist_state()
             raise _NotHomed(NO_HOMING_WITH_PLATE)
         _log("⚠ OTTOeject war nicht referenziert (Motoren nach Leerlauf aus) — homen und erneut versuchen…", en="⚠ OTTOeject was not homed (motors off after idle) — homing and retrying…")
-        await _do_macro("OTTOEJECT_HOME", _recover=False)
-        await _do_macro(name, _recover=False)
+        await _do_macro("OTTOEJECT_HOME", _recover=False, _after_stop=_after_stop)
+        await _do_macro(name, _recover=False, _after_stop=_after_stop)
         return
     # Das ganze Skript nur ins Support-Log; die Meldung bleibt eine Zeile.
     logger.warning(f"OTTOeject move rejected (HTTP {r.status_code}): {body[:2000]}\nscript:\n{send}")
@@ -2930,6 +2963,8 @@ def _note_plates_removed(holding_before, bed_before) -> None:
     noch nicht gedruckt, beginnt er neu statt mit dem nächsten Schritt weiterzumachen."""
     if not _farm.get("running"):
         return
+    if _farm.get("current_job_id") is not None and _farm.get("_print_taken") == _farm["current_job_id"]:
+        return          # der fertige Druck: kein zweites Mal drucken
     status = next((j.get("status") for j in _farm["jobs"]
                    if j.get("id") == _farm.get("current_job_id")), None)
     if status not in ("running", "sending"):
@@ -3863,6 +3898,9 @@ async def _prep_steps(steps: list, slot: str, device: Device) -> bool:
 
         async def one():
             nonlocal complete
+            if _farm["stopping"] or _farm.get("_prep_stop"):    # auch nach einer Haltepause
+                complete = False
+                return
             t = step.get("type", "")
             _farm["_prep_moves"] = t != "delay"
             if t == "macro":
@@ -4882,13 +4920,18 @@ def set_hand_plate(holds: bool) -> None:
     if not _farm.get("recovery"):
         _persist_state()
         return
-    # Ganz gespeichert ginge die Meldung verloren, siehe homed_by_hand: nur das Feld nachziehen.
+    _patch_state(hand_plate=holds)
+
+
+def _patch_state(**fields) -> None:
+    """Bei offenem unterbrochenem Lauf: ganz gespeichert ginge die Meldung verloren (siehe
+    homed_by_hand), also nur diese Felder nachziehen."""
     try:
         state = storage.read_json_checked(STATE_PATH, None, expect=dict)
         if state:
-            storage.write_json(STATE_PATH, {**state, "hand_plate": holds})
+            storage.write_json(STATE_PATH, {**state, **fields})
     except (OSError, storage.BrokenFile) as e:
-        logger.warning(f"plate on the gripper not saved: {e}")
+        logger.warning(f"farm state field not saved: {e}")
 
 
 def _macro_kind(val: str) -> Optional[str]:
@@ -4996,6 +5039,10 @@ def _store_problem(job: dict) -> Optional[tuple]:
 async def _store_gate(job: dict) -> None:
     """Vor dem Einlagern: eigenes Fach reserviert und genug Platz darum?"""
     while True:
+        if _farm.get("stopping"):
+            raise RuntimeError("Gestoppt")
+        if job.get("id") is not None and _farm.get("_print_taken") == job["id"]:
+            _require_print("store", job)
         held = rack_store.holding()
         _assert_store_slot(job)
         problem = _store_problem(job)
@@ -5077,10 +5124,11 @@ async def _eject_room_gate(job: dict, device) -> None:
     moved = looked = False
     while True:
         await _eject_gates(device)
+        held = rack_store.holding()     # vor dem Prüfen: Läuft die Frist dabei ab, kein Halt
         problem = _reservation_lost(job) or _store_problem(job)
         if not problem:
             return
-        if rack_store.holding():        # wie beim Einlager-Tor: erst die Frist abwarten
+        if held:                        # wie beim Einlager-Tor: erst die Frist abwarten
             await _await_release()
             continue
         if not moved and (looked or not _slot_changed_by_hand(job)) and _move_reservation(job, problem[0]):
@@ -5103,6 +5151,7 @@ def _mark_in_motion(op: Optional[str]) -> None:
     if op in ("grab", "grab_magazine", "store", "eject", "place", "load"):
         _farm["_before_mark"] = {k: dict(_farm[k]) if isinstance(_farm[k], dict) else _farm[k]
                                  for k in _MARKED if k in _farm}
+        _farm["_before_mark"]["_sets_bed"] = op in ("place", "load")
         gripper_uncertain()
     if op in ("place", "load"):
         # Liegt die Platte nach einem Abbruch schon halb im Drucker, gilt das Bett als belegt.
@@ -5603,6 +5652,7 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
         _log(f"▶ {val}" + (f"  →  Printloom-G-code ({op_used})" if op_used else ""), en=f"▶ {val}" + (f"  →  Printloom G-code ({op_used})" if op_used else ""))
         if op_used:
             await _door_gate(op_used, _farm.get("geometry") or _load_farm_geometry())
+        _require_print(kind, job)
         await _require_plate(kind)
         _mark_in_motion(kind)
         await _drive_step(kind, send_val, job)
@@ -5650,6 +5700,7 @@ async def _exec_step(step: dict, job: dict, device: Device, use_ams: bool,
                                   empty_y=await _empty_arm_y(op, geom),
                                   empty_arm=await _empty_arm(op, geom))
         _log(f"▶ Printloom-Op: {op}" + (f" (Regal {rk} Fach {sl})" if (is_grab or is_store) else ""), en=f"▶ Printloom op: {op}" + (f" (rack {rk} slot {sl})" if (is_grab or is_store) else ""))
+        _require_print(op, job)
         await _require_plate(op)
         _mark_in_motion(op)
         await _drive_step(op, script, job)   # Klipper HTTP blocks until movement is complete
@@ -6530,7 +6581,8 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
         _old_task.cancel()
     _farm.pop("_moon_homing", None)   # Homing-Antwort eines früheren Laufs (U1)
     for key in ("_deferred_waiting", "_skip_job", "_restart_job", "_storing", "_resume_due",
-                "_moving_plate", "_known_run", "_printer_held", "_z_homed_on", "_before_mark"):
+                "_moving_plate", "_known_run", "_printer_held", "_z_homed_on", "_before_mark",
+                "_print_taken", "_arm_read_after"):
         _farm.pop(key, None)
     for job in _farm["jobs"]:
         job.pop("deferred", None)     # dieser Lauf prüft neu
@@ -6572,7 +6624,7 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
             # etwas daran (oder ist es unbekannt), erst klären, bevor überhaupt etwas fährt:
             # Als Nächstes käme Parken oder die Referenzfahrt.
             try:
-                await _redo(_arm_gate)
+                await _idle_arm_gate()
                 await _gripper_gate("Nächster Job")
             except RuntimeError:
                 break
@@ -6935,8 +6987,8 @@ async def _run_farm(bambu_id: int, use_ams: bool, poll_sec: int, min_min: int,
         elif completed > 0:
             _log("Abschluss: OTTOeject parken…", en="Finish: parking the OTTOeject…")
             try:
-                await _do_macro("PARK_OTTOEJECT")
-            except Exception as e:
+                await _do_macro("PARK_OTTOEJECT", _after_stop=True)
+            except (_ArmHeld, Exception) as e:      # im Aufräumen wird nicht gehalten
                 _log(f"Warnung PARK_OTTOEJECT: {e}", en=f'Warning PARK_OTTOEJECT: "{e}"')
 
         # Reset any slots still reserved as 'printing' — plate was grabbed, farm
@@ -7287,7 +7339,16 @@ def _exclusive_start():
 @router.post("/start")
 async def start_farm(req: StartRequest):
     with _exclusive_start():
-        return await _start_farm(req)
+        return await _start_or_release(req)
+
+
+async def _start_or_release(req: StartRequest, adopt=None):
+    """Scheitert der Start nach dem Eintrag am Arm, „Farm läuft“ dort zurücknehmen."""
+    try:
+        return await (_start_farm(req) if adopt is None else _start_farm(req, adopt))
+    except BaseException:
+        _release_farm_flag()
+        raise
 
 
 async def _start_farm(req: StartRequest, adopt=None):
@@ -7944,9 +8005,44 @@ def _free_reserved_slots() -> list:
 
 def _print_off_gripper(holding: str) -> None:
     """Jemand bestätigt den Greifer als leer. Hing dort ein fertiger Druck, kann er im
-    reservierten Fach liegen. Mit einer leeren Platte im Drucker war es sicher keiner."""
-    if holding in ("printed", "unknown") and _farm.get("bed") != "plate" and not _farm.get("running"):
+    reservierten Fach liegen. Mit einer leeren Platte im Drucker war es sicher keiner.
+    In der laufenden Farm darf sein Einlagern dann nicht mehr fahren (_require_print)."""
+    if _farm.get("running"):
+        job = next((j for j in _farm.get("jobs") or [] if j.get("id") == _farm.get("current_job_id")), None)
+        before = ((_farm.get("_moving_plate") or {}).get("arm") or {}).get("holding")
+        # Unbekannt ist nicht leer: Nach dem Druckstart greift der Job keine leere Platte mehr.
+        if job and (_farm.get("arm") or {}).get("job_id") == job.get("id") and (
+                holding == "printed"
+                or holding == "unknown" and job.get("status") == "printing" and before != "empty"):
+            _farm["_print_taken"] = job["id"]
+            _lock_taken_slot(job)
+    elif holding in ("printed", "unknown") and _farm.get("bed") != "plate":
         _lock_reserved_slots()
+
+
+def _lock_taken_slot(job: dict) -> None:
+    slot = str(job.get("slot") or "")
+    if ((_rack_data() or {}).get("slots") or {}).get(slot, {}).get("status") == "printing":
+        _lock_hand_slot(slot, job.get("object_height_mm"))
+
+
+def _require_print(op: Optional[str], job: dict) -> None:
+    """Vor jedem Einlagern der Farm: Hängt laut Buchung der fertige Druck am Greifer? Sonst
+    führe der Arm leer ins Fach, oder in den Druck, den jemand dort von Hand abgelegt hat.
+    Ein Zyklus ohne erkanntes Auswerfen (eigener G-code) bucht den Druck nie an den Greifer."""
+    if op != "store":
+        return
+    if job.get("id") is None or _farm.get("_print_taken") != job["id"]:
+        if not any(start_checks.step_op(s, _macro_kind) == "eject"
+                   for s in _filter_disabled(_farm.get("_cycle") or [])):
+            return
+        holding = (_farm.get("arm") or {}).get("holding")
+        if holding == "unknown":
+            holding = ((_farm.get("_moving_plate") or {}).get("arm") or {}).get("holding")
+        if holding == "printed":
+            return
+    _lock_taken_slot(job)
+    raise _TakenByHand("Druck von Hand vom Greifer genommen — nicht eingelagert")
 
 
 def _lock_reserved_slots() -> None:
@@ -9090,7 +9186,7 @@ async def adopt_print():
         if job is None:
             raise HTTPException(409, NOT_ADOPTABLE)
         s = {**_DEFAULT_SETTINGS, **_read_checked(SETTINGS_PATH, {})}
-        return await _start_farm(StartRequest(
+        return await _start_or_release(StartRequest(
             bambu_id=_farm["recovery"]["bambu_id"], use_ams=s["use_ams"], poll_interval=s["poll_interval"],
             min_print_minutes=s["min_print_minutes"]), adopt=job["id"])
 
