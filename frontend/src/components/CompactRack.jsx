@@ -93,7 +93,7 @@ export function TopSpace({ topOpen, topLimit, lift, space, error, onChange }) {
             {tr('Gemeint ist die Höhe des Drucks. Höhere Drucke legt die Farm von selbst tiefer.')}{' '}
             {lift == null
               ? tr('Beim Einlegen hebt der Arm den Druck an. Um wie viel, ist noch nicht bekannt. So viel muss über dem Druck zusätzlich frei sein.')
-              : tr('Der Arm hebt den Druck beim Einlegen um {0} mm an. Mit Platte und Luft müssen ab der Auflage in Fach 1 {1} mm mehr frei sein, als der Druck hoch ist.', lift, space)}
+              : tr('Der Arm hebt den Druck beim Einlegen um {0} mm an. In Fach 1 müssen mit Platte und Luft ab der Auflage {1} mm mehr frei sein, als der Druck hoch ist.', lift, space)}
           </span>
         </label>
       )}

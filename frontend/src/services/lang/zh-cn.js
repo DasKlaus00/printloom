@@ -3081,7 +3081,7 @@ export default {
   "Höchster Druck im obersten Fach (mm)": "最上层格位的最大打印高度 (mm)",
   "Gemeint ist die Höhe des Drucks. Höhere Drucke legt die Farm von selbst tiefer.": "这里指打印件的高度。更高的打印件，农场会自动放到更低的位置。",
   "Beim Einlegen hebt der Arm den Druck an. Um wie viel, ist noch nicht bekannt. So viel muss über dem Druck zusätzlich frei sein.": "放入时机械臂会抬高打印件。抬高多少目前未知。打印件上方还需额外留出相应的空间。",
-  "Der Arm hebt den Druck beim Einlegen um {0} mm an. Mit Platte und Luft müssen ab der Auflage in Fach 1 {1} mm mehr frei sein, als der Druck hoch ist.": "放入时机械臂会将打印件抬高 {0} mm。加上打印板和余量，从格位 1 的支撑面算起，空余高度必须比打印件高度多 {1} mm。",
+  "Der Arm hebt den Druck beim Einlegen um {0} mm an. In Fach 1 müssen mit Platte und Luft ab der Auflage {1} mm mehr frei sein, als der Druck hoch ist.": "放入时机械臂会将打印件抬高 {0} mm。加上打印板和余量，从格位 1 的支撑面算起，空余高度必须比打印件高度多 {1} mm。",
   "Fach {0}: Hier passen höchstens {1} mm, sonst stößt der Druck über dem obersten Fach an": "格位 {0}：此处最高只能放 {1} mm，否则打印件会碰到最上层格位上方的障碍物",
   "Höhe des Drucks unbekannt, und über dem obersten Fach ist nur begrenzt Platz — nicht in Fach {0} gelegt": "打印高度未知，且最上层格位上方空间有限 — 未放入格位 {0}",
   "Regal {0}: Über dem obersten Fach ist nur Platz für {1} mm. So tief, wie der Druck liegen müsste, ist kein Fach frei": "货架 {0}：最上层格位上方只能容纳 {1} mm。打印件需要放到更低处，但那里没有空闲格位",
