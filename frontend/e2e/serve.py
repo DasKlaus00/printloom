@@ -22,9 +22,11 @@ for old in Path(tempfile.gettempdir()).glob(PREFIX + "*"):
     if time.time() - old.stat().st_mtime > 86400:
         shutil.rmtree(old, ignore_errors=True)
 DATA = tempfile.mkdtemp(prefix=PREFIX)
-os.environ.update(PRINTLOOM_DATA_DIR=DATA, PRINTLOOM_NO_BROWSER="1")
+os.environ.update(PRINTLOOM_DATA_DIR=DATA, PRINTLOOM_NO_BROWSER="1", NO_PROXY="*", no_proxy="*")
 os.environ.pop("PRINTLOOM_RUNTIME", None)
 sys.dont_write_bytecode = True
+# Auch auf diesem Rechner tabu: laufendes Printloom und Moonraker.
+TABOO_PORTS = {7125, 8000, 8755, 8756}
 
 
 def _local(host) -> bool:
@@ -35,6 +37,8 @@ def _local(host) -> bool:
 def _check(address):
     if isinstance(address, tuple) and not _local(address[0]):
         raise OSError(10013, f"UI test: connection to {address[0]} blocked")
+    if isinstance(address, tuple) and address[1] in TABOO_PORTS:
+        raise OSError(10013, f"UI test: port {address[1]} blocked")
 
 
 def _guard(original):

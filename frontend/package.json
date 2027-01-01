@@ -11,7 +11,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "lint:ci": "eslint src --ext .js,.jsx --no-eslintrc -c .eslintrc.ci.json",
-    "test:ui": "playwright test"
+    "test:ui": "vite build && playwright test"
   },
   "dependencies": {
     "axios": "^1.6.2",

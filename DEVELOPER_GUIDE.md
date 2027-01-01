@@ -375,15 +375,16 @@ python -m pytest -k "magazin" -q
 cd frontend
 npm test              # vitest
 npm run lint:ci       # nur Absturz-Regeln
-npm run build && npm run test:ui   # jede Seite in Handy-, iPad- und 21:9-Breite (ca. 4 Min.)
+npm run test:ui       # baut, öffnet jede Seite in Handy-, iPad- und 21:9-Breite (ca. 8 Min.)
 npm run build
 ```
 
 `test:ui` (Playwright, `frontend/e2e/`) startet zwei eigene Server mit Temp-Datenordner, einen leeren
 und einen mit erfundenen, nicht erreichbaren Geräten; beide dürfen nur 127.* ansprechen. Rot wird er bei
-Absturz, JS-Fehler, Serverfehler 500, Aufruf nach außen und seitlichem Überlauf. Er nutzt das
-installierte Edge (`PRINTLOOM_UI_BROWSER=chrome` für Chrome) und das Python aus `.venv-build`
-(sonst `PRINTLOOM_UI_PYTHON`). `PRINTLOOM_UI_SHOTS=<Ordner>` legt Bilder ab. Läuft nur lokal, nicht in der CI.
+Absturz, JS-Fehler, abgelehnter Anfrage (außer 502/503: Gerät nicht erreichbar), Aufruf nach außen und
+seitlichem Überlauf; was eine Karte mit `overflow-hidden` abschneidet, sieht er nicht. Er nutzt das
+installierte Edge (`PRINTLOOM_UI_BROWSER=chrome` für Chrome) und `PRINTLOOM_UI_PYTHON`, sonst das Python
+aus `.venv-build`. `PRINTLOOM_UI_SHOTS=<Ordner>` legt Bilder ab. Läuft nur lokal, nicht in der CI.
 
 ### Was getestet wird — und was nicht
 

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { defineConfig } from '@playwright/test'
 
-/* Oberflächen-Test: `npm run build`, dann `npm run test:ui`. Startet zwei eigene
+/* Oberflächen-Test: `npm run test:ui` (baut zuerst). Startet zwei eigene
    Printloom-Server mit Temp-Datenordner (e2e/serve.py), nie eine laufende Installation.
    Browser: das installierte Edge, es wird keiner geladen (anders: PRINTLOOM_UI_BROWSER=chrome). */
 const venv = process.platform === 'win32' ? '../.venv-build/Scripts/python.exe' : '../.venv-build/bin/python'
@@ -13,11 +13,6 @@ const server = (port, kind) => ({
   timeout: 60_000,
 })
 
-const SIZES = {
-  handy: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
-  ipad: { viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true },
-  breit: { viewport: { width: 2560, height: 1080 } },
-}
 const SERVERS = { leer: 8797, farm: 8798 }
 
 export default defineConfig({
@@ -33,10 +28,9 @@ export default defineConfig({
     serviceWorkers: 'block',
     screenshot: 'only-on-failure',
   },
-  projects: Object.entries(SERVERS).flatMap(([kind, port]) =>
-    Object.entries(SIZES).map(([size, use]) => ({
-      name: `${kind}-${size}`,
-      use: { ...use, baseURL: `http://127.0.0.1:${port}` },
-    }))),
+  // Je Server ein Worker: Zwei Fenster zugleich lösten echte Speicherkonflikte (409) aus.
+  projects: Object.entries(SERVERS).map(([kind, port]) => ({
+    name: kind, workers: 1, use: { baseURL: `http://127.0.0.1:${port}` },
+  })),
   webServer: Object.entries(SERVERS).map(([kind, port]) => server(port, kind)),
 })
