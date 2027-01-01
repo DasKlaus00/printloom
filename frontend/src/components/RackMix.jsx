@@ -74,7 +74,15 @@ function Row({ row, onChange, error, geo, rackData, tr }) {
 /** `onSame` = zurück zu lauter gleichen Regalen. */
 export default function RackMix({ rackData, onSaved, onBack, onSame }) {
   const { tr } = useLanguage()
-  const [rows, setRows] = useState(() => mixRows(rackData))
+  // Alle je gezeigten Zeilen: Wer „10“ tippt, kommt über „1“ und verlöre sonst die Eingaben darunter.
+  const [all, setAll] = useState(() => mixRows(rackData))
+  const [count, setCount] = useState(all.length)
+  const rows = all.slice(0, count)
+  const setNumber = (n) => {
+    const next = Math.max(1, Math.min(10, Math.floor(n)))
+    setAll(list => (list.length >= next ? list : resizeRows(list, next, rackData)))
+    setCount(next)
+  }
   const [typed, setTyped] = useState(null)      // null = noch nichts eingegeben
   const [geo, setGeo] = useState(null)
   const [err, setErr] = useState('')
@@ -127,11 +135,11 @@ export default function RackMix({ rackData, onSaved, onBack, onSame }) {
       <label className="block">
         <span className="block text-xs text-surface-400 mb-1">{tr('Anzahl Regale')}</span>
         <input type="number" min="1" max="10" value={rows.length} className="!w-24 text-sm"
-          onChange={e => { if (+e.target.value >= 1) setRows(r => resizeRows(r, Math.floor(+e.target.value), rackData)) }} />
+          onChange={e => { if (+e.target.value >= 1) setNumber(+e.target.value) }} />
       </label>
       {rows.map((row, i) => (
         <Row key={row.nr} row={row} geo={geo} rackData={rackData} tr={tr} error={errors[row.nr]}
-          onChange={next => setRows(list => list.map((x, n) => (n === i ? next : x)))} />
+          onChange={next => setAll(list => list.map((x, n) => (n === i ? next : x)))} />
       ))}
       {compact && <GapMeasures value={measures} onChange={setMeasures} />}
       {needsPlates && <>

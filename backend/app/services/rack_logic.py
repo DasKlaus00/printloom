@@ -642,10 +642,13 @@ def compact_top_open(data) -> bool:
 def compact_top_limit(data) -> float | None:
     """Höchster Druck im obersten Fach (mm), oder None: keine Grenze eingetragen, oder oben ist zu
     (dann gilt die strengere Regel der Fächer). Unlesbar ist nicht „ohne Grenze“, sondern 0."""
+    return top_limit_value(data) if compact_top_open(data) else None
+
+
+def top_limit_value(data) -> float | None:
+    """Die eingetragene Höhengrenze, auch wenn oben gerade zu ist. None = keine, unlesbar = 0."""
     value = _one_kind(data).get("compact_top_limit_mm")
-    if value in (None, "") or not compact_top_open(data):
-        return None
-    return stored_height(value) or 0.0
+    return None if value in (None, "") else stored_height(value) or 0.0
 
 
 def _top_reach(height_mm, data) -> float:

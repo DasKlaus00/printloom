@@ -63,10 +63,22 @@ describe('Über dem obersten Fach: Hin- und Rückweg', () => {
   })
 
   it('vom Server gemerkte Angaben stehen wieder im Feld', () => {
-    const data = saved({ compact_tops_kept: { 2: { compact_top_limit_mm: 70 }, 3: { compact_top_open: false } } })
+    const data = saved({ compact_top_open: true, compact_tops_kept: { 2: { compact_top_limit_mm: 70 }, 3: { compact_top_open: false } } })
     const [, two, three] = resizeRows(mixRows(data), 3, data).map(r => withKind(r, 'compact', data))
     expect(two).toMatchObject({ topOpen: true, topLimit: 70 })
     expect(three).toMatchObject({ topOpen: false, topLimit: null })
+  })
+
+  it('gemeinsame Angabe: Original und nach neuem Öffnen wieder Kompakt bleibt streng', () => {
+    const top = (o) => withKind(newRow(3), 'compact', saved({ compact_top_open: true, ...o }))
+    expect(top({ compact_top_limit_mm: 70 })).toMatchObject({ topOpen: true, topLimit: 70 })
+    expect(top({ compact_top_open: false })).toMatchObject({ topOpen: false })
+    const kept = { 3: { compact_top_limit_mm: 70 } }
+    expect(top({ compact_top_limit_mm: 40, compact_tops_kept: kept }).topLimit).toBe(40)
+    expect(top({ compact_top_limit_mm: 90, compact_tops_kept: kept }).topLimit).toBe(70)
+    // Gemeinsam Original, nie ein Kompakt-Regal eingerichtet: „zu“ ist dort nur ein Rückfall
+    expect(withKind(newRow(3), 'compact', { compact_configured: false, compact_top_open: false, compact_top_limit_mm: null }))
+      .toMatchObject({ topOpen: true, topLimit: null })
   })
 
   it('zu sendet null, auch wenn im Feld noch eine Zahl oder Unsinn steht', () => {

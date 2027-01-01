@@ -187,9 +187,10 @@ def _keep_top_limits(body: dict, current: dict) -> dict:
     named = body.get("rack_overrides") or {}
     keep = {}
     for r in rack_store.compact_racks(planned) & rack_store.compact_racks(current):
-        limit = rack_logic.rack_cfg(current, int(r)).get(key)
-        if limit is not None and rack_logic.rack_cfg(planned, int(r)).get(key) is None \
-                and key not in (named.get(r) or {}):
+        limit, new = (rack_logic.top_limit_value(rack_logic.rack_cfg(d, int(r))) for d in (current, planned))
+        # Ohne Angabe im Backup gälte sonst der gemeinsame Wert dieser Anlage, auch ein lockerer.
+        if limit is not None and key not in (named.get(r) or {}) \
+                and (new is None or (new > limit and key not in body)):
             keep[r] = {**(named.get(r) or {}), key: limit}
     return {**body, "rack_overrides": {**named, **keep}} if keep else body
 
@@ -208,7 +209,7 @@ def _rack_body(incoming: dict, current: dict, *, from_backup: bool) -> dict:
     Kompakt-Regal bleibt der eigene Fachabstand: Die Farm plante sonst mit einem anderen
     Abstand, als der Arm fährt. Ein BACKUP bringt die Geometrie mit und darf beides."""
     # Die gemessenen Maße sind Werte DIESER Anlage: aus dem eigenen Backup ja, aus einem Profil nie.
-    keys = _RACK_CONFIG_KEYS + (rack_store.MEASURES if from_backup else ())
+    keys = _RACK_CONFIG_KEYS + ((*rack_store.MEASURES, "compact_tops_kept") if from_backup else ())
     body = {k: incoming[k] for k in keys if incoming.get(k) is not None}
     if not body:
         return {}

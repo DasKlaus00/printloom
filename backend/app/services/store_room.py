@@ -6,6 +6,7 @@ KOPIE der Regal-Daten, für Fachwahl, Vorschau und die Prüfungen vor der Fahrt.
 gespeichert. Ohne FastAPI, liest und schreibt nichts.
 """
 import logging
+import math
 
 from app.services import forecast, geometry_check, geometry_store, rack_logic, storage
 from app.services import ottoeject_motion as motion
@@ -117,7 +118,7 @@ def rack_reasons(data: dict, height_mm: float, taken: set, real_mm=None) -> list
             continue
         fit = rack_logic.storable(height_mm, view, real_mm)
         if not fit["ok"]:
-            say("too_tall", "Regal {0}: zu hoch, hier passen höchstens {1} mm", r, round(fit["max_height_mm"]))
+            say("too_tall", "Regal {0}: zu hoch, hier passen höchstens {1} mm", r, math.floor(fit["max_height_mm"] + 1e-6))
             continue
         if rack_logic.is_compact(view):
             need = rack_logic.compact_span(height_mm, view, new=True)

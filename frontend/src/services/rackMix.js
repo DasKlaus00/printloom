@@ -36,13 +36,23 @@ export function resizeRows(rows, n, rackData) {
   return Array.from({ length: Math.max(1, Math.min(10, n)) }, (_, i) => rows[i] ?? saved[i] ?? newRow(i + 1))
 }
 
+/* Was für Regal `nr` über dem obersten Fach schon bekannt ist: das Gemerkte und der gemeinsame Wert,
+   je Angabe das strengere. Nichts bekannt → undefined (Startwerte). */
+function knownTop(nr, d) {
+  const kept = d?.compact_tops_kept?.[nr]
+  const shared = d?.compact_configured || d?.compact_top_limit_mm != null
+  if (!kept && !shared) return undefined
+  const limits = [kept?.compact_top_limit_mm, shared ? d.compact_top_limit_mm : null].filter(v => v != null)
+  return { topOpen: kept?.compact_top_open !== false && !(d.compact_configured && !d.compact_top_open),
+    topLimit: limits.length ? Math.min(...limits) : null }
+}
+
 /** Andere Bauart: deren Startwerte, der Inhalt bleibt. Was über dem obersten Fach eingetragen ist,
-    kommt mit der Bauart „Kompakt“ wieder; sonst gilt, was der Server sich gemerkt hat. */
+    kommt mit der Bauart „Kompakt“ wieder: erst das im Formular, sonst das beim Server Bekannte. */
 export function withKind(row, kind, rackData) {
   if (row.kind === kind) return row
-  const saved = rackData?.compact_tops_kept?.[row.nr]
   const top = row.kind === 'compact' ? { topOpen: row.topOpen, topLimit: row.topLimit }
-    : row.top ?? (saved && { topOpen: saved.compact_top_open !== false, topLimit: saved.compact_top_limit_mm ?? null })
+    : row.top ?? knownTop(row.nr, rackData)
   const next = { ...newRow(row.nr, kind), content: row.content }
   if (!top) return next
   return kind === 'compact' ? { ...next, ...top } : { ...next, top }

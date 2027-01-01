@@ -315,6 +315,74 @@ def test_original_und_wieder_kompakt():
     assert grenzen(data) == [None, None, 70]
 
 
+@pytest.mark.parametrize("gemerkt, gemeinsam, gilt", [(70, 40, 40), (40, 70, 40)])
+def test_gemerktes_lockert_einen_strengeren_gemeinsamen_wert_nie(gemerkt, gemeinsam, gilt):
+    wieder_da = {"num_racks": 3, "compact_top_limit_mm": gemeinsam}
+    backup = {**wieder_da, "rack_type": "compact", "compact_top_open": True}
+    for body in (lambda d: wieder_da, lambda d: profiles.rack_body(backup, d, from_backup=True)):
+        data = eigene(**{"3": {"rack_type": "compact", "compact_top_limit_mm": gemerkt}})
+        rack_store.apply_config(data, {"num_racks": 2})
+        rack_store.apply_config(data, body(data))
+        assert grenzen(data) == [gemeinsam, gemeinsam, gilt]
+
+
+def test_eigenes_zu_ueberlebt_das_angleichen():
+    data = eigene(**{"1": {"rack_type": "compact", "compact_top_open": False}, "3": STANDARD})
+    rack_store.apply_config(data, {"compact_top_open": False})
+    rack_store._normalize(data)
+    rack_store.apply_config(data, {"compact_top_open": True})
+    assert [rack_logic.compact_top_open(rack_logic.rack_cfg(data, r)) for r in (1, 2)] == [False, True]
+
+
+def test_sind_alle_gleich_gilt_nur_noch_der_gemeinsame_wert():
+    data = eigene(**{"1": {"rack_type": "compact", "compact_top_limit_mm": 70}})
+    rack_store.apply_config(data, {"compact_top_limit_mm": 70})
+    assert not rack_logic.is_mixed(data)            # das Formular zeigt ab jetzt EINEN Wert für alle
+    rack_store.apply_config(data, {"compact_top_limit_mm": 200})
+    assert grenzen(data) == [200] * 3
+
+
+@pytest.mark.parametrize("vorher, danach, kept", [
+    ({"3": STANDARD}, [70, 70, 70], None),                                    # wird mit gleich
+    ({"2": {"rack_type": "compact", "slots_per_rack": 20}}, [None, None], {"3": {"compact_top_limit_mm": 70}})])
+def test_wieder_alle_gleich_kennt_gemerktes(tmp_path, monkeypatch, vorher, danach, kept):
+    from app.services import rack_setup
+    monkeypatch.setattr(rack_store, "SLOTS_PATH", str(tmp_path / "rack.json"))
+    data = eigene(**{"3": {"rack_type": "compact", "compact_top_limit_mm": 70}})
+    rack_store.apply_config(data, {"num_racks": len(danach), "rack_overrides": vorher})
+    assert data["compact_tops_kept"] == {"3": {"compact_top_limit_mm": 70}}
+    storage.write_json(rack_store.SLOTS_PATH, data)
+    storage.write_json(str(tmp_path / "geo.json"), geometrie())
+    neu = rack_setup.rebuild({}, str(tmp_path / "geo.json"))
+    assert not rack_logic.is_mixed(neu) and grenzen(neu) == danach
+    assert neu.get("compact_tops_kept") == kept
+
+
+def test_wieder_alle_gleich_lockert_den_gemeinsamen_wert_nicht(tmp_path, monkeypatch):
+    from app.services import rack_setup
+    monkeypatch.setattr(rack_store, "SLOTS_PATH", str(tmp_path / "rack.json"))
+    data = mit_grenze(80, nr=1)
+    rack_store.apply_config(data, {"rack_overrides": {"1": {"rack_type": "compact", "compact_top_limit_mm": 90}}})
+    storage.write_json(rack_store.SLOTS_PATH, data)
+    storage.write_json(str(tmp_path / "geo.json"), geometrie())
+    assert rack_setup.rebuild({}, str(tmp_path / "geo.json"))["compact_top_limit_mm"] == 80
+
+
+@pytest.mark.parametrize("kaputt", [[], "x", {"3": 5}, {"3": {"compact_top_limit_mm": "x"}}])
+def test_kaputt_gemerktes_wird_gemeldet(kaputt):
+    with pytest.raises(ValueError, match="compact_to"):
+        rack_store._normalize({**kompakt(), "compact_tops_kept": kaputt})
+
+
+def test_backup_bringt_gemerktes_mit():
+    quelle = eigene(**{"3": {"rack_type": "compact", "compact_top_limit_mm": 70}})
+    rack_store.apply_config(quelle, {"num_racks": 2})
+    neu = kompakt(nr=2)
+    rack_store.apply_config(neu, profiles.rack_body(quelle, neu, from_backup=True))
+    rack_store.apply_config(neu, {"num_racks": 3})
+    assert grenzen(neu) == [None, None, 70]
+
+
 def test_gemeinsamer_wert_gleicht_sich_an_und_wieder_weg():
     data = eigene(**{"1": {"rack_type": "compact", "compact_top_limit_mm": 70}, "3": STANDARD})
     rack_store.apply_config(data, {"compact_top_limit_mm": 70})
@@ -335,6 +403,14 @@ def test_aelteres_backup_nimmt_die_grenze_nicht_weg(backup):
         vorher = grenzen(data)
         rack_store.apply_config(data, profiles.rack_body(backup, data, from_backup=True))
         assert grenzen(data) == vorher
+
+
+def test_aelteres_backup_laesst_die_eigene_neben_einer_gemeinsamen_grenze():
+    data = mit_grenze(80, nr=3)
+    rack_store.apply_config(data, {"rack_overrides": {"3": {"rack_type": "compact", "compact_top_limit_mm": 70}}})
+    backup = {"num_racks": 3, "rack_type": "compact", "compact_top_open": True}
+    rack_store.apply_config(data, profiles.rack_body(backup, data, from_backup=True))
+    assert grenzen(data) == [80, 80, 70]
 
 
 def test_backup_mit_grenze_stellt_genau_her():
