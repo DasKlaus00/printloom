@@ -47,6 +47,8 @@ describe('Meldungen vor dem Einlagern (backend services/store_room.py)', () => {
     'Über Fach 1 ist nicht genug frei, um den Druck in Fach 1-5 zu legen',
     'Höhe des Drucks unbekannt — nicht in Fach 1-5 gelegt',
     'So tief kann der Arm beim Lösen nicht absenken (Fach 1-5)',
+    'Fach 1-1: Hier passen höchstens 70 mm, sonst stößt der Druck über dem obersten Fach an',
+    'Höhe des Drucks unbekannt, und über dem obersten Fach ist nur begrenzt Platz — nicht in Fach 1-1 gelegt',
     'Fach 1-9 darunter reicht zu weit herauf, der Greifer käme beim Lösen in Fach 1-5 dagegen',
     'Was in Fach 1-9 liegt, hat keine bekannte Höhe — nicht in Fach 1-5 gelegt',
   ])('setzt die Fächer wieder ein: %s', text => {

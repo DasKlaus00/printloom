@@ -68,7 +68,8 @@ def _rack_view(data: dict, r: int) -> dict:
            "plates_total": 0 if not rack_logic.holds_empty_plates(data, r) else defs[r - 1] if mag else slots}
     if compact:
         out.update(compact_clearance_mm=rack_logic.compact_clearance(view),
-                   compact_top_open=rack_logic.compact_top_open(view))
+                   compact_top_open=rack_logic.compact_top_open(view),
+                   compact_top_limit_mm=view.get("compact_top_limit_mm"))
     return out
 
 
@@ -132,6 +133,10 @@ def get_all():
         "rack_type":          data.get("rack_type") or "standard",
         "compact_clearance_mm": rack_logic.compact_clearance(shared),
         "compact_top_open":   rack_logic.compact_top_open(shared),
+        # Höchster Druck im obersten Fach (None = ohne Grenze) und wie weit der Arm ihn beim
+        # Einlegen anhebt (None = unbekannt).
+        "compact_top_limit_mm": shared.get("compact_top_limit_mm"),
+        "compact_store_lift_mm": rack_logic.compact_store_lift(store_room.planned(real)),
         "compact_plates_start": rack_logic.compact_plates_start(data),
         # Gemessen für freie Fächer zwischen Drucken; None = nicht eingetragen.
         "compact_gripper_mm": data.get("compact_gripper_mm"),
@@ -162,7 +167,7 @@ def compact_empty_plates(body: Optional[dict] = None):
 
 
 _PLAN_KEYS = ("num_racks", "slots_per_rack", "slot_height_mm", "compact_clearance_mm", "compact_top_open",
-              "compact_plates_start")
+              "compact_top_limit_mm", "compact_plates_start")
 
 
 @router.post("/compact/empty-plates/preview")
@@ -229,8 +234,8 @@ def update_config(body: dict, if_match: Annotated[Optional[str], Header()] = Non
     # Aufbau (Regale, Fächer, Höhe, Magazin-Fach) nicht während Farm oder Stresstest:
     # Die Fachwahl des laufenden Jobs rechnet mit dem alten Raster.
     struktur = {"num_racks", "slots_per_rack", "slot_height_mm", "magazine_slot",
-                "rack_type", "compact_clearance_mm", "compact_top_open", "compact_plates_start",
-                *rack_store.MEASURES}
+                "rack_type", "compact_clearance_mm", "compact_top_open", "compact_top_limit_mm",
+                "compact_plates_start", *rack_store.MEASURES}
     if struktur & set(body or {}):
         from app.routers import autofarm
         autofarm.ensure_idle("Auto Farm oder Stresstest läuft — Regal-Aufbau erst nach dem Stopp ändern")

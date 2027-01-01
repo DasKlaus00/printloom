@@ -393,6 +393,8 @@ LIMITS = {
     # Zwei gemessene Maße für freie Fächer zwischen Drucken (rack_logic.compact_gap_values).
     "compact_gripper_mm": (0.5, 200.0),
     "compact_headroom_mm": (0.0, 1000.0),
+    # Höchster Druck im obersten Fach, wenn oben offen ist (rack_logic.compact_top_limit).
+    "compact_top_limit_mm": (1.0, 1000.0),
     "slot_height_mm":    (1.0, 500.0),
     "slot_tolerance_mm": (0.0, 100.0),
     "slot_stacked_pct":  (0.0, 100.0),
@@ -437,7 +439,7 @@ MEASURES = ("compact_gripper_mm", "compact_headroom_mm")
 _CONFIG_KEYS = ("num_racks", "slots_per_rack", "slot_height_mm", "slot_tolerance_mm", "slot_stacked_pct",
                 "height_margin_pct", "magazine_slot", "magazine_defaults", "max_plates", "stack_rack",
                 "stack_slot", "rack_type", "rack_overrides", "compact_clearance_mm", "compact_top_open",
-                "compact_plates_start", *MEASURES)
+                "compact_top_limit_mm", "compact_plates_start", *MEASURES)
 
 
 def config_revision(data: dict) -> str:
@@ -446,12 +448,19 @@ def config_revision(data: dict) -> str:
 
 
 def _set_measure(data: dict, body: dict, key: str) -> None:
-    """Ein gemessenes Maß speichern; leer löscht es (unbekannt). Ohne Klemmen: Aus 250 mm
-    Greiferdicke 200 zu machen, hieße weniger Abstand, als gemessen wurde."""
-    if body.get(key) in (None, ""):
+    """Ein gemessenes Maß speichern; leer löscht es (unbekannt)."""
+    n = _measure(body.get(key), key)
+    if n is None:
         data.pop(key, None)
-        return
-    value = body.get(key)
+    else:
+        data[key] = n
+
+
+def _measure(value, key: str) -> float | None:
+    """Ein Maß prüfen; leer → None. Ohne Klemmen: Aus 250 mm Greiferdicke 200 zu machen, hieße
+    weniger Abstand, als gemessen wurde."""
+    if value in (None, ""):
+        return None
     lo, hi = LIMITS[key]
     try:
         n = float(value.strip().replace(",", ".") if isinstance(value, str) else value)
@@ -459,7 +468,7 @@ def _set_measure(data: dict, body: dict, key: str) -> None:
         raise ValueError(f"{key}: keine Zahl ({value!r})")
     if isinstance(value, bool) or not lo <= n <= hi:       # auch NaN
         raise ValueError(f"{key}: keine Zahl von {lo:g} bis {hi:g} ({value!r})")
-    data[key] = n
+    return n
 
 
 def _flag(value, key: str) -> bool:
@@ -526,6 +535,8 @@ def _own_shape(base: dict, raw) -> dict:
         out["compact_clearance_mm"] = _number(v, "compact_clearance_mm")
         # Ohne Angabe zu: unbekannt ist nicht offen.
         out["compact_top_open"] = _flag(v.get("compact_top_open", False), "compact_top_open")
+        # Immer nennen, auch None: Sonst erbte ein Regal ohne Grenze die der anderen.
+        out["compact_top_limit_mm"] = _measure(v.get("compact_top_limit_mm"), "compact_top_limit_mm")
     elif 0 < out["magazine_slot"] <= out["slots_per_rack"]:
         raise ValueError(f"magazine_slot: Das Magazin-Fach ({out['magazine_slot']}) muss über den "
                          f"Lagerfächern liegen (> {out['slots_per_rack']}) oder 0 sein (kein Magazin)")
@@ -533,7 +544,8 @@ def _own_shape(base: dict, raw) -> dict:
 
 
 # Was je Regal abweichen darf. Toleranz, Stapel-Anteil und Höhenzuschlag gelten überall gleich.
-_SHAPE = ("slots_per_rack", "slot_height_mm", "magazine_slot", "compact_clearance_mm", "compact_top_open")
+_SHAPE = ("slots_per_rack", "slot_height_mm", "magazine_slot", "compact_clearance_mm", "compact_top_open",
+          "compact_top_limit_mm")
 
 
 def _set_overrides(data: dict, raw) -> None:
@@ -648,7 +660,7 @@ def apply_config(data: dict, body: dict) -> dict:
         data["compact_clearance_mm"] = _number(body, "compact_clearance_mm")
     if "compact_top_open" in body:
         data["compact_top_open"] = _flag(body.get("compact_top_open"), "compact_top_open")
-    for key in MEASURES:
+    for key in ("compact_top_limit_mm", *MEASURES):
         if key in body:
             _set_measure(data, body, key)
     if "compact_plates_start" in body:

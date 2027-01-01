@@ -2,13 +2,13 @@
    zurück. Ohne Oberfläche, damit es sich prüfen lässt. Speichern: PUT /rack-manager/racks. */
 import { tr } from './i18n'
 import { rackOf, isCompact } from './rackUtils'
-import { parseNumber } from './rackForm'
+import { parseNumber, topLimitBody } from './rackForm'
 import { COMPACT_DEFAULT_SLOTS } from './hardware'
 
 /** Startwerte einer Bauart, wenn ein Regal sie neu bekommt. */
 export const KIND_DEFAULTS = {
-  standard: { slots: 6, height: 50, magazine: true, clearance: 8, topOpen: true },
-  compact:  { slots: COMPACT_DEFAULT_SLOTS, height: 16, magazine: false, clearance: 8, topOpen: true },
+  standard: { slots: 6, height: 50, magazine: true, clearance: 8, topOpen: true, topLimit: null },
+  compact:  { slots: COMPACT_DEFAULT_SLOTS, height: 16, magazine: false, clearance: 8, topOpen: true, topLimit: null },
 }
 
 export const newRow = (nr, kind = 'standard') => ({ nr, kind, content: 'both', ...KIND_DEFAULTS[kind] })
@@ -24,7 +24,8 @@ export function mixRows(rackData) {
              magazine: (r.magazine_slot ?? 0) > 0, magazineSlot: r.magazine_slot || 0,
              ...(kind === 'compact' ? { clearance: r.compact_clearance_mm ?? 8,
                // „zu“ ist nur dann eine Angabe, wenn das Kompakt-Regal schon eingerichtet wurde.
-               topOpen: rackData.mixed || rackData.compact_configured ? !!r.compact_top_open : true } : {}) }
+               topOpen: rackData.mixed || rackData.compact_configured ? !!r.compact_top_open : true,
+               topLimit: r.compact_top_limit_mm ?? null } : {}) }
   })
 }
 
@@ -48,7 +49,11 @@ export function mixBody(rows, limits = {}) {
       if (error) errors[r.nr] ??= `${tr(FIELD[key])}: ${error}`
       else out[key] = value
     }
-    if (compact) out.compact_top_open = !!r.topOpen
+    if (compact) {
+      const top = topLimitBody(r, limits)
+      if (top.error) errors[r.nr] ??= `${tr('Höchster Druck im obersten Fach (mm)')}: ${top.error}`
+      else Object.assign(out, top.body)
+    }
     // Ein Magazin, das höher als direkt über den Fächern liegt, behält seine Nummer.
     else out.magazine_slot = !r.magazine ? 0 : Math.max(r.magazineSlot || 0, (out.slots_per_rack ?? 0) + 1)
     racks[r.nr] = out

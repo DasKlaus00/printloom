@@ -1489,7 +1489,6 @@ const EN_STRINGS = {
   'wird beim Einmessen nachgemessen': 'measured again during calibration',
   'Zugabe über dem Druck (mm)': 'Allowance above the print (mm)',
   'Plattenstärke + Hub beim Tragen + etwas Luft': 'plate thickness + lift while carrying + a little air',
-  'Über dem obersten Fach ist es offen — ein Druck darf oben herausragen': 'Open above the top slot — a print may stick out at the top',
   'Wie viele leere Platten hast du eingelegt?': 'How many empty plates did you load?',
   'Mehr Platten als Fächer': 'More plates than slots',
   'keine': 'none',
@@ -3437,6 +3436,17 @@ const EN_STRINGS = {
   "Beschleunigung des OTTOeject noch erhöht": "OTTOeject acceleration still raised",
   "OTTOeject und Netzwerk prüfen, dann fortsetzen.": "Check the OTTOeject and the network, then resume.",
   "Notaus auslösen, dann „Betrieb fortsetzen“ und die Farm neu starten.": "Press the emergency stop, then \"Resume operation\" and start the farm again.",
+  "Über dem obersten Fach": "Above the top slot",
+  "Offen ohne Grenze": "Open, no limit",
+  "Offen bis X mm": "Open up to X mm",
+  "Zu": "Closed",
+  "Höchster Druck im obersten Fach (mm)": "Tallest print in the top slot (mm)",
+  "Gemeint ist die Höhe des Drucks. Höhere Drucke legt die Farm von selbst tiefer.": "This is the height of the print. The farm puts taller prints lower down on its own.",
+  "Beim Einlegen hebt der Arm den Druck an. Um wie viel, ist noch nicht bekannt. So viel muss über dem Druck zusätzlich frei sein.": "The arm lifts the print while putting it in. How far is not known yet. That much extra room is needed above the print.",
+  "Der Arm hebt den Druck beim Einlegen um {0} mm an, so viel muss über dem Druck zusätzlich frei sein.": "The arm lifts the print by {0} mm while putting it in; that much extra room is needed above the print.",
+  "Fach {0}: Hier passen höchstens {1} mm, sonst stößt der Druck über dem obersten Fach an": "Slot {0}: at most {1} mm fits here, otherwise the print hits something above the top slot",
+  "Höhe des Drucks unbekannt, und über dem obersten Fach ist nur begrenzt Platz — nicht in Fach {0} gelegt": "Print height unknown and room above the top slot is limited — not put into slot {0}",
+  "Regal {0}: Über dem obersten Fach ist nur Platz für {1} mm. So tief, wie der Druck liegen müsste, ist kein Fach frei": "Rack {0}: there is only room for {1} mm above the top slot. No slot is free as far down as the print would have to go",
 }
 
 /* ── Welche Sprachen gibt es, welche sind aktiv? ──────────────────────────── */

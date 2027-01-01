@@ -68,7 +68,7 @@ export function plateRanges(keys) {
  *  gespeichert wurde (compact_configured), sind „oben offen" und die Plattenzahl aus der
  *  API nur Rückfälle (zu, 0) — dann gelten die Vorgaben. */
 export const COMPACT_PLAN_DEFAULTS = {
-  nr: 3, spr: COMPACT_DEFAULT_SLOTS, pitch: 16, topOpen: true, clearance: 8, plates: 18, start: 'top',
+  nr: 3, spr: COMPACT_DEFAULT_SLOTS, pitch: 16, topOpen: true, topLimit: null, clearance: 8, plates: 18, start: 'top',
 }
 export function compactPlanFrom(rack) {
   const d = { ...COMPACT_PLAN_DEFAULTS }
@@ -80,6 +80,8 @@ export function compactPlanFrom(rack) {
   if (rack.compact_plates_start) d.start = rack.compact_plates_start
   const marked = (rack.empty_plates ?? []).length
   if (rack.compact_configured) d.topOpen = !!rack.compact_top_open
+  // Fehlt der Wert (älterer Stand), gilt wie bisher: keine Grenze.
+  d.topLimit = rack.compact_top_limit_mm ?? null
   if (rack.compact_configured || marked) d.plates = marked
   return d
 }

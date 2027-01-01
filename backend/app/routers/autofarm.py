@@ -1231,13 +1231,14 @@ def _upcoming_heights(job_id: int) -> list:
 
 
 def _find_slot_for_height(height_mm: float, exclude_job_id: int = None,
-                          data: Optional[dict] = None) -> Optional[str]:
+                          data: Optional[dict] = None, real_mm: Optional[float] = None) -> Optional[str]:
+    """`real_mm`: Höhe ohne Zuschlag (rack_logic.real_height) für die Grenze über dem obersten Fach."""
     try:
         data = _planned(_rack_data() if data is None else data)
         if not data:
             return None
         upcoming = _upcoming_heights(exclude_job_id) if exclude_job_id is not None else ()
-        return _rack_logic.store_slot(data, height_mm, _taken_slots(exclude_job_id), upcoming)
+        return _rack_logic.store_slot(data, height_mm, _taken_slots(exclude_job_id), upcoming, real_mm)
     except (TypeError, ValueError, KeyError, AttributeError) as e:
         # Kaputte Fachdaten sind kein „Regal voll": Der echte Grund geht an den Nutzer.
         raise _SlotLookupError(f"Fachsuche fehlgeschlagen ({e})") from e
@@ -1471,10 +1472,10 @@ async def _wait_while_paused() -> None:
     _clear_error()
 
 
-def _too_tall(height_mm: float) -> bool:
+def _too_tall(height_mm: float, real_mm: Optional[float] = None) -> bool:
     """Passt der Druck in kein Fach dieses Regals, auch nicht in ein leeres?"""
     data = _planned(_rack_data()) if height_mm and height_mm > 0 else {}
-    return bool(data) and not _rack_logic.storable(height_mm, data)["ok"]
+    return bool(data) and not _rack_logic.storable(height_mm, data, real_mm)["ok"]
 
 
 class _TakenByHand(RuntimeError):
@@ -1648,7 +1649,7 @@ async def _assign_slot_while_printing(job: dict, height_mm: float) -> bool:
         _log("✋ Kein Fach reserviert — dieser Druck wird von Hand entnommen",
              en="✋ No slot reserved — this print is removed by hand")
         return True
-    if _too_tall(height_mm):
+    if _too_tall(height_mm, _rack_logic.real_height(job, height_mm)):
         _log(f"⚠ Objekt {height_mm:.0f}mm zu hoch für das Regal — Farm hält nach dem Druck an",
              en=f"⚠ Object {height_mm:.0f}mm too tall for the rack — the farm stops after the print")
         return True
@@ -1671,7 +1672,8 @@ async def _assign_slot_for_height(job: dict, height_mm: float, wait: bool = True
         # Was maximal in EIN Regal passt (rack_logic.storable). Ohne diese Grenze
         # würde ein zu hohes Objekt endlos auf ein Fach warten, das es nie geben
         # kann („Regal voll", obwohl das Regal leer ist).
-        fit = _rack_logic.storable(height_mm, _planned(data))
+        real_mm = _rack_logic.real_height(job, height_mm)
+        fit = _rack_logic.storable(height_mm, _planned(data), real_mm)
         rack_max = fit["max_height_mm"]
         if not fit["ok"]:
             _log(f"⚠ Objekt {height_mm:.0f}mm zu hoch (max {rack_max:.0f}mm/Rack) — Farm pausiert", en=f"⚠ Object {height_mm:.0f}mm too tall (max {rack_max:.0f}mm/rack) — farm paused")
@@ -1682,7 +1684,7 @@ async def _assign_slot_for_height(job: dict, height_mm: float, wait: bool = True
             continue
 
         try:
-            new_slot = _find_slot_for_height(height_mm, exclude_job_id=job.get("id"))
+            new_slot = _find_slot_for_height(height_mm, exclude_job_id=job.get("id"), real_mm=real_mm)
         except _SlotLookupError as e:
             _log(f"🛑 {e} — Farm pausiert (Regal im Rack Manager prüfen)", en=f'🛑 "{e}" — farm paused (check the rack in the Rack Manager)')
             _halt("file_broken", f"{e} — Regal prüfen, dann fortsetzen", pause=True)
@@ -1710,7 +1712,7 @@ async def _assign_slot_for_height(job: dict, height_mm: float, wait: bool = True
             # geht es automatisch weiter — KEIN manuelles Fortsetzen nötig.
             boeden = fit["slots_needed"]
             # Für die Fehlerkarte: Sie sagt je Regal, was fehlt, und was hilft (_full_help).
-            _farm["_no_slot_wait"] = {"job": job.get("id"), "height": height_mm}
+            _farm["_no_slot_wait"] = {"job": job.get("id"), "height": height_mm, "real": real_mm}
             if not _farm.get("_no_slot_logged"):
                 _log(f"📦 Regal voll — {height_mm:.0f}mm braucht {boeden} freie Fächer übereinander. "
                      f"Druck wartet im Drucker, bis Platz frei ist…", en=f"📦 Rack full — {height_mm:.0f}mm needs {boeden} free slots stacked. "
@@ -4896,7 +4898,17 @@ def hand_store(slots) -> None:
     if not slots:
         raise HTTPException(409, STORE_NEEDS_SLOT)
     # Unlesbar heißt hier: gar nicht erst fahren (503), statt ohne Sperre abzulegen.
-    faecher = (rack_store.load() if rack_store.exists() else {}).get("slots") or {}
+    data = rack_store.load() if rack_store.exists() else {}
+    faecher = data.get("slots") or {}
+    # Erst alle Ziele prüfen, dann sperren: Wird abgelehnt, hat sich auch im Regal nichts geändert.
+    planned = _planned(data) if data else {}
+    for slot in (s for s in slots if s in faecher):
+        rack, fach = (int(x) for x in slot.split("-"))
+        view = _rack_logic.rack_cfg(planned, rack)
+        problem = _rack_logic.compact_top_problem(view, rack, fach, _hand_print_height()) \
+            if _rack_logic.is_compact(view) else None
+        if problem:
+            raise HTTPException(409, store_room.room_text(problem, slot))
     for slot in slots:
         fach = faecher.get(slot)
         if not fach or fach.get("status") in ("done", "occupied"):
@@ -5072,7 +5084,7 @@ def _store_blocker(job: dict) -> Optional[tuple]:
     # ein Fach, das passt. Ohne bekannte Höhe darf im Kompakt-Regal nichts darüber liegen.
     height = job.get("reserved_height_mm") or job.get("object_height_mm")
     return _rack_logic.store_blocker(_rack_logic.rack_cfg(data, rack), rack, fach, height,
-                                     _taken_slots(job.get("id")))
+                                     _taken_slots(job.get("id")), _rack_logic.real_height(job, height))
 
 
 def _blocked_above(job: dict) -> Optional[str]:
@@ -5148,7 +5160,8 @@ def _move_reservation(job: dict, why: str) -> bool:
             own = bool(entry) and entry.get("status") == "printing" and old not in taken
             freed = {"status": "free", "object_height_mm": None, "file_id": None, "file_name": None}
             probe = {**data, "slots": {**slots, old: {**entry, **freed}}} if own else data
-            new = _rack_logic.store_slot(_planned(probe), height, taken, _upcoming_heights(job_id))
+            new = _rack_logic.store_slot(_planned(probe), height, taken, _upcoming_heights(job_id),
+                                         _rack_logic.real_height(job, height))
             if not new or (new == old and own):
                 return False
             if own:
@@ -6483,10 +6496,11 @@ async def _defer_reason(job: dict, device: Device, use_ams: bool,
             await _await_release()
             data = _rack_data() if height else {}
             if data:
-                if not _rack_logic.storable(height, _planned(data))["ok"]:
+                real = _rack_logic.real_height(job, height)
+                if not _rack_logic.storable(height, _planned(data), real)["ok"]:
                     return "no_slot", f"{height:.0f} mm ist zu hoch für das Regal"
                 if _find_slot_for_height(height, exclude_job_id=job.get("id"),
-                                         data=_rack_after_grab(data)) is None:
+                                         data=_rack_after_grab(data), real_mm=real) is None:
                     return "no_slot", f"kein freies Fach für {height:.0f} mm"
     except Exception as e:
         if str(e) == "Gestoppt":
@@ -6580,7 +6594,7 @@ async def _check_before_job(job: dict, device: Device, use_ams: bool, cycle: lis
     height = job.get("object_height_mm") or 0
     limit = end_limit_mm(cycle)
     by_hand = _print_height(job) > limit      # kommt in kein Fach
-    if not by_hand and _too_tall(height):
+    if not by_hand and _too_tall(height, _rack_logic.real_height(job, height)):
         await _notify(f"❌ Printloom — zu hoch für das Regal\n{job['fileName']}")
         raise RuntimeError(f"{height:.0f} mm ist zu hoch für das Regal — nicht gedruckt")
     await _crash_gate(job, device)
@@ -8414,10 +8428,11 @@ def _forecast_full_help(data: dict, jobs: list, rows: list, limit_mm: float) -> 
         return None
     job = waiting[0]
     # Tauschen geht nur, solange dieser Druck noch nicht im Drucker ist.
-    others = [(j["id"], float(j.get("object_height_mm") or 0)) for j in waiting[1:]
+    others = [(j["id"], h := float(j.get("object_height_mm") or 0), _rack_logic.real_height(j, h)) for j in waiting[1:]
               if job.get("status") == "pending" and j.get("status") == "pending" and not j.get("deferred")
               and _print_height(j) <= limit_mm]
-    help_ = store_room.full_help(data, float(job.get("object_height_mm") or 0), set(), others)
+    height = float(job.get("object_height_mm") or 0)
+    help_ = store_room.full_help(data, height, set(), others, _rack_logic.real_height(job, height))
     _drop_taken_advice(help_, data)
     return {**help_, "job": job.get("id")}
 
@@ -8432,7 +8447,8 @@ def _full_help() -> Optional[dict]:
         if not isinstance(data, dict):
             return None
         rack_store._normalize(data)
-        help_ = store_room.full_help(_planned(data), wait["height"], _taken_slots(wait["job"]))
+        help_ = store_room.full_help(_planned(data), wait["height"], _taken_slots(wait["job"]),
+                                     real_mm=wait.get("real"))
         _drop_taken_advice(help_, data)
     except (storage.BrokenFile, OSError, ValueError, TypeError, KeyError, AttributeError) as e:
         logger.warning(f"Reason for the full rack not readable: {e}")

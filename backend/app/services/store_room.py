@@ -68,6 +68,9 @@ def room_text(problem: tuple, slot: str) -> str:
         "floor": f"So tief kann der Arm beim Lösen nicht absenken (Fach {slot})",
         "below": f"Fach {other} darunter reicht zu weit herauf, der Greifer käme beim Lösen in "
                  f"Fach {slot} dagegen",
+        "top_limit": f"Fach {slot}: Hier passen höchstens {other} mm, sonst stößt der Druck über dem obersten Fach an",
+        "top_limit_unknown": "Höhe des Drucks unbekannt, und über dem obersten Fach ist nur begrenzt Platz — "
+                             f"nicht in Fach {slot} gelegt",
         "below_unknown": f"Was in Fach {other} liegt, hat keine bekannte Höhe — nicht in Fach {slot} gelegt",
     }[code]
 
@@ -96,7 +99,7 @@ def _numbers(run: list) -> str:
     return f"{run[0]}–{run[-1]}" if len(run) > 2 else ", ".join(map(str, run))
 
 
-def rack_reasons(data: dict, height_mm: float, taken: set) -> list:
+def rack_reasons(data: dict, height_mm: float, taken: set, real_mm=None) -> list:
     """Je Regal, das Drucke aufnimmt, ein Satz als Vorlage mit Werten (geometry_check.problem):
     benötigte Fächer am Stück und was frei ist."""
     out = []
@@ -112,7 +115,7 @@ def rack_reasons(data: dict, height_mm: float, taken: set) -> list:
                for s in range(1, rack_logic.slots_of(view, r) + 1)):
             say("rack_off", "Regal {0}: gesperrt", r)
             continue
-        fit = rack_logic.storable(height_mm, view)
+        fit = rack_logic.storable(height_mm, view, real_mm)
         if not fit["ok"]:
             say("too_tall", "Regal {0}: zu hoch, hier passen höchstens {1} mm", r, round(fit["max_height_mm"]))
             continue
@@ -122,7 +125,10 @@ def rack_reasons(data: dict, height_mm: float, taken: set) -> list:
             need = rack_logic.slots_needed(height_mm, rack_logic.slot_height_of(view, r),
                                            rack_logic.tolerance_of(data))
         run = _free_run(data, r, taken)
-        if not run:
+        if rack_logic.is_compact(view) and rack_logic.only_top_limit_blocks(view, r, height_mm, taken):
+            say("top_limit", "Regal {0}: Über dem obersten Fach ist nur Platz für {1} mm. So tief, wie der "
+                             "Druck liegen müsste, ist kein Fach frei", r, round(rack_logic.compact_top_limit(view), 1))
+        elif not run:
             say("none_free", "Regal {0}: Braucht {1} Fächer am Stück, frei ist keines", r, need)
         elif len(run) == 1 and need > 1:
             say("one_free", "Regal {0}: Braucht {1} Fächer am Stück, frei ist 1 (Fach {2})", r, need, run[0])
@@ -136,7 +142,7 @@ def rack_reasons(data: dict, height_mm: float, taken: set) -> list:
     return out
 
 
-def _takeable(data: dict, height_mm: float, taken: set):
+def _takeable(data: dict, height_mm: float, taken: set, real_mm=None):
     """Ein fertiger Druck im Kompakt-Regal, dessen Entnahme wirklich Platz schafft → {slot,
     file_name} oder None. Nur Kompakt: Beim Magazin-Regal zählte die Entnahme eine Platte gut."""
     done = []
@@ -150,14 +156,15 @@ def _takeable(data: dict, height_mm: float, taken: set):
         entry = data["slots"][key]
         after = {**data, "slots": {**data["slots"], key: {**entry, "status": "free", "empty_plate": False,
                                                           "object_height_mm": None}}}
-        if rack_logic.store_slot(after, height_mm, taken):
+        if rack_logic.store_slot(after, height_mm, taken, real_mm=real_mm):
             return {"slot": key, "file_name": entry.get("file_name") or ""}
     return None
 
 
-def full_help(data: dict, height_mm: float, taken: set, waiting: list = ()) -> dict:
-    """„Kein Fach frei“ erklärt: {height_mm, racks, take, swap}. `waiting`: [(Job-Nummer, Höhe)]
-    der anderen wartenden Drucke; swap nennt den ersten, der jetzt passt."""
-    swap = next((job for job, h in waiting if h and h > 0 and rack_logic.store_slot(data, h, taken)), None)
-    return {"height_mm": round(float(height_mm), 1), "racks": rack_reasons(data, height_mm, taken),
-            "take": _takeable(data, height_mm, taken), "swap": swap}
+def full_help(data: dict, height_mm: float, taken: set, waiting: list = (), real_mm=None) -> dict:
+    """„Kein Fach frei“ erklärt: {height_mm, racks, take, swap}. `waiting`: [(Job-Nummer, Höhe, Höhe
+    ohne Zuschlag)] der anderen wartenden Drucke; swap nennt den ersten, der jetzt passt."""
+    swap = next((job for job, h, real in waiting
+                 if h and h > 0 and rack_logic.store_slot(data, h, taken, real_mm=real)), None)
+    return {"height_mm": round(float(height_mm), 1), "racks": rack_reasons(data, height_mm, taken, real_mm),
+            "take": _takeable(data, height_mm, taken, real_mm), "swap": swap}
