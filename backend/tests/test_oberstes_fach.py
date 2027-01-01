@@ -209,6 +209,18 @@ def test_fremdes_profil_lockert_nie():
     assert data["compact_top_limit_mm"] == 200
 
 
+def test_fremdes_profil_oeffnet_ein_geschlossenes_regal_nicht():
+    fremd = {"rack_type": "compact", "compact_top_open": True, "compact_top_limit_mm": 200}
+    data = kompakt(top_open=False)
+    rack_store.apply_config(data, profiles.rack_body(fremd, kompakt(top_open=False)))
+    assert data["compact_top_open"] is False
+    data = kompakt(nr=3, top_open=False)
+    rack_store.apply_config(data, {"rack_overrides": {"1": {"rack_type": "compact", "slots_per_rack": 15}}})
+    body = profiles.rack_body({**fremd, "rack_overrides": data["rack_overrides"]}, data)
+    assert "compact_top_open" not in body
+    assert profiles.rack_body(fremd, kompakt(top_open=False), from_backup=True)["compact_top_open"] is True
+
+
 def test_alte_gemischte_anlage_bekommt_keinen_neuen_schluessel():
     data = kompakt(nr=2)
     rack_store.apply_config(data, {"rack_overrides": {

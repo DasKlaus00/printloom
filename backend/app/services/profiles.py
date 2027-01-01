@@ -193,6 +193,8 @@ def rack_body(incoming: dict, current: dict, *, from_backup: bool = False) -> di
         limit, now = (rack_store._measure(d.get("compact_top_limit_mm"), "compact_top_limit_mm") for d in (body, current))
         if limit is not None and now is not None and limit > now:
             del body["compact_top_limit_mm"]
+        if current.get("rack_type") == rack_logic.COMPACT and not current.get("compact_top_open"):
+            body.pop("compact_top_open", None)           # „zu“ ist die strengste Angabe
     own = current.get("rack_overrides") or {}
     if not from_backup and (own or body.get("rack_overrides")):
         if (body.get("rack_overrides") or {}) != own:
