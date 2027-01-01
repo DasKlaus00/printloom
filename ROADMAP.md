@@ -1,6 +1,6 @@
 # Printloom — Roadmap
 
-**Stand: 31.12.2026 (v1.1.107)**
+**Stand: 01.01.2027 (v1.1.108)**
 
 ## Wo Printloom heute steht
 
@@ -156,8 +156,8 @@ kommen nur dazu, wenn sie zuverlässig arbeiten.
 
 - **Status über den WebSocket** (`useFarmStatusStream` gibt es schon) statt der übrigen
   Timer, die regelmäßig abfragen.
-- **Playwright-Smoke-Tests in der CI:** Jede Seite lädt, wirft keinen JS-Fehler und läuft
-  auf Handybreite nicht über. Heute ist das ein Handgriff vor jedem Release.
+- **Oberflächen-Test in der CI:** `npm run test:ui` öffnet jede Seite in drei Breiten, läuft
+  bisher aber nur lokal.
 - **Die übrigen stillen `except Exception: pass` loggen.** Neue verbietet schon ein Test.
 - **Große Seiten teilen** (`Drucker.jsx`, `Configuration.jsx`), immer beim nächsten
   Feature in diesem Bereich.
