@@ -106,7 +106,8 @@ def plan(data: dict, jobs: list, *, plate_ready: bool = False, limit_mm: float =
         if waiting:
             row["reason"] = LATER
             continue
-        if height > 0 and not by_hand and not rack_logic.storable(height, data)["ok"]:
+        real = rack_logic.real_height(job, height)
+        if height > 0 and not by_hand and not rack_logic.storable(height, data, real)["ok"]:
             row["reason"] = TOO_TALL           # die Farm lässt ihn aus, bevor sie etwas holt
             continue
         if height <= 0 and not by_hand:
@@ -120,7 +121,8 @@ def plan(data: dict, jobs: list, *, plate_ready: bool = False, limit_mm: float =
         if by_hand:
             row["reason"] = BY_HAND
             continue
-        target = rack_logic.store_slot(data, height, upcoming=heights_after(jobs[index + 1:], limit_mm, height_of))
+        target = rack_logic.store_slot(data, height, upcoming=heights_after(jobs[index + 1:], limit_mm, height_of),
+                                       real_mm=real)
         if target is None:
             row["reason"] = FULL
             if full == "defer":

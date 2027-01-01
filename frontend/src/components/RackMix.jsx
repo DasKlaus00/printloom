@@ -7,7 +7,7 @@ import { rackSaveError } from '../services/rackForm'
 import { compactReach } from '../services/rackUtils'
 import { mixBody, mixProblems, mixRows, platePlan, resizeRows, withKind } from '../services/rackMix'
 import { useLanguage } from '../services/i18n'
-import { ReachText, GapMeasures, measuresFrom, measuresBody } from './CompactRack'
+import { ReachText, TopSpace, GapMeasures, measuresFrom, measuresBody } from './CompactRack'
 import PlateStart, { PlateWhere, usePlatePlan } from './PlateStart'
 import BusyButton from './BusyButton'
 import GlideTabs from './GlideTabs'
@@ -19,7 +19,7 @@ const CONTENTS = [
   { id: 'both', label: 'Beides' }, { id: 'none', label: 'Kein Regal' },
 ]
 
-function Row({ row, onChange, error, geo, tr }) {
+function Row({ row, onChange, error, geo, rackData, tr }) {
   const set = (key) => (e) => onChange({ ...row, [key]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })
   const compact = row.kind === 'compact'
   const reach = compact ? compactReach(geo, row.height, row.slots) : null
@@ -37,7 +37,7 @@ function Row({ row, onChange, error, geo, tr }) {
         options={CONTENTS.map(c => ({ id: c.id, label: tr(c.label) }))} onChange={content => onChange({ ...row, content })} />
       {row.content !== 'none' && (
         <GlideTabs label={tr('Bauart von Regal {0}', row.nr)} value={row.kind}
-          options={KINDS.map(k => ({ id: k.id, label: tr(k.label) }))} onChange={kind => onChange(withKind(row, kind))} />
+          options={KINDS.map(k => ({ id: k.id, label: tr(k.label) }))} onChange={kind => onChange(withKind(row, kind, rackData))} />
       )}
       </div>
       {row.content !== 'none' && <>
@@ -48,10 +48,7 @@ function Row({ row, onChange, error, geo, tr }) {
           </label>
         )}
         {compact && (
-          <label className="flex items-center gap-2 min-h-[44px]">
-            <input type="checkbox" checked={!!row.topOpen} onChange={set('topOpen')} />
-            <span className="text-sm text-surface-300">{tr('Über dem obersten Fach ist es offen — ein Druck darf oben herausragen')}</span>
-          </label>
+          <TopSpace topOpen={row.topOpen} topLimit={row.topLimit} lift={rackData.compact_store_lift_mm ?? null} space={rackData.compact_store_space_mm} onChange={top => onChange({ ...row, ...top })} />
         )}
         <details className="group">
           <summary className="flex items-center gap-2 min-h-[44px] text-sm text-surface-400 cursor-pointer">
@@ -77,7 +74,15 @@ function Row({ row, onChange, error, geo, tr }) {
 /** `onSame` = zurück zu lauter gleichen Regalen. */
 export default function RackMix({ rackData, onSaved, onBack, onSame }) {
   const { tr } = useLanguage()
-  const [rows, setRows] = useState(() => mixRows(rackData))
+  // Alle je gezeigten Zeilen: Wer „10“ tippt, kommt über „1“ und verlöre sonst die Eingaben darunter.
+  const [all, setAll] = useState(() => mixRows(rackData))
+  const [count, setCount] = useState(all.length)
+  const rows = all.slice(0, count)
+  const setNumber = (n) => {
+    const next = Math.max(1, Math.min(10, Math.floor(n)))
+    setAll(list => (list.length >= next ? list : resizeRows(list, next, rackData)))
+    setCount(next)
+  }
   const [typed, setTyped] = useState(null)      // null = noch nichts eingegeben
   const [geo, setGeo] = useState(null)
   const [err, setErr] = useState('')
@@ -130,11 +135,11 @@ export default function RackMix({ rackData, onSaved, onBack, onSame }) {
       <label className="block">
         <span className="block text-xs text-surface-400 mb-1">{tr('Anzahl Regale')}</span>
         <input type="number" min="1" max="10" value={rows.length} className="!w-24 text-sm"
-          onChange={e => { if (+e.target.value >= 1) setRows(r => resizeRows(r, Math.floor(+e.target.value))) }} />
+          onChange={e => { if (+e.target.value >= 1) setNumber(+e.target.value) }} />
       </label>
       {rows.map((row, i) => (
-        <Row key={row.nr} row={row} geo={geo} tr={tr} error={errors[row.nr]}
-          onChange={next => setRows(list => list.map((x, n) => (n === i ? next : x)))} />
+        <Row key={row.nr} row={row} geo={geo} rackData={rackData} tr={tr} error={errors[row.nr]}
+          onChange={next => setAll(list => list.map((x, n) => (n === i ? next : x)))} />
       ))}
       {compact && <GapMeasures value={measures} onChange={setMeasures} />}
       {needsPlates && <>

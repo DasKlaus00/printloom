@@ -431,7 +431,8 @@ function AutoFarm({ setCurrentPage, todo, publishRack } = {}) {
   const released = useSyncExternalStore(subscribeTaken, releasedCount, releasedCount)
   const forecastKey = JSON.stringify([jobs.map(j => [j.id, j.status, j.slot, j.computedHeight]), rackData?.slots,
     rackData?.magazine_counts, rackData?.racks, rackData?.slot_height_mm,
-    rackData?.compact_gripper_mm, rackData?.compact_headroom_mm, released])
+    rackData?.compact_gripper_mm, rackData?.compact_headroom_mm,
+    rackData?.compact_top_open, rackData?.compact_top_limit_mm, released])
   useEffect(() => {
     if (!pageActive) return undefined
     let gone = false

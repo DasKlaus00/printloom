@@ -6,7 +6,7 @@ import { rackMeasured } from '../services/geometryDraft'
 import { useLanguage } from '../services/i18n'
 import HoldButton from './HoldButton'
 import GlideTabs from './GlideTabs'
-import { rackSaveError } from '../services/rackForm'
+import { rackSaveError, topLimitBody } from '../services/rackForm'
 import { SLOT_Z_EXTRA, COMPACT_DEFAULT_SLOTS } from '../services/hardware'
 import { compactPlateSource, compactPlatesOutOfReach, compactLowestZ, compactBottomZ, compactReach,
          compactPlanFrom, compactNeedsRemark, armPitchMatches, COMPACT_PLAN_DEFAULTS } from '../services/rackUtils'
@@ -69,6 +69,39 @@ export function GapMeasures({ value, onChange }) {
   )
 }
 
+/* Über dem obersten Fach: offen ohne Grenze, offen bis X mm oder zu (dort können Querhalter
+   sitzen). Für das Setup gleicher und verschieden gebauter Regale. `lift` = so weit hebt der Arm
+   den Druck beim Einlegen an, `space` = samt Platte und Luft, null = unbekannt. */
+export function TopSpace({ topOpen, topLimit, lift, space, error, onChange }) {
+  const { tr } = useLanguage()
+  const mode = !topOpen ? 'closed' : topLimit == null ? 'open' : 'limit'
+  const choose = (next) => onChange(next === 'closed' ? { topOpen: false, topLimit }
+    : { topOpen: true, topLimit: next === 'open' ? null : topLimit ?? '' })
+  return (
+    <div className="space-y-2">
+      <span className="block text-xs text-surface-300">{tr('Über dem obersten Fach')}</span>
+      <GlideTabs label={tr('Über dem obersten Fach')} value={mode} onChange={choose} className="roll [&>button]:min-h-[var(--hit)]"
+        options={[{ id: 'open', label: tr('Offen ohne Grenze') }, { id: 'limit', label: tr('Offen bis X mm') },
+                  { id: 'closed', label: tr('Zu') }]} />
+      {mode === 'limit' && (
+        <label className="block space-y-1">
+          <span className="block text-xs text-surface-400">{tr('Höchster Druck im obersten Fach (mm)')}</span>
+          <input type="text" inputMode="decimal" className="!w-32 text-sm min-h-[var(--hit)]" value={topLimit}
+            aria-invalid={!!topLimitBody({ topOpen, topLimit }).error}
+            onChange={e => onChange({ topOpen: true, topLimit: e.target.value })} />
+          <span className="block text-[11px] text-surface-500">
+            {tr('Gemeint ist die Höhe des Drucks. Höhere Drucke legt die Farm von selbst tiefer.')}{' '}
+            {lift == null
+              ? tr('Beim Einlegen hebt der Arm den Druck an. Um wie viel, ist noch nicht bekannt. So viel muss über dem Druck zusätzlich frei sein.')
+              : tr('Der Arm hebt den Druck beim Einlegen um {0} mm an. In Fach 1 müssen mit Platte und Luft ab der Auflage {1} mm mehr frei sein, als der Druck hoch ist.', lift, space)}
+          </span>
+        </label>
+      )}
+      {error && <p className="text-xs text-red-400" role="alert">{error}</p>}
+    </div>
+  )
+}
+
 /* Kleines Bild: je Regal eine Spalte, oben Fach 1; `marks` = Fächer mit leerer Platte. */
 function CompactPicture({ nr, spr, marks, tr }) {
   const n = Math.max(1, Math.min(10, num(nr, 3)))
@@ -101,7 +134,8 @@ export function CompactRackPlan({ onSaved, onBack }) {
   const [nr, setNr]           = useState(COMPACT_PLAN_DEFAULTS.nr)
   const [spr, setSpr]         = useState(COMPACT_PLAN_DEFAULTS.spr)
   const [pitch, setPitch]     = useState(COMPACT_PLAN_DEFAULTS.pitch)
-  const [topOpen, setTopOpen] = useState(COMPACT_PLAN_DEFAULTS.topOpen)
+  const [top, setTop]         = useState(
+    { topOpen: COMPACT_PLAN_DEFAULTS.topOpen, topLimit: COMPACT_PLAN_DEFAULTS.topLimit })
   const [clearance, setClearance] = useState(COMPACT_PLAN_DEFAULTS.clearance)
   const [plates, setPlates]   = useState(COMPACT_PLAN_DEFAULTS.plates)
   const [start, setStart]     = useState(COMPACT_PLAN_DEFAULTS.start)
@@ -122,7 +156,7 @@ export function CompactRackPlan({ onSaved, onBack }) {
       const d = r.data ?? {}
       const p = compactPlanFrom(d)
       setNr(p.nr); setSpr(p.spr); setPitch(p.pitch)
-      setTopOpen(p.topOpen); setClearance(p.clearance); setPlates(p.plates); setStart(p.start)
+      setTop({ topOpen: p.topOpen, topLimit: p.topLimit }); setClearance(p.clearance); setPlates(p.plates); setStart(p.start)
       setMeasures(measuresFrom(d))
       setBaseNr(d.num_racks); setRack(d)
     }).catch(e => setErr(apiError(e, tr('Regal nicht lesbar'))))
@@ -134,12 +168,14 @@ export function CompactRackPlan({ onSaved, onBack }) {
   const counted = !!rack && compactNeedsRemark(rack, num(nr, 3), num(plates, 0), baseNr)
   // Ein geleertes Feld ist keine 0: Die löschte alle Marken.
   const badPlates = !/^\d+$/.test(String(plates).trim())
+  const topSend = topLimitBody(top, rack?.limits)
+  const topError = topSend.error ? `${tr('Höchster Druck im obersten Fach (mm)')}: ${topSend.error}` : ''
   const plan = usePlatePlan({
     old: rack?.empty_plates ?? [], counted, turned: !!rack && start !== rack.compact_plates_start,
-    body: rack && !badPlates && {
+    body: rack && !badPlates && !topError && {
       count: +plates, num_racks: num(nr, 3),
       slots_per_rack: num(spr, COMPACT_DEFAULT_SLOTS), slot_height_mm: num(pitch, 16),
-      compact_clearance_mm: num(clearance, 8), compact_top_open: !!topOpen, compact_plates_start: start,
+      compact_clearance_mm: num(clearance, 8), ...topSend.body, compact_plates_start: start,
     },
   })
   const tooMany = num(plates, 0) > num(nr, 3) * num(spr, COMPACT_DEFAULT_SLOTS)
@@ -151,7 +187,7 @@ export function CompactRackPlan({ onSaved, onBack }) {
       const p = num(pitch, 16)
       await rackManagerService.updateConfig({
         num_racks: num(nr, 3), slots_per_rack: num(spr, COMPACT_DEFAULT_SLOTS), slot_height_mm: p,
-        rack_type: 'compact', compact_clearance_mm: num(clearance, 8), compact_top_open: !!topOpen,
+        rack_type: 'compact', compact_clearance_mm: num(clearance, 8), ...topSend.body,
         compact_plates_start: start, ...measuresBody(measures),
       })
       // Die Bewegung rechnet mit slot_gap + 30 (ottoeject_motion.slot_position):
@@ -213,10 +249,9 @@ export function CompactRackPlan({ onSaved, onBack }) {
             <input type="number" min="0" max="60" step="0.5" className={field} value={clearance} onChange={e => setClearance(e.target.value)} />
             <span className="block text-[11px] text-surface-500">{tr('Plattenstärke + Hub beim Tragen + etwas Luft')}</span>
           </label>
-          <label className="col-span-2 flex items-center gap-2">
-            <input type="checkbox" checked={topOpen} onChange={e => setTopOpen(e.target.checked)} />
-            <span className="text-xs text-surface-300">{tr('Über dem obersten Fach ist es offen — ein Druck darf oben herausragen')}</span>
-          </label>
+          <div className="col-span-2">
+            <TopSpace {...top} lift={rack?.compact_store_lift_mm ?? null} space={rack?.compact_store_space_mm} error={topError} onChange={setTop} />
+          </div>
           <div className="col-span-2">
             <GapMeasures value={measures} onChange={setMeasures} />
           </div>
@@ -234,7 +269,7 @@ export function CompactRackPlan({ onSaved, onBack }) {
       {err && <p className="text-xs text-red-400">{err}</p>}
       <div className="flex justify-between pt-2">
         {onBack && <button onClick={onBack} className="btn-secondary text-sm">{tr('← Zurück')}</button>}
-        <BusyButton busy={saving} busyLabel={tr('Speichere…')} onClick={save} disabled={saving || tooMany || !rack || badPlates || plan.blocked} className="btn-primary text-sm disabled:opacity-50">{tr('Regal speichern →')}</BusyButton>
+        <BusyButton busy={saving} busyLabel={tr('Speichere…')} onClick={save} disabled={saving || tooMany || !rack || badPlates || !!topError || plan.blocked} className="btn-primary text-sm disabled:opacity-50">{tr('Regal speichern →')}</BusyButton>
       </div>
     </div>
   )

@@ -105,6 +105,15 @@ function backendKeys() {
       if (HAS_LETTER.test(key) && !keys.has(key)) keys.set(key, rel)
     }
   }
+  // „Kein Fach frei“: Satz je Regal (store_room.rack_reasons), auch über mehrere Zeilen.
+  const room = path.join(BACKEND, 'app/services/store_room.py')
+  if (fs.existsSync(room)) {
+    const reSay = /\bsay\(\s*"[^"]*"\s*,\s*((?:"(?:\\.|[^"\\])*"\s*)+)/g
+    for (const m of fs.readFileSync(room, 'utf8').matchAll(reSay)) {
+      const key = pyJoin(m[1])
+      if (!keys.has(key)) keys.set(key, 'app/services/store_room.py')
+    }
+  }
   // Fehlerkarte und Trockenlauf: Titel, Handgriffe und Gründe (auch über mehrere Zeilen).
   const add = (key, rel) => {
     if (/[a-zäöü]/.test(key) && key.includes(' ') && !keys.has(key)) keys.set(key, rel)

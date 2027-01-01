@@ -17,6 +17,7 @@ falsche Stelle fahren. Die stehen im Backup. Ältere Profile enthalten noch eine
 „Kalibrierung" (`macro_config`, Werte alter Geräte-Makros); seit dem Drucker-Tab
 bewirkte sie nichts mehr und wird beim Import übergangen.
 """
+import copy
 import re
 from typing import Optional
 
@@ -36,7 +37,8 @@ _RACK_CONFIG_KEYS = ("num_racks", "slots_per_rack", "slot_height_mm", "slot_tole
                      # Bauart: fehlte bis v1.1.93. Ein Profil vom Standard-Regal setzte ein
                      # Kompakt-Regal auf 50 mm je Fach, und die Farm plante für einen
                      # 40-mm-Druck ein Fach statt drei.
-                     "rack_type", "compact_clearance_mm", "compact_top_open", "compact_plates_start",
+                     "rack_type", "compact_clearance_mm", "compact_top_open", "compact_top_limit_mm",
+                     "compact_plates_start",
                      "rack_overrides")
 
 # Darunter kann es kein Standard-Regal sein: Dessen Halter allein sind 30 mm hoch
@@ -174,7 +176,32 @@ def _keep_marks(body: dict, current: dict, compact_new: bool) -> None:
         raise rack_store.RackShrinkConflict([f"{r}-{s}" for r, s in marks])
 
 
+def _keep_top_limits(body: dict, current: dict) -> dict:
+    """Nennt ein Backup für ein Kompakt-Regal keine Höhengrenze über dem obersten Fach (es ist älter
+    als die Grenze), bleibt die vorhandene: Der Halter ist noch da. Eine genannte gilt, auch `null`."""
+    key = "compact_top_limit_mm"
+    try:
+        planned = rack_store.apply_config(copy.deepcopy(current), body)
+    except (TypeError, ValueError):
+        return body                 # denselben Grund meldet gleich das Übernehmen
+    named = body.get("rack_overrides") or {}
+    keep = {}
+    for r in rack_store.compact_racks(planned) & rack_store.compact_racks(current):
+        limit, new = (rack_logic.top_limit_value(rack_logic.rack_cfg(d, int(r))) for d in (current, planned))
+        # Ohne Angabe im Backup gälte sonst der gemeinsame Wert dieser Anlage, auch ein lockerer.
+        if limit is not None and key not in (named.get(r) or {}) \
+                and (new is None or (new > limit and key not in body)):
+            keep[r] = {**(named.get(r) or {}), key: limit}
+    return {**body, "rack_overrides": {**named, **keep}} if keep else body
+
+
 def rack_body(incoming: dict, current: dict, *, from_backup: bool = False) -> dict:
+    """Regal-Aufbau aus Profil oder Backup als Eingabe für rack_store.apply_config (_rack_body)."""
+    body = _rack_body(incoming, current, from_backup=from_backup)
+    return _keep_top_limits(body, current) if from_backup and body else body
+
+
+def _rack_body(incoming: dict, current: dict, *, from_backup: bool) -> dict:
     """Regal-Aufbau aus Profil oder Backup als Eingabe für rack_store.apply_config.
     ValueError, wenn er nicht sicher zum vorhandenen Regal passt.
 
@@ -182,10 +209,21 @@ def rack_body(incoming: dict, current: dict, *, from_backup: bool = False) -> di
     Kompakt-Regal bleibt der eigene Fachabstand: Die Farm plante sonst mit einem anderen
     Abstand, als der Arm fährt. Ein BACKUP bringt die Geometrie mit und darf beides."""
     # Die gemessenen Maße sind Werte DIESER Anlage: aus dem eigenen Backup ja, aus einem Profil nie.
-    keys = _RACK_CONFIG_KEYS + (rack_store.MEASURES if from_backup else ())
+    keys = _RACK_CONFIG_KEYS + ((*rack_store.MEASURES, "compact_tops_kept") if from_backup else ())
     body = {k: incoming[k] for k in keys if incoming.get(k) is not None}
     if not body:
         return {}
+    if not from_backup:
+        # Die Höhengrenze über dem obersten Fach darf ein Profil setzen und verschärfen, nie lockern:
+        # Was dort im Weg ist, steht an DIESER Anlage.
+        limit, now = (rack_store._measure(d.get("compact_top_limit_mm"), "compact_top_limit_mm") for d in (body, current))
+        if limit is not None and now is not None and limit > now:
+            del body["compact_top_limit_mm"]
+        # Auch eine Original-Anlage kann ein „zu“ eingetragen haben: Es gilt, sobald dort wieder ein
+        # Kompakt-Regal steht.
+        if ("compact_top_open" in current or current.get("rack_type") == rack_logic.COMPACT) \
+                and not current.get("compact_top_open"):
+            body.pop("compact_top_open", None)           # „zu“ ist die strengste Angabe
     own = current.get("rack_overrides") or {}
     if not from_backup and (own or body.get("rack_overrides")):
         if (body.get("rack_overrides") or {}) != own:

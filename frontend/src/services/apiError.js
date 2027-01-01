@@ -29,6 +29,10 @@ const COMPACT_GRIP = [
     'Über Fach 1 ist nicht genug frei, um die Platte aus Fach {0} anzuheben'],
   [/^Regal (\d+): Der Arm hebt beim Ablegen zu hoch an, die Platte stieße an die darüber \(Kalibrierung, Ablegen\)$/,
     'Regal {0}: Der Arm hebt beim Ablegen zu hoch an, die Platte stieße an die darüber (Kalibrierung, Ablegen)'],
+  [/^Fach (\S+): Hier passen höchstens (\S+) mm, sonst stößt der Druck über dem obersten Fach an$/,
+    'Fach {0}: Hier passen höchstens {1} mm, sonst stößt der Druck über dem obersten Fach an'],
+  [/^Höhe des Drucks unbekannt, und über dem obersten Fach ist nur begrenzt Platz — nicht in Fach (\S+) gelegt$/,
+    'Höhe des Drucks unbekannt, und über dem obersten Fach ist nur begrenzt Platz — nicht in Fach {0} gelegt'],
 ]
 
 /* → übersetzter Satz oder null. */

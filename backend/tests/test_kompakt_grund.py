@@ -68,8 +68,8 @@ def test_entnahme_nur_wenn_sie_wirklich_platz_schafft():
 
 def test_tauschen_nennt_den_ersten_der_passt():
     data = planen(voll_bis_auf(20, 21))
-    assert store_room.full_help(data, 90, set(), [(2, 0), (3, 80), (4, 4), (5, 4)])["swap"] == 4
-    assert store_room.full_help(data, 90, set(), [(3, 80)])["swap"] is None
+    assert store_room.full_help(data, 90, set(), [(2, 0, 0), (3, 80, 80), (4, 4, 4), (5, 4, 4)])["swap"] == 4
+    assert store_room.full_help(data, 90, set(), [(3, 80, 80)])["swap"] is None
 
 
 @pytest.fixture

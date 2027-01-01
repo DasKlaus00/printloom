@@ -23,6 +23,17 @@ export function parseNumber(raw, key, limits = {}) {
   return { value: n }
 }
 
+/* Über dem obersten Fach eines Kompakt-Regals: offen ohne Grenze (topLimit null), offen bis X mm
+   (topLimit = Eingabe) oder zu. Die Grenze wird immer mitgesendet, auch als null: Fehlte sie,
+   bliebe eine alte beim Server stehen. Ein leeres Feld ist ein Fehler, nie „ohne Grenze“.
+   → { body } oder { error } */
+export function topLimitBody({ topOpen, topLimit }, limits = {}) {
+  const compact_top_open = !!topOpen
+  if (!compact_top_open || topLimit == null) return { body: { compact_top_open, compact_top_limit_mm: null } }
+  const { value, error } = parseNumber(topLimit, 'compact_top_limit_mm', limits)
+  return error ? { error } : { body: { compact_top_open, compact_top_limit_mm: value } }
+}
+
 /* fields: { schlüssel: Eingabe } — Listen (magazine_defaults, magazine_counts) als
    Array. → { body, errors }; errors[schlüssel] = Text, leer = alles gültig. */
 export function parseRackForm(fields, limits = {}) {

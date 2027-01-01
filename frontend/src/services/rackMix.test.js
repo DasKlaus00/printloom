@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { mixBody, mixProblems, mixRows, newRow, platePlan, resizeRows, withKind } from './rackMix'
 
-const LIMITS = { slots_per_rack: [1, 40], slot_height_mm: [1, 500], compact_clearance_mm: [0, 60] }
+const LIMITS = { slots_per_rack: [1, 40], slot_height_mm: [1, 500], compact_clearance_mm: [0, 60],
+  compact_top_limit_mm: [1, 1000] }
 const SAME = { num_racks: 3, slots_per_rack: 6, slot_height_mm: 50, magazine_slot: 7, rack_type: 'standard', slots: {} }
 
 describe('rackMix', () => {
@@ -22,7 +23,7 @@ describe('rackMix', () => {
       1: { rack_type: 'standard', content: 'both', slots_per_rack: 6, slot_height_mm: 50, magazine_slot: 7 },
       2: { rack_type: 'standard', content: 'none', slots_per_rack: 6, slot_height_mm: 50, magazine_slot: 7 },
       3: { rack_type: 'compact', content: 'empty', slots_per_rack: 23, slot_height_mm: 16,
-           compact_clearance_mm: 6, compact_top_open: false } } })
+           compact_clearance_mm: 6, compact_top_open: false, compact_top_limit_mm: null } } })
   })
 
   it('setzt bei neuer Bauart deren Maße und lässt den Inhalt', () => {

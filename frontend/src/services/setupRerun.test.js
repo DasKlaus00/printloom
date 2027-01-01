@@ -63,7 +63,7 @@ describe('Schritt „Regal" beim Kompakt-Regal', () => {
       .toEqual({ ...COMPACT_PLAN_DEFAULTS, nr: 2 })
   })
   it('eingerichtet: gespeicherte Werte, auch 0 Platten und „oben zu"', () => {
-    expect(compactPlanFrom(compactRack())).toEqual({ nr: 2, spr: 24, pitch: 16.2, topOpen: false, clearance: 9, plates: 0, start: 'top' })
+    expect(compactPlanFrom(compactRack())).toEqual({ nr: 2, spr: 24, pitch: 16.2, topOpen: false, topLimit: null, clearance: 9, plates: 0, start: 'top' })
     expect(compactPlanFrom(compactRack({ compact_plates_start: 'bottom' })).start).toBe('bottom')
   })
   it('von Hand markierte Platten gehen vor der Vorgabe', () => {

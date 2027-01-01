@@ -155,7 +155,8 @@ def _analyze(path: str, ftype: str, plate, ams_raw: dict, x_max: Optional[float]
     height = {"max_z_mm": h.get("max_z_mm"), "height_mm": height_mm or None, "ok": None,
               "print_height_mm": h.get("print_height_mm") or None, "by_hand": None}
     if height_mm > 0:
-        height.update(rack_logic.storable(height_mm, _planned(rack)))
+        height.update(rack_logic.storable(height_mm, _planned(rack), rack_logic.real_height(
+            {"print_height_mm": h.get("print_height_mm"), "height_exact": h.get("exact")}, height_mm)))
         # Gedruckt wird er, aber der Arm holt ihn nicht: Jemand nimmt ihn von Hand heraus.
         height["by_hand"] = h["print_height_mm"] > _end_limit()
     usage = print_file.filament_usage(path, ftype, plate)

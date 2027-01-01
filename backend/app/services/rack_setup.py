@@ -41,6 +41,22 @@ def rebuilt_geometry(raw: dict | None, before: dict, after: dict) -> dict:
     return g
 
 
+def _strictest_top_limit(data: dict, kept: dict) -> dict:
+    """Wieder alle Regale gleich: Über dem obersten Fach gilt dann für alle die strengste Angabe
+    („zu“ oder die kleinste Höhengrenze). Mit den Abweichungen verschwände sie sonst, und der
+    nächste hohe Druck stieße an. Auch „Kein Regal“ zählt: Gleich heißt, es ist wieder eines.
+    `kept` = gemerkte Angaben der Regale, die gerade Original sind und mit gleich werden."""
+    views = [v for r in rack_logic.rack_numbers(data) if rack_logic.is_compact(v := rack_logic.rack_cfg(data, r))]
+    views += [{"compact_top_open": True, **top} for top in kept.values()]
+    # Der gemeinsame Wert zählt mit: Er gilt für Regale, die später dazukommen.
+    shared = {k: v for k, v in data.items() if k != "rack_overrides"}
+    limits = [limit for v in (*views, shared) if (limit := rack_logic.top_limit_value(v)) is not None]
+    out = {"compact_top_limit_mm": min(limits)} if limits else {}
+    if any(not rack_logic.compact_top_open(v) for v in views):
+        out["compact_top_open"] = False
+    return out
+
+
 def rebuild(overrides: dict, geometry_path: str, num_racks=None) -> dict:
     """`overrides` ist der ganze neue Stand (leer = wieder alle gleich). → Regal-Daten.
     Beide Dateien oder keine. RackShrinkConflict bei belegten Fächern, ValueError bei Unsinn."""
@@ -49,7 +65,20 @@ def rebuild(overrides: dict, geometry_path: str, num_racks=None) -> dict:
         with rack_store.edit() as data:
             before = copy.deepcopy(data)
             size = {} if num_racks is None else {"num_racks": num_racks}
+            if not overrides:
+                # Gemerkte Angaben gehen in der strengsten auf; einzeln zurückgeholt, machten sie die
+                # Regale gleich wieder verschieden. Die von weggefallenen Regalen bleiben gemerkt.
+                kept = data.pop("compact_tops_kept", None) or {}
+                there = {r: top for r, top in kept.items() if int(r) <= (num_racks or before["num_racks"])}
+                size.update(_strictest_top_limit(before, there))
+                if gone := {r: top for r, top in kept.items() if r not in there}:
+                    data["compact_tops_kept"] = gone
             rack_store.apply_config(data, {"rack_overrides": overrides, **size})
+            if not overrides and not rack_logic.is_compact(data):
+                # Alle sind jetzt Original. Die strengste Angabe steht bei den gemeinsamen Werten.
+                kept = data.pop("compact_tops_kept", None) or {}
+                if gone := {r: top for r, top in kept.items() if int(r) > data["num_racks"]}:
+                    data["compact_tops_kept"] = gone
             raw = geometry_store.load_raw(geometry_path)
             g = rebuilt_geometry(raw, before, data)
             if rack_logic.is_mixed(data) and rack_logic.any_compact(data) and motion.gripper_motion(g) != "magnet":
