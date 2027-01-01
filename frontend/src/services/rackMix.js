@@ -40,10 +40,10 @@ export function resizeRows(rows, n, rackData) {
    je Angabe das strengere. Nichts bekannt → undefined (Startwerte). */
 function knownTop(nr, d) {
   const kept = d?.compact_tops_kept?.[nr]
-  const shared = d?.compact_configured || d?.compact_top_limit_mm != null
+  const shared = d?.compact_top_known || d?.compact_top_limit_mm != null
   if (!kept && !shared) return undefined
   const limits = [kept?.compact_top_limit_mm, shared ? d.compact_top_limit_mm : null].filter(v => v != null)
-  return { topOpen: kept?.compact_top_open !== false && !(d.compact_configured && !d.compact_top_open),
+  return { topOpen: kept?.compact_top_open !== false && !(d.compact_top_known && !d.compact_top_open),
     topLimit: limits.length ? Math.min(...limits) : null }
 }
 

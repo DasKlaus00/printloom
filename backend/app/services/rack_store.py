@@ -598,10 +598,18 @@ def _kept_tops(raw) -> dict:
     nie „nichts im Weg“."""
     if raw is None:
         return {}
-    if not isinstance(raw, dict) or not all(isinstance(t, dict) for t in raw.values()):
+    numbers = {str(n) for n in range(1, LIMITS["num_racks"][1] + 1)}
+    if not isinstance(raw, dict) or not all(r in numbers and isinstance(t, dict) for r, t in raw.items()):
         raise ValueError(f"compact_tops_kept: unlesbar ({raw!r})")
-    return {str(r): _top_of({**t, "compact_top_limit_mm": _measure(t.get("compact_top_limit_mm"), "compact_top_limit_mm")})
-            for r, t in raw.items()}
+    return {r: _top_of({
+        "compact_top_limit_mm": _measure(t.get("compact_top_limit_mm"), "compact_top_limit_mm"),
+        "compact_top_open": _flag(t.get("compact_top_open", True), "compact_top_open")}) for r, t in raw.items()}
+
+
+def _stricter(a: dict, b: dict) -> dict:
+    """Zwei _top_of zusammen: „zu“ gewinnt, sonst die kleinere Grenze."""
+    limits = [t["compact_top_limit_mm"] for t in (a, b) if "compact_top_limit_mm" in t]
+    return {**a, **b, **({"compact_top_limit_mm": min(limits)} if limits else {})}
 
 
 def _bring_back(data: dict, back: dict, named: dict) -> None:
@@ -676,8 +684,10 @@ def apply_config(data: dict, body: dict) -> dict:
     # Fällt ein Regal weg oder wird es ein Original-Regal, merkt sich Printloom seine eigene
     # Höhengrenze. Kommt es als Kompakt-Regal zurück, gilt sie wieder (der Halter ist ja noch da).
     had_compact = compact_racks(data)
-    kept = {**_kept_tops(data.get("compact_tops_kept")), **_kept_tops(body.get("compact_tops_kept")),
-            **{r: top for r, own in (data.get("rack_overrides") or {}).items() if (top := _top_of(own))}}
+    kept = _kept_tops(data.get("compact_tops_kept"))
+    for r, top in _kept_tops(body.get("compact_tops_kept")).items():       # aus einem Backup
+        kept[r] = _stricter(kept.get(r, {}), top)
+    kept = {**kept, **{r: top for r, own in (data.get("rack_overrides") or {}).items() if (top := _top_of(own))}}
     data.pop("rack_overrides", None)       # bis zum Schluss geht es um die gemeinsamen Werte
     if "num_racks" in body:
         data["num_racks"] = _number(body, "num_racks", int)

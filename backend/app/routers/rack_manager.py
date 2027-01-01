@@ -137,6 +137,8 @@ def get_all():
         # Höchster Druck im obersten Fach (None = ohne Grenze), wie weit der Arm ihn beim Einlegen
         # anhebt und wie viel über seiner Höhe samt Platte und Luft frei sein muss (None = unbekannt).
         "compact_top_limit_mm": shared.get("compact_top_limit_mm"),
+        # Ist „offen“ oder „zu“ wirklich eingetragen? Sonst ist das „zu“ oben nur der Rückfall.
+        "compact_top_known":  "compact_top_open" in shared,
         # Eigene Angaben von Regalen, die es gerade nicht (als Kompakt-Regal) gibt: fürs Formular.
         "compact_tops_kept":  data.get("compact_tops_kept") or {},
         "compact_store_lift_mm": lift,

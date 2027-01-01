@@ -9,7 +9,7 @@ const LIMITS = { slots_per_rack: [1, 40], slot_height_mm: [1, 500], compact_clea
   compact_top_limit_mm: [1, 1000] }
 // Echte Form von GET /api/rack-manager/ (Auszug)
 const saved = (o) => ({ rack_type: 'compact', num_racks: 1, slots_per_rack: 23, slot_height_mm: 16, magazine_slot: 0,
-  compact_clearance_mm: 8, compact_configured: true, empty_plates: [], limits: LIMITS, ...o })
+  compact_clearance_mm: 8, compact_configured: true, compact_top_known: true, empty_plates: [], limits: LIMITS, ...o })
 const STATES = [
   ['offen ohne Grenze', { compact_top_open: true, compact_top_limit_mm: null }],
   ['offen bis 70 mm', { compact_top_open: true, compact_top_limit_mm: 70 }],
@@ -77,8 +77,11 @@ describe('Über dem obersten Fach: Hin- und Rückweg', () => {
     expect(top({ compact_top_limit_mm: 40, compact_tops_kept: kept }).topLimit).toBe(40)
     expect(top({ compact_top_limit_mm: 90, compact_tops_kept: kept }).topLimit).toBe(70)
     // Gemeinsam Original, nie ein Kompakt-Regal eingerichtet: „zu“ ist dort nur ein Rückfall
-    expect(withKind(newRow(3), 'compact', { compact_configured: false, compact_top_open: false, compact_top_limit_mm: null }))
+    expect(withKind(newRow(3), 'compact', { compact_configured: false, compact_top_known: false, compact_top_open: false, compact_top_limit_mm: null }))
       .toMatchObject({ topOpen: true, topLimit: null })
+    // Gemeinsam Original, „zu“ aber eingetragen (nach „Alle Regale gleich“)
+    expect(withKind(newRow(3), 'compact', { compact_configured: false, compact_top_known: true, compact_top_open: false, compact_top_limit_mm: 70 }))
+      .toMatchObject({ topOpen: false })
   })
 
   it('zu sendet null, auch wenn im Feld noch eine Zahl oder Unsinn steht', () => {

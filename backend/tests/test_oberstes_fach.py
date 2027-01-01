@@ -368,10 +368,35 @@ def test_wieder_alle_gleich_lockert_den_gemeinsamen_wert_nicht(tmp_path, monkeyp
     assert rack_setup.rebuild({}, str(tmp_path / "geo.json"))["compact_top_limit_mm"] == 80
 
 
-@pytest.mark.parametrize("kaputt", [[], "x", {"3": 5}, {"3": {"compact_top_limit_mm": "x"}}])
+@pytest.mark.parametrize("kaputt", [[], "x", {"3": 5}, {"3": {"compact_top_limit_mm": "x"}}, {"x": {}}, {"11": {}},
+                                     {"3": {"compact_top_open": "false"}}])
 def test_kaputt_gemerktes_wird_gemeldet(kaputt):
     with pytest.raises(ValueError, match="compact_to"):
         rack_store._normalize({**kompakt(), "compact_tops_kept": kaputt})
+
+
+def test_zu_uebersteht_lauter_original_regale(tmp_path, monkeypatch):
+    """Der Assistent belegt ein neues Kompakt-Regal mit dem, was hier gemeldet wird."""
+    from app.services import rack_setup
+    monkeypatch.setattr(rack_store, "SLOTS_PATH", str(tmp_path / "rack.json"))
+    data = rack_store.load()
+    assert rack_manager.get_all()["compact_top_known"] is False          # nie eingerichtet
+    rack_store.apply_config(data, {"num_racks": 3, "rack_overrides": {"3": {"rack_type": "compact", "compact_top_open": False}}})
+    storage.write_json(rack_store.SLOTS_PATH, data)
+    storage.write_json(str(tmp_path / "geo.json"), geometrie())
+    rack_setup.rebuild({}, str(tmp_path / "geo.json"))
+    antwort = rack_manager.get_all()
+    assert antwort["rack_type"] == "standard" and not antwort["mixed"]
+    assert antwort["compact_top_known"] is True and antwort["compact_top_open"] is False
+    fremd = {"rack_type": "standard", "compact_top_open": True}
+    assert "compact_top_open" not in profiles.rack_body(fremd, rack_store.load())
+
+
+def test_gemerktes_und_backup_das_strengere_gilt():
+    data = {**kompakt(nr=2), "compact_tops_kept": {"3": {"compact_top_limit_mm": 70}, "4": {"compact_top_open": False}}}
+    rack_store.apply_config(data, {"compact_tops_kept": {"3": {"compact_top_limit_mm": 90}, "4": {"compact_top_limit_mm": 50}}})
+    assert data["compact_tops_kept"] == {"3": {"compact_top_limit_mm": 70},
+                                         "4": {"compact_top_limit_mm": 50, "compact_top_open": False}}
 
 
 def test_backup_bringt_gemerktes_mit():
