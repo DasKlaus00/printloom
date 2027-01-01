@@ -69,3 +69,11 @@ describe('Ablehnungen mit eingesetzten Zahlen', () => {
   })
 })
 
+
+describe('Grenze über dem obersten Fach', () => {
+  it('die Ablehnung einer Handfahrt wird zerlegt und übersetzt', async () => {
+    const { trCompactGrip } = await import('./apiError')
+    expect(trCompactGrip('Fach 1-2: Hier passen höchstens 86 mm, sonst stößt der Druck über dem obersten Fach an')).toContain('86')
+    expect(trCompactGrip('Höhe des Drucks unbekannt, und über dem obersten Fach ist nur begrenzt Platz — nicht in Fach 1-1 gelegt')).toContain('1-1')
+  })
+})
