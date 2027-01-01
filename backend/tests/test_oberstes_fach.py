@@ -37,6 +37,11 @@ def test_tor_nennt_den_platz():
     assert "höchstens 86 mm" in store_room.room_text(("top_limit", "86"), "1-2")
 
 
+def test_gemeldeter_platz_ist_abgerundet():
+    assert rack_logic.store_blocker(mit_grenze(70.06), 1, 1, 70.1) == ("top_limit", "70")
+    assert rack_logic.store_blocker(mit_grenze(70.3), 1, 1, 71) == ("top_limit", "70.3")
+
+
 def test_unbekannte_hoehe_ist_nicht_flach():
     for h in (None, 0, "x"):
         assert rack_logic.store_blocker(mit_grenze(), 1, 5, h) == ("top_limit_unknown", None)

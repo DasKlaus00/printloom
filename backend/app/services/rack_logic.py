@@ -693,7 +693,8 @@ def compact_top_problem(data: dict, rack: int, fach: int, height_mm) -> tuple | 
     space = limit + _below_top(data, rack, fach)
     if round(space - _top_reach(height_mm, data), 3) >= 0:
         return None
-    return "top_limit", f"{space - _top_reach(0, data):.1f}".removesuffix(".0")
+    # Abgerundet: 86,06 mm Platz dürfen nicht als 86,1 dastehen.
+    return "top_limit", f"{math.floor(round((space - _top_reach(0, data)) * 10, 2)) / 10:.1f}".removesuffix(".0")
 
 
 def _top_limit_max(data: dict) -> float | None:
