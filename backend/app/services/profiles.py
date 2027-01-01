@@ -191,7 +191,8 @@ def _keep_top_limits(body: dict, current: dict) -> dict:
         new = rack_logic.top_limit_value(rack_logic.rack_cfg(planned, int(r)))
         # Bisher kein Kompakt-Regal: Dann steht die Grenze höchstens noch beim gemeinsamen Wert
         # („Alle Regale gleich“ trägt dort die strengste ein).
-        limit = rack_logic.top_limit_value(rack_logic.rack_cfg(current, int(r)) if r in now else current)
+        limit = rack_logic.top_limit_value(rack_logic.rack_cfg(current, int(r)) if r in now
+                                            else {**current, "rack_overrides": {}})
         # Ohne Angabe im Backup gälte sonst der gemeinsame Wert dieser Anlage, auch ein lockerer.
         if limit is not None and key not in (named.get(r) or {}) \
                 and (new is None or (new > limit and key not in body)):

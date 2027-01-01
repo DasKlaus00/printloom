@@ -460,6 +460,16 @@ def test_aelteres_backup_macht_ein_original_regal_kompakt(tmp_path, monkeypatch)
     assert grenzen(data)[2] == 90
 
 
+def test_aelteres_backup_an_gemischter_anlage():
+    """Regal 3 ist hier Original, im Backup Kompakt: Für es gilt die gemeinsame Grenze."""
+    data = mit_grenze(70, nr=3)
+    rack_store.apply_config(data, {"rack_overrides": {"3": STANDARD}})
+    kompakt_regal = {"rack_type": "compact", "slots_per_rack": 23, "slot_height_mm": 16, "compact_top_open": True}
+    backup = {"num_racks": 3, "rack_type": "standard", "rack_overrides": {str(r): kompakt_regal for r in (1, 2, 3)}}
+    rack_store.apply_config(data, profiles.rack_body(backup, data, from_backup=True))
+    assert grenzen(data) == [70, 70, 70]
+
+
 def test_backup_mit_grenze_stellt_genau_her():
     quelle = eigene(**{"1": {"rack_type": "compact", "compact_top_limit_mm": 90}})
     data = eigene(**{"1": {"rack_type": "compact", "compact_top_limit_mm": 70}})
