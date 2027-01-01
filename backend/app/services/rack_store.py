@@ -560,6 +560,8 @@ def _set_overrides(data: dict, raw) -> None:
         if raw.get(str(r)) is None:
             continue
         own = _own_shape(base, raw[str(r)])
+        if own.get("compact_top_limit_mm", 0) is None and shared.get("compact_top_limit_mm") is None:
+            del own["compact_top_limit_mm"]      # sonst änderte das Laden alter Stände die Datei
         diff = {k: v for k, v in own.items() if shared.get(k) != v}
         # Andere Bauart: alle Maße behalten. Sonst zöge eine spätere Änderung der gemeinsamen
         # Werte das Regal bei dem Maß mit, das heute zufällig gleich ist.

@@ -19,7 +19,7 @@ const CONTENTS = [
   { id: 'both', label: 'Beides' }, { id: 'none', label: 'Kein Regal' },
 ]
 
-function Row({ row, onChange, error, geo, lift, tr }) {
+function Row({ row, onChange, error, geo, lift, space, tr }) {
   const set = (key) => (e) => onChange({ ...row, [key]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })
   const compact = row.kind === 'compact'
   const reach = compact ? compactReach(geo, row.height, row.slots) : null
@@ -48,7 +48,7 @@ function Row({ row, onChange, error, geo, lift, tr }) {
           </label>
         )}
         {compact && (
-          <TopSpace topOpen={row.topOpen} topLimit={row.topLimit} lift={lift} onChange={top => onChange({ ...row, ...top })} />
+          <TopSpace topOpen={row.topOpen} topLimit={row.topLimit} lift={lift} space={space} onChange={top => onChange({ ...row, ...top })} />
         )}
         <details className="group">
           <summary className="flex items-center gap-2 min-h-[44px] text-sm text-surface-400 cursor-pointer">
@@ -130,7 +130,7 @@ export default function RackMix({ rackData, onSaved, onBack, onSame }) {
           onChange={e => { if (+e.target.value >= 1) setRows(r => resizeRows(r, Math.floor(+e.target.value))) }} />
       </label>
       {rows.map((row, i) => (
-        <Row key={row.nr} row={row} geo={geo} lift={rackData.compact_store_lift_mm ?? null} tr={tr} error={errors[row.nr]}
+        <Row key={row.nr} row={row} geo={geo} lift={rackData.compact_store_lift_mm ?? null} space={rackData.compact_store_space_mm} tr={tr} error={errors[row.nr]}
           onChange={next => setRows(list => list.map((x, n) => (n === i ? next : x)))} />
       ))}
       {compact && <GapMeasures value={measures} onChange={setMeasures} />}

@@ -98,6 +98,7 @@ def get_all():
     racks = [_rack_view(data, r) for r in rack_logic.rack_numbers(data)]
     no_mag = rack_logic.magazine_slot_of(shared) <= 0
     empty_plates = [f"{r}-{s}" for r, s in rack_logic.marked_empty_plates(data)]
+    lift, lift_space = rack_logic.compact_store_lift(store_room.planned(real))
     return {
         "config_revision":    rack_store.config_revision(data),
         # Grenzen der Eingaben (dieselben, mit denen apply_config klemmt).
@@ -133,10 +134,11 @@ def get_all():
         "rack_type":          data.get("rack_type") or "standard",
         "compact_clearance_mm": rack_logic.compact_clearance(shared),
         "compact_top_open":   rack_logic.compact_top_open(shared),
-        # Höchster Druck im obersten Fach (None = ohne Grenze) und wie weit der Arm ihn beim
-        # Einlegen anhebt (None = unbekannt).
+        # Höchster Druck im obersten Fach (None = ohne Grenze), wie weit der Arm ihn beim Einlegen
+        # anhebt und wie viel über seiner Höhe samt Platte und Luft frei sein muss (None = unbekannt).
         "compact_top_limit_mm": shared.get("compact_top_limit_mm"),
-        "compact_store_lift_mm": rack_logic.compact_store_lift(store_room.planned(real)),
+        "compact_store_lift_mm": lift,
+        "compact_store_space_mm": lift_space,
         "compact_plates_start": rack_logic.compact_plates_start(data),
         # Gemessen für freie Fächer zwischen Drucken; None = nicht eingetragen.
         "compact_gripper_mm": data.get("compact_gripper_mm"),

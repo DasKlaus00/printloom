@@ -651,13 +651,22 @@ def compact_top_limit(data) -> float | None:
 def _top_reach(height_mm, data) -> float:
     """Wie weit ein liegender Druck gegen compact_top_limit zählt. EINZIGE Stelle für die Bedeutung
     der Grenze: Sie meint die Höhe des Drucks. Der Hub beim Einlegen kommt dazu und steht darum
-    am Eingabefeld (compact_store_lift). Soll er in der Grenze stecken, ihn hier addieren."""
+    am Eingabefeld (compact_store_lift). Soll er in der Grenze stecken, ihn hier addieren und den
+    Hinweis am Feld anpassen (TopSpace in CompactRack.jsx)."""
     return float(height_mm or 0)
 
 
-def compact_store_lift(data) -> float | None:
-    """So weit hebt der Arm den Druck beim Einlegen über die Auflage (mm); None = unbekannt."""
-    return ((data or {}).get("_room") or {}).get("hub")
+def compact_top_space(data) -> float | None:
+    """compact_top_limit als größte Druckhöhe in Fach 1, für Meldungen und Höchstwerte."""
+    limit = compact_top_limit(data)
+    return None if limit is None else limit - _top_reach(0, data)
+
+
+def compact_store_lift(data) -> tuple:
+    """(Hub des Arms beim Einlegen, Platz über der Druckhöhe samt Platte und Luft) in mm; (None,
+    None) = unbekannt. Gemessen ab der Auflage, wie in compact_room_problem."""
+    hub = ((data or {}).get("_room") or {}).get("hub")
+    return (None, None) if hub is None else (hub, hub + PLATE_AND_AIR_MM)
 
 
 def real_height(job, height_mm) -> float | None:
@@ -682,23 +691,28 @@ def compact_top_problem(data: dict, rack: int, fach: int, height_mm) -> tuple | 
     if not stored_height(height_mm):
         return "top_limit_unknown", None
     space = limit + _below_top(data, rack, fach)
-    return ("top_limit", f"{space:.1f}".removesuffix(".0")) if round(space - _top_reach(height_mm, data), 3) < 0 else None
+    if round(space - _top_reach(height_mm, data), 3) >= 0:
+        return None
+    return "top_limit", f"{space - _top_reach(0, data):.1f}".removesuffix(".0")
 
 
 def _top_limit_max(data: dict) -> float | None:
     """Höchster Druck nach compact_top_limit, im tiefsten benutzbaren Fach; None = keine Grenze.
     Sind alle gesperrt, zählt das tiefste: Der Druck ist dann nicht zu hoch."""
-    limit = compact_top_limit(data)
+    limit, measured = compact_top_space(data), compact_gap_values(data)
     if limit is None:
         return None
     slots, usable, every = data.get("slots") or {}, [], []
     for r in ([data["_rack"]] if "_rack" in data else rack_numbers(data)):
+        z = _rest(data, r)
         for f in range(1, slots_of(data, r) + 1):
+            if measured and f in z and round(z[f] - data["_room"]["release"], 3) < 0:
+                continue                    # dort kann der Arm nicht lösen ("floor")
             space = limit + _below_top(data, r, f)
             every.append(space)
             if not is_off(slots, r, f):
                 usable.append(space)
-    return max(usable or every, default=0.0) - _top_reach(0, data)
+    return round(max(usable or every, default=0.0), 3)
 
 
 def compact_new_clearance(data) -> float:
@@ -1110,7 +1124,7 @@ def compact_storable(height_mm, data: dict, real_mm=None) -> dict:
     limit = _top_limit_max(data)
     if limit is not None:
         # Zwei Grenzen, zwei Höhen: Die gemessene zählt samt Zuschlag, die eingestellte den Druck.
-        ok = float(real_mm or height_mm or 0) <= limit and (measured is None or float(height_mm or 0) <= measured)
+        ok = round(float(real_mm or height_mm or 0), 3) <= limit and (measured is None or float(height_mm or 0) <= measured)
         return {"ok": ok, "slots_needed": span,
                 "max_height_mm": round(limit if measured is None else min(limit, measured), 1)}
     if compact_top_open(data) and measured is None:

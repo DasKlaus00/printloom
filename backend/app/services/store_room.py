@@ -127,7 +127,7 @@ def rack_reasons(data: dict, height_mm: float, taken: set, real_mm=None) -> list
         run = _free_run(data, r, taken)
         if rack_logic.is_compact(view) and rack_logic.only_top_limit_blocks(view, r, height_mm, taken):
             say("top_limit", "Regal {0}: Über dem obersten Fach ist nur Platz für {1} mm. So tief, wie der "
-                             "Druck liegen müsste, ist kein Fach frei", r, round(rack_logic.compact_top_limit(view), 1))
+                             "Druck liegen müsste, ist kein Fach frei", r, round(rack_logic.compact_top_space(view), 1))
         elif not run:
             say("none_free", "Regal {0}: Braucht {1} Fächer am Stück, frei ist keines", r, need)
         elif len(run) == 1 and need > 1:

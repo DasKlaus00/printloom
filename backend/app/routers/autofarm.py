@@ -4883,11 +4883,12 @@ STORE_NEEDS_SLOT = ("Am Greifer kann ein Druck hängen, und der Befehl nennt kei
                     "angeben, damit das Fach als belegt gilt")
 
 
-def hand_store(slots) -> None:
+def hand_store(slots, inside: bool = False) -> None:
     """Vor einem Ablegen von Hand: Kann der Druck eines Farmlaufs am Greifer hängen, wird das
     Zielfach gesperrt. Die Farm weiß nichts von der Ablage und hielte es später für frei, ob
     nach einem Absturz, einem Stopp oder in der Pause. Beim Einmessen mit leeren Platten
-    ändert sich nichts. `slots` leer: Ziel unbekannt, dann fährt der Arm nicht."""
+    ändert sich nichts. `slots` leer: Ziel unbekannt, dann fährt der Arm nicht. `inside`: Der Arm
+    steckt schon im Fach (Lösen, Herausfahren); dann nur sperren, sonst säße er dort fest."""
     # Liegt laut Buchung ein Druck der Farm im Drucker, kann er auch mit den Pfeiltasten an den
     # Greifer gekommen sein. Nur ein ausdrücklich gebuchter Direktdruck sperrt nichts: Der Arm
     # holt ihn nie. Ist unbekannt, wessen Druck dort liegt (alter Stand), wird gesperrt.
@@ -4902,12 +4903,14 @@ def hand_store(slots) -> None:
     faecher = data.get("slots") or {}
     # Erst alle Ziele prüfen, dann sperren: Wird abgelehnt, hat sich auch im Regal nichts geändert.
     planned = _planned(data) if data else {}
-    for slot in (s for s in slots if s in faecher):
+    for slot in (s for s in slots if s in faecher and not inside):
         rack, fach = (int(x) for x in slot.split("-"))
         view = _rack_logic.rack_cfg(planned, rack)
         problem = _rack_logic.compact_top_problem(view, rack, fach, _hand_print_height()) \
             if _rack_logic.is_compact(view) else None
         if problem:
+            if not _known_hand_height():     # abgelehnt wegen der angenommenen größten Höhe: so sagen
+                problem = "top_limit_unknown", None
             raise HTTPException(409, store_room.room_text(problem, slot))
     for slot in slots:
         fach = faecher.get(slot)
@@ -4925,12 +4928,17 @@ def hand_store(slots) -> None:
 def _hand_print_height() -> float:
     """Wie hoch kann der Druck am Greifer sein? Er ragt in die Fächer darüber. Unbekannt ist
     nicht null: dann so hoch, wie der Arm höchstens holt."""
+    mm = _known_hand_height()
+    return mm if mm > 0 else max(end_limit_mm(), float((_farm.get("bed_print") or {}).get("height_mm") or 0.0))
+
+
+def _known_hand_height() -> float:
+    """Höhe des Drucks am Greifer, 0 = unbekannt."""
     load = _farm.get("_bed_load") or {}
     job_id = (_farm.get("arm") or {}).get("job_id") or _bed_job()
     job = next((j for j in _farm.get("jobs") or [] if j.get("id") == job_id), None) if job_id else None
     # Nur Angaben zu genau diesem Auftrag; die Höhe eines anderen Drucks wäre womöglich zu klein.
-    mm = max(_print_height(job), float(load.get("mm") or 0.0) if job_id and load.get("job") == job_id else 0.0)
-    return mm if mm > 0 else max(end_limit_mm(), float((_farm.get("bed_print") or {}).get("height_mm") or 0.0))
+    return max(_print_height(job), float(load.get("mm") or 0.0) if job_id and load.get("job") == job_id else 0.0)
 
 
 def _lock_hand_slot(slot: str, height_mm=None) -> None:

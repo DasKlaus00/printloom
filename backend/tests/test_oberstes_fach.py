@@ -182,6 +182,54 @@ def test_profil_nimmt_den_wert_mit(tmp_path, monkeypatch):
     assert antwort["compact_store_lift_mm"] is None or antwort["compact_store_lift_mm"] >= 0
 
 
+def test_hub_und_platz_am_feld():
+    assert rack_logic.compact_store_lift(store_room.planning(mit_grenze(), geometrie())) == (13, 17)
+    assert rack_logic.compact_store_lift(mit_grenze()) == (None, None)
+
+
+def test_bedeutung_an_einer_stelle(monkeypatch):
+    """Soll der Hub in der Grenze stecken, ändert _top_reach Wahl, Tor, Höchstwert und Meldung."""
+    monkeypatch.setattr(rack_logic, "_top_reach", lambda h, d: float(h or 0) + 13)
+    data = mit_grenze()
+    assert rack_logic.store_slot(data, 57) == "1-1" and rack_logic.store_slot(data, 57.1) == "1-2"
+    assert rack_logic.store_blocker(data, 1, 1, 58) == ("top_limit", "57")
+    assert rack_logic.storable(0, data)["max_height_mm"] == 57 + 320
+
+
+def test_fremdes_profil_lockert_nie():
+    eigen = mit_grenze()
+    for wert, gilt in ((200, 70), (40, 40), (None, 70)):
+        fremd = {"rack_type": "compact", "compact_top_open": True, "compact_top_limit_mm": wert}
+        data = mit_grenze()
+        rack_store.apply_config(data, profiles.rack_body(fremd, eigen))
+        assert data["compact_top_limit_mm"] == gilt
+    data = mit_grenze()                                  # das eigene Backup stellt genau wieder her
+    rack_store.apply_config(data, profiles.rack_body({"rack_type": "compact", "compact_top_limit_mm": 200}, eigen,
+                                                     from_backup=True))
+    assert data["compact_top_limit_mm"] == 200
+
+
+def test_alte_gemischte_anlage_bekommt_keinen_neuen_schluessel():
+    data = kompakt(nr=2)
+    rack_store.apply_config(data, {"rack_overrides": {
+        "1": {"rack_type": "standard", "slots_per_rack": 6, "slot_height_mm": 50, "magazine_slot": 7},
+        "2": {"rack_type": "compact", "slots_per_rack": 20}}})
+    assert "compact_top_limit_mm" not in str(data)
+
+
+def test_wieder_alle_gleich_behaelt_die_kleinste_grenze(tmp_path, monkeypatch):
+    from app.services import rack_setup
+    monkeypatch.setattr(rack_store, "SLOTS_PATH", str(tmp_path / "rack.json"))
+    data = kompakt(nr=3)
+    rack_store.apply_config(data, {"rack_overrides": {
+        str(r): {"rack_type": "compact", "compact_top_limit_mm": mm} for r, mm in ((1, 80), (2, 70))}})
+    storage.write_json(rack_store.SLOTS_PATH, data)
+    geo = tmp_path / "geo.json"
+    storage.write_json(str(geo), geometrie())
+    neu = rack_setup.rebuild({}, str(geo))
+    assert not rack_logic.is_mixed(neu) and neu["compact_top_limit_mm"] == 70
+
+
 # ── Farm ────────────────────────────────────────────────────────────────────
 
 @pytest.fixture
@@ -224,8 +272,19 @@ def test_ablegen_von_hand(farm, monkeypatch):
     af.hand_store(["1-2"])
     assert gesperrt == ["1-2"]
     monkeypatch.setitem(af._farm, "jobs", [])            # Höhe unbekannt: so hoch, wie der Arm holt
-    with pytest.raises(HTTPException):
+    with pytest.raises(HTTPException, match="Höhe des Drucks unbekannt"):
         af.hand_store(["1-2"])
+    af.hand_store(["1-21"])                              # tief genug auch dafür
+
+
+def test_ablegen_von_hand_sperrt_im_fach_nur(farm, monkeypatch):
+    """Lösen und Herausfahren: Der Arm steckt schon im Fach und muss heraus."""
+    gesperrt = []
+    monkeypatch.setattr(af, "_lock_hand_slot", lambda slot, h=None: gesperrt.append(slot))
+    monkeypatch.setitem(af._farm, "arm", {"holding": "unknown"})
+    monkeypatch.setitem(af._farm, "jobs", [])
+    af.hand_store(["1-1"], inside=True)
+    assert gesperrt == ["1-1"]
 
 
 def test_info_fuer_den_slicer(farm, monkeypatch):

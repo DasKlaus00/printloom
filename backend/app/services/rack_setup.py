@@ -41,6 +41,16 @@ def rebuilt_geometry(raw: dict | None, before: dict, after: dict) -> dict:
     return g
 
 
+def _strictest_top_limit(data: dict) -> dict:
+    """Wieder alle Regale gleich: Die kleinste Höhengrenze über dem obersten Fach gilt dann für
+    alle. Mit den Abweichungen verschwände sie sonst, und der nächste hohe Druck stieße an."""
+    limits = [limit for r in rack_logic.rack_numbers(data)
+              if rack_logic.content_of(data, r) != rack_logic.CONTENT_NONE
+              and rack_logic.is_compact(rack_logic.rack_cfg(data, r))
+              and (limit := rack_logic.compact_top_limit(rack_logic.rack_cfg(data, r)))]
+    return {"compact_top_limit_mm": min(limits)} if limits else {}
+
+
 def rebuild(overrides: dict, geometry_path: str, num_racks=None) -> dict:
     """`overrides` ist der ganze neue Stand (leer = wieder alle gleich). → Regal-Daten.
     Beide Dateien oder keine. RackShrinkConflict bei belegten Fächern, ValueError bei Unsinn."""
@@ -49,6 +59,8 @@ def rebuild(overrides: dict, geometry_path: str, num_racks=None) -> dict:
         with rack_store.edit() as data:
             before = copy.deepcopy(data)
             size = {} if num_racks is None else {"num_racks": num_racks}
+            if not overrides:
+                size.update(_strictest_top_limit(before))
             rack_store.apply_config(data, {"rack_overrides": overrides, **size})
             raw = geometry_store.load_raw(geometry_path)
             g = rebuilt_geometry(raw, before, data)

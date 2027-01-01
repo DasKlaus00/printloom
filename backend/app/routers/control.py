@@ -529,10 +529,11 @@ def _assert_free_way(kinds, script: str = "") -> None:
 
 async def _send_script(db: Session, script: str, kind: Optional[str] = None,
                        slot: Optional[str] = None, stores: bool = False, touches: bool = False,
-                       read_at: Optional[int] = None) -> tuple:
+                       read_at: Optional[int] = None, inside: bool = False) -> tuple:
     """Script an den OTTOeject (Notaus-Sperre, RACK=-Spiegelung) → (gesendet, läuft).
     `kind`, `slot`: Operation und Fach dahinter, wenn der G-code sie nicht selbst nennt.
     `stores`: Die Platte ragt schon ins Fach, ist aber noch nicht abgelegt (Einzelschritt).
+    `inside`: Der Arm steckt dabei schon im Fach (autofarm.hand_store).
     `touches`: Der Magnet kann am Ende eine Platte berühren. Vermerkt wird das vor dem Senden:
     Bricht die Verbindung ab, fährt der Arm trotzdem.
     `read_at`: autofarm.hand_moves() beim Lesen der Armlage, mit der das Script rechnet. Kam
@@ -558,7 +559,7 @@ async def _send_script(db: Session, script: str, kind: Optional[str] = None,
         if touches:
             autofarm.set_hand_plate(True)
         if stores or "store" in kinds:
-            autofarm.hand_store([slot] if slot else _store_slots(own))
+            autofarm.hand_store([slot] if slot else _store_slots(own), inside)
 
     script = _mirror_for_device(script)
     running = await _fire_moonraker_script(f"{_base(klipper)}/printer/gcode/script", script,

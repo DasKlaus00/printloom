@@ -160,9 +160,10 @@ async def _leave_first(db: Session, g: dict, pos: dict, read_at: int, empty: boo
 
 
 async def _run(db: Session, script: str, kind: str | None = None, slot: str | None = None,
-               stores: bool = False, touches: bool = False, read_at: int | None = None) -> bool:
+               stores: bool = False, touches: bool = False, read_at: int | None = None,
+               inside: bool = False) -> bool:
     _script, running = await control._send_script(db, script, kind, slot, stores, touches,
-                                                  read_at=read_at)
+                                                  read_at=read_at, inside=inside)
     return running
 
 
@@ -270,7 +271,7 @@ async def step(request: dict, db: Session = Depends(get_db)):
     takes = op == "grab" and point["id"] in ("lift", "out")
     running = await _run(db, script, op if takes or point["id"] == "leave" else None,
                          f"{w['rack']}-{w['slot']}", stores=op == "store" and point["id"] != "carry",
-                         read_at=read_at)
+                         read_at=read_at, inside=op == "store" and point["id"] in ("release", "leave"))
     return {"success": True, "script": ganz if index == 0 else script, "running": running, "step": point["id"]}
 
 

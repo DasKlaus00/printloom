@@ -71,8 +71,8 @@ export function GapMeasures({ value, onChange }) {
 
 /* Über dem obersten Fach: offen ohne Grenze, offen bis X mm oder zu (dort können Querhalter
    sitzen). Für das Setup gleicher und verschieden gebauter Regale. `lift` = so weit hebt der Arm
-   den Druck beim Einlegen an, null = unbekannt. */
-export function TopSpace({ topOpen, topLimit, lift, error, onChange }) {
+   den Druck beim Einlegen an, `space` = samt Platte und Luft, null = unbekannt. */
+export function TopSpace({ topOpen, topLimit, lift, space, error, onChange }) {
   const { tr } = useLanguage()
   const mode = !topOpen ? 'closed' : topLimit == null ? 'open' : 'limit'
   const choose = (next) => onChange(next === 'closed' ? { topOpen: false, topLimit }
@@ -93,7 +93,7 @@ export function TopSpace({ topOpen, topLimit, lift, error, onChange }) {
             {tr('Gemeint ist die Höhe des Drucks. Höhere Drucke legt die Farm von selbst tiefer.')}{' '}
             {lift == null
               ? tr('Beim Einlegen hebt der Arm den Druck an. Um wie viel, ist noch nicht bekannt. So viel muss über dem Druck zusätzlich frei sein.')
-              : tr('Der Arm hebt den Druck beim Einlegen um {0} mm an, so viel muss über dem Druck zusätzlich frei sein.', lift)}
+              : tr('Der Arm hebt den Druck beim Einlegen um {0} mm an. Mit Platte und Luft müssen ab der Auflage in Fach 1 {1} mm mehr frei sein, als der Druck hoch ist.', lift, space)}
           </span>
         </label>
       )}
@@ -250,7 +250,7 @@ export function CompactRackPlan({ onSaved, onBack }) {
             <span className="block text-[11px] text-surface-500">{tr('Plattenstärke + Hub beim Tragen + etwas Luft')}</span>
           </label>
           <div className="col-span-2">
-            <TopSpace {...top} lift={rack?.compact_store_lift_mm ?? null} error={topError} onChange={setTop} />
+            <TopSpace {...top} lift={rack?.compact_store_lift_mm ?? null} space={rack?.compact_store_space_mm} error={topError} onChange={setTop} />
           </div>
           <div className="col-span-2">
             <GapMeasures value={measures} onChange={setMeasures} />

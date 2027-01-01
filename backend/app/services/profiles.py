@@ -187,6 +187,12 @@ def rack_body(incoming: dict, current: dict, *, from_backup: bool = False) -> di
     body = {k: incoming[k] for k in keys if incoming.get(k) is not None}
     if not body:
         return {}
+    if not from_backup:
+        # Die Höhengrenze über dem obersten Fach darf ein Profil setzen und verschärfen, nie lockern:
+        # Was dort im Weg ist, steht an DIESER Anlage.
+        limit, now = (rack_store._measure(d.get("compact_top_limit_mm"), "compact_top_limit_mm") for d in (body, current))
+        if limit is not None and now is not None and limit > now:
+            del body["compact_top_limit_mm"]
     own = current.get("rack_overrides") or {}
     if not from_backup and (own or body.get("rack_overrides")):
         if (body.get("rack_overrides") or {}) != own:

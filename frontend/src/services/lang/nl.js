@@ -3081,7 +3081,7 @@ export default {
   "Höchster Druck im obersten Fach (mm)": "Hoogste print in het bovenste vak (mm)",
   "Gemeint ist die Höhe des Drucks. Höhere Drucke legt die Farm von selbst tiefer.": "Bedoeld is de hoogte van de print. Hogere prints legt de farm vanzelf lager.",
   "Beim Einlegen hebt der Arm den Druck an. Um wie viel, ist noch nicht bekannt. So viel muss über dem Druck zusätzlich frei sein.": "Bij het inleggen tilt de arm de print op. Hoeveel is nog niet bekend. Zoveel moet er boven de print extra vrij zijn.",
-  "Der Arm hebt den Druck beim Einlegen um {0} mm an, so viel muss über dem Druck zusätzlich frei sein.": "De arm tilt de print bij het inleggen {0} mm op; zoveel moet er boven de print extra vrij zijn.",
+  "Der Arm hebt den Druck beim Einlegen um {0} mm an. Mit Platte und Luft müssen ab der Auflage in Fach 1 {1} mm mehr frei sein, als der Druck hoch ist.": "De arm tilt de print bij het inleggen {0} mm op. Met plaat en wat lucht moet er vanaf de steun in vak 1 {1} mm meer vrij zijn dan de print hoog is.",
   "Fach {0}: Hier passen höchstens {1} mm, sonst stößt der Druck über dem obersten Fach an": "Vak {0}: hier past hoogstens {1} mm, anders stoot de print boven het bovenste vak ergens tegenaan",
   "Höhe des Drucks unbekannt, und über dem obersten Fach ist nur begrenzt Platz — nicht in Fach {0} gelegt": "Hoogte van de print onbekend en boven het bovenste vak is de ruimte beperkt — niet in vak {0} gelegd",
   "Regal {0}: Über dem obersten Fach ist nur Platz für {1} mm. So tief, wie der Druck liegen müsste, ist kein Fach frei": "Rek {0}: boven het bovenste vak is maar plaats voor {1} mm. Zo laag als de print zou moeten liggen, is geen vak vrij",
