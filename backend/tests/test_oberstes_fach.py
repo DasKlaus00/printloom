@@ -438,6 +438,28 @@ def test_aelteres_backup_laesst_die_eigene_neben_einer_gemeinsamen_grenze():
     assert grenzen(data) == [80, 80, 70]
 
 
+def test_aelteres_backup_macht_ein_original_regal_kompakt(tmp_path, monkeypatch):
+    """„Alle Regale gleich“ zu Original trägt die Grenze beim gemeinsamen Wert ein. Ein älteres
+    gemischtes Backup nennt sie nicht, der Halter ist aber noch da."""
+    from app.services import rack_setup
+    monkeypatch.setattr(rack_store, "SLOTS_PATH", str(tmp_path / "rack.json"))
+    regal = {"rack_type": "compact", "slots_per_rack": 20, "compact_top_open": True}
+    alt = {"rack_type": "standard", "num_racks": 3, "rack_overrides": {"3": regal}}
+    data = rack_store.load()
+    rack_store.apply_config(data, {**alt, "rack_overrides": {"3": {**regal, "compact_top_limit_mm": 70}}})
+    storage.write_json(rack_store.SLOTS_PATH, data)
+    storage.write_json(str(tmp_path / "geo.json"), geometrie())
+    data = rack_setup.rebuild({}, str(tmp_path / "geo.json"))
+    assert data["rack_type"] == "standard" and data["compact_top_limit_mm"] == 70
+    rack_store.apply_config(data, profiles.rack_body(alt, data, from_backup=True))
+    assert grenzen(data)[2] == 70
+    # Nennt das Backup ausdrücklich eine andere, gilt sie.
+    data = {**rack_store.load(), "rack_type": "standard", "compact_top_limit_mm": 70}
+    neu = {**alt, "rack_overrides": {"3": {**regal, "compact_top_limit_mm": 90}}}
+    rack_store.apply_config(data, profiles.rack_body(neu, data, from_backup=True))
+    assert grenzen(data)[2] == 90
+
+
 def test_backup_mit_grenze_stellt_genau_her():
     quelle = eigene(**{"1": {"rack_type": "compact", "compact_top_limit_mm": 90}})
     data = eigene(**{"1": {"rack_type": "compact", "compact_top_limit_mm": 70}})

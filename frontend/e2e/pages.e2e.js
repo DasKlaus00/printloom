@@ -19,12 +19,10 @@ const EXPECTED = {
 
 /* Warten, bis 1,3 s lang keine Abfrage lief (die Geräteliste fragt bei leerer Antwort im
    Sekundentakt nach), höchstens 8 s: Manche Seiten fragen ständig ab. */
-const settle = async (page, open) => {
+const settle = async (page, api) => {
   const start = Date.now()
-  for (let quiet = Date.now(); Date.now() - quiet < 1300 && Date.now() - start < 8000;) {
-    await page.waitForTimeout(100)
-    if (open.size) quiet = Date.now()
-  }
+  api.last = start
+  while ((api.open.size || Date.now() - api.last < 1300) && Date.now() - start < 8000) await page.waitForTimeout(100)
 }
 
 /* Seitlicher Überlauf: <main> rollt selbst, darum zählt seine Breite und nicht nur die der Seite.
@@ -51,11 +49,22 @@ for (const [size, use] of Object.entries(SIZES)) {
     for (const { id, path, title } of PAGES) {
       test(`${title} (${path})`, async ({ page, baseURL }, info) => {
         const problems = []
-        const open = new Set()
-        const api = (r) => new URL(r.url()).pathname.startsWith('/api/') && !r.url().includes('/camera/')   // Kamera: endloser Stream
-        page.on('request', r => { if (api(r)) open.add(r) })
-        page.on('requestfinished', r => open.delete(r))
-        page.on('requestfailed', r => open.delete(r))
+        const api = { open: new Set(), last: 0 }
+        const done = (r) => { if (api.open.delete(r)) api.last = Date.now() }
+        page.on('request', r => {
+          if (!new URL(r.url()).pathname.startsWith('/api/') || r.url().includes('/camera/')) return   // Kamera: endloser Stream
+          api.open.add(r)
+          api.last = Date.now()
+        })
+        page.on('requestfinished', done)
+        page.on('requestfailed', r => {
+          done(r)
+          const url = new URL(r.url())
+          // Abgebrochen wird auch beim Verlassen einer Ansicht; alles andere heißt: Server weg.
+          if (url.origin === baseURL && r.failure()?.errorText !== 'net::ERR_ABORTED') {
+            problems.push(`Keine Antwort: ${url.pathname} (${r.failure()?.errorText})`)
+          }
+        })
         page.on('websocket', ws => {
           if (new URL(ws.url()).host !== new URL(baseURL).host) problems.push(`WebSocket nach außen: ${new URL(ws.url()).host}`)
         })
@@ -85,7 +94,7 @@ for (const [size, use] of Object.entries(SIZES)) {
 
         await page.goto(path)
         await expect(page.locator('main')).toBeVisible()
-        await settle(page, open)
+        await settle(page, api)
         await Promise.all(answers)
         expect.soft(new URL(page.url()).pathname, `${id} leitet um`).toBe(path)
         await expect.soft(page.getByText('Fehler auf dieser Seite')).toHaveCount(0)

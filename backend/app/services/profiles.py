@@ -186,8 +186,12 @@ def _keep_top_limits(body: dict, current: dict) -> dict:
         return body                 # denselben Grund meldet gleich das Übernehmen
     named = body.get("rack_overrides") or {}
     keep = {}
-    for r in rack_store.compact_racks(planned) & rack_store.compact_racks(current):
-        limit, new = (rack_logic.top_limit_value(rack_logic.rack_cfg(d, int(r))) for d in (current, planned))
+    now = rack_store.compact_racks(current)
+    for r in rack_store.compact_racks(planned):
+        new = rack_logic.top_limit_value(rack_logic.rack_cfg(planned, int(r)))
+        # Bisher kein Kompakt-Regal: Dann steht die Grenze höchstens noch beim gemeinsamen Wert
+        # („Alle Regale gleich“ trägt dort die strengste ein).
+        limit = rack_logic.top_limit_value(rack_logic.rack_cfg(current, int(r)) if r in now else current)
         # Ohne Angabe im Backup gälte sonst der gemeinsame Wert dieser Anlage, auch ein lockerer.
         if limit is not None and key not in (named.get(r) or {}) \
                 and (new is None or (new > limit and key not in body)):

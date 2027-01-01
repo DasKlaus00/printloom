@@ -7,14 +7,14 @@ export const CHANGELOG = [
     version: '1.1.108',
     de: [
       'Kompakt-Regal: Für das oberste Fach kannst du jetzt eine größte Druckhöhe eintragen, zum Beispiel wenn darüber Stützen oder Halter sitzen. Du findest sie unter Regal → Einstellungen und im Setup-Assistenten: „Offen ohne Grenze“, „Offen bis … mm“ oder „Zu“, auf Wunsch je Regal. Höhere Drucke legt Printloom von selbst in ein tieferes Fach.',
-      'Gemeint ist die Höhe des Drucks. Der Arm hebt ihn beim Einlegen an, darum muss über ihm noch Platz bis zum Hindernis sein. Wie viel, steht direkt neben dem Feld.',
-      'Die Grenze bleibt erhalten, wenn du die Regalzahl oder Bauart änderst und wieder zurückstellst, alle Regale angleichst oder ein älteres Backup einspielst. Im Zweifel gilt der strengere Wert.',
+      'Gemeint ist die Höhe des Drucks. Der Arm hebt ihn beim Einlegen an, darum muss über ihm noch Platz bis zum Hindernis sein. Wie viel, steht direkt beim Feld, sobald Printloom weiß, wie weit der Arm anhebt.',
+      'Die Grenze und die Angabe „Zu“ bleiben erhalten, wenn du die Regalzahl oder Bauart änderst und wieder zurückstellst, alle Regale angleichst oder ein älteres Backup einspielst. Im Zweifel gilt der strengere Wert.',
       'Alles ist in der Simulation geprüft, noch nicht an einer echten Anlage. Bleib daneben, wenn der Arm zum ersten Mal einen hohen Druck ins oberste Fach legt.',
     ],
     en: [
       'Compact rack: you can now enter a maximum print height for the top slot, for example if there are supports or holders above it. You find it under Rack → Settings and in the setup assistant: “Open, no limit”, “Open up to … mm” or “Closed”, per rack if you like. Printloom puts taller prints into a lower slot by itself.',
-      'This means the height of the print. The arm lifts it while storing, so there has to be some space left between the print and the obstacle. How much is shown right next to the field.',
-      'The limit is kept when you change the number or type of racks and change it back, make all racks the same or restore an older backup. If in doubt, the stricter value applies.',
+      'This means the height of the print. The arm lifts it while storing, so there has to be some space left between the print and the obstacle. How much is shown right at the field as soon as Printloom knows how far the arm lifts.',
+      'The limit and the setting “Closed” are kept when you change the number or type of racks and change it back, make all racks the same or restore an older backup. If in doubt, the stricter value applies.',
       'Everything was checked in a simulation, not yet on a real machine. Stay next to it the first time the arm puts a tall print into the top slot.',
     ],
   },
