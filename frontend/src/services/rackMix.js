@@ -29,13 +29,24 @@ export function mixRows(rackData) {
   })
 }
 
-/** Zeilen auf `n` Regale bringen; vorhandene bleiben. */
-export const resizeRows = (rows, n) =>
-  Array.from({ length: Math.max(1, Math.min(10, n)) }, (_, i) => rows[i] ?? newRow(i + 1))
+/** Zeilen auf `n` Regale bringen; vorhandene bleiben. Ein gespeichertes Regal kommt so zurück, wie
+    es gespeichert ist: Mit Startwerten ginge seine Höhengrenze still verloren. */
+export function resizeRows(rows, n, rackData) {
+  const saved = mixRows(rackData)
+  return Array.from({ length: Math.max(1, Math.min(10, n)) }, (_, i) => rows[i] ?? saved[i] ?? newRow(i + 1))
+}
 
-/** Andere Bauart: deren Startwerte, der Inhalt bleibt. */
-export const withKind = (row, kind) =>
-  row.kind === kind ? row : { ...newRow(row.nr, kind), content: row.content }
+/** Andere Bauart: deren Startwerte, der Inhalt bleibt. Was über dem obersten Fach eingetragen ist,
+    kommt mit der Bauart „Kompakt“ wieder; sonst gilt, was der Server sich gemerkt hat. */
+export function withKind(row, kind, rackData) {
+  if (row.kind === kind) return row
+  const saved = rackData?.compact_tops_kept?.[row.nr]
+  const top = row.kind === 'compact' ? { topOpen: row.topOpen, topLimit: row.topLimit }
+    : row.top ?? (saved && { topOpen: saved.compact_top_open !== false, topLimit: saved.compact_top_limit_mm ?? null })
+  const next = { ...newRow(row.nr, kind), content: row.content }
+  if (!top) return next
+  return kind === 'compact' ? { ...next, ...top } : { ...next, top }
+}
 
 /** Zeilen → {body, errors}. errors: Regalnummer → Text, leer = alles gültig. */
 export function mixBody(rows, limits = {}) {

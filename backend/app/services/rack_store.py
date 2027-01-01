@@ -555,7 +555,7 @@ def _set_overrides(data: dict, raw) -> None:
         raise ValueError(f"rack_overrides: unlesbar ({raw!r})")
     base = {k: v for k, v in data.items() if k != "rack_overrides"}
     shared = {"rack_type": "standard", "content": rack_logic.CONTENT_BOTH, **base}
-    out = {}
+    out, limits = {}, {}
     for r in rack_logic.rack_numbers(base):
         if raw.get(str(r)) is None:
             continue
@@ -567,9 +567,36 @@ def _set_overrides(data: dict, raw) -> None:
         # Werte das Regal bei dem Maß mit, das heute zufällig gleich ist.
         if diff:
             out[str(r)] = own if "rack_type" in diff else diff
+        if "compact_top_limit_mm" in raw[str(r)] and own.get("compact_top_limit_mm") is not None:
+            limits[str(r)] = own["compact_top_limit_mm"]
+    # Eine eigene Höhengrenze bleibt stehen, auch wenn die gemeinsame gerade gleich ist: Sonst
+    # höbe deren nächste Änderung sie auf, und ein hoher Druck stieße an.
+    if out:
+        for r, limit in limits.items():
+            out[r] = {**out.get(r, {}), "compact_top_limit_mm": limit}
     data.pop("rack_overrides", None)
     if out:
         data["rack_overrides"] = out
+
+
+def _own_tops(data: dict) -> dict:
+    """Was Regale über ihrem obersten Fach EIGENES eingetragen haben: Grenze oder „zu“."""
+    out = {}
+    for r, own in (data.get("rack_overrides") or {}).items():
+        top = {}
+        if own.get("compact_top_limit_mm") is not None:
+            top["compact_top_limit_mm"] = own["compact_top_limit_mm"]
+        if own.get("compact_top_open") is False:
+            top["compact_top_open"] = False
+        if top:
+            out[r] = top
+    return out
+
+
+def compact_racks(data: dict) -> set:
+    """Regalnummern (Text), die es gibt und die Kompakt-Regale sind."""
+    return {str(r) for r in rack_logic.rack_numbers(data)
+            if rack_logic.is_compact(rack_logic.rack_cfg(data, r))}
 
 
 def _slot_in_use(s) -> bool:
@@ -619,6 +646,10 @@ def apply_config(data: dict, body: dict) -> dict:
     had_magazine = {r for r in rack_logic.rack_numbers(data)
                     if rack_logic.magazine_slot_of(rack_logic.rack_cfg(data, r))}
     overrides = body.get("rack_overrides", data.get("rack_overrides")) or {}
+    # Fällt ein Regal weg oder wird es ein Original-Regal, merkt sich Printloom seine eigene
+    # Höhengrenze. Kommt es als Kompakt-Regal zurück, gilt sie wieder (der Halter ist ja noch da).
+    had_compact = compact_racks(data)
+    kept = {**(data.get("compact_tops_kept") or {}), **_own_tops(data)}
     data.pop("rack_overrides", None)       # bis zum Schluss geht es um die gemeinsamen Werte
     if "num_racks" in body:
         data["num_racks"] = _number(body, "num_racks", int)
@@ -708,6 +739,16 @@ def apply_config(data: dict, body: dict) -> dict:
         raise ValueError(f"magazine_slot: Das Magazin-Fach ({mag}) muss über den Lagerfächern "
                          f"liegen (> {spr}) oder 0 sein (kein Magazin)")
     _set_overrides(data, overrides)
+    back = {r: top for r, top in kept.items() if r in compact_racks(data) - had_compact}
+    if back:
+        # Was für das Regal ausdrücklich angegeben ist, geht vor.
+        now = data.get("rack_overrides") or {}
+        _set_overrides(data, {**now, **{r: {**now.get(r, {}), **{
+            k: v for k, v in top.items() if k not in (overrides.get(r) or {})}} for r, top in back.items()}})
+    kept = {r: top for r, top in kept.items() if r not in compact_racks(data)}
+    data.pop("compact_tops_kept", None)
+    if kept:
+        data["compact_tops_kept"] = kept
     existing = data.get("slots", {})
     valid = _slot_ids(data)
     weg = {k for k, s in existing.items() if _slot_in_use(s) and k not in valid}

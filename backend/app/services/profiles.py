@@ -17,6 +17,7 @@ falsche Stelle fahren. Die stehen im Backup. Ältere Profile enthalten noch eine
 „Kalibrierung" (`macro_config`, Werte alter Geräte-Makros); seit dem Drucker-Tab
 bewirkte sie nichts mehr und wird beim Import übergangen.
 """
+import copy
 import re
 from typing import Optional
 
@@ -175,7 +176,31 @@ def _keep_marks(body: dict, current: dict, compact_new: bool) -> None:
         raise rack_store.RackShrinkConflict([f"{r}-{s}" for r, s in marks])
 
 
+def _keep_top_limits(body: dict, current: dict) -> dict:
+    """Nennt ein Backup für ein Kompakt-Regal keine Höhengrenze über dem obersten Fach (es ist älter
+    als die Grenze), bleibt die vorhandene: Der Halter ist noch da. Eine genannte gilt, auch `null`."""
+    key = "compact_top_limit_mm"
+    try:
+        planned = rack_store.apply_config(copy.deepcopy(current), body)
+    except (TypeError, ValueError):
+        return body                 # denselben Grund meldet gleich das Übernehmen
+    named = body.get("rack_overrides") or {}
+    keep = {}
+    for r in rack_store.compact_racks(planned) & rack_store.compact_racks(current):
+        limit = rack_logic.rack_cfg(current, int(r)).get(key)
+        if limit is not None and rack_logic.rack_cfg(planned, int(r)).get(key) is None \
+                and key not in (named.get(r) or {}):
+            keep[r] = {**(named.get(r) or {}), key: limit}
+    return {**body, "rack_overrides": {**named, **keep}} if keep else body
+
+
 def rack_body(incoming: dict, current: dict, *, from_backup: bool = False) -> dict:
+    """Regal-Aufbau aus Profil oder Backup als Eingabe für rack_store.apply_config (_rack_body)."""
+    body = _rack_body(incoming, current, from_backup=from_backup)
+    return _keep_top_limits(body, current) if from_backup and body else body
+
+
+def _rack_body(incoming: dict, current: dict, *, from_backup: bool) -> dict:
     """Regal-Aufbau aus Profil oder Backup als Eingabe für rack_store.apply_config.
     ValueError, wenn er nicht sicher zum vorhandenen Regal passt.
 

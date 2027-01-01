@@ -42,13 +42,15 @@ def rebuilt_geometry(raw: dict | None, before: dict, after: dict) -> dict:
 
 
 def _strictest_top_limit(data: dict) -> dict:
-    """Wieder alle Regale gleich: Die kleinste Höhengrenze über dem obersten Fach gilt dann für
-    alle. Mit den Abweichungen verschwände sie sonst, und der nächste hohe Druck stieße an."""
-    limits = [limit for r in rack_logic.rack_numbers(data)
-              if rack_logic.content_of(data, r) != rack_logic.CONTENT_NONE
-              and rack_logic.is_compact(rack_logic.rack_cfg(data, r))
-              and (limit := rack_logic.compact_top_limit(rack_logic.rack_cfg(data, r)))]
-    return {"compact_top_limit_mm": min(limits)} if limits else {}
+    """Wieder alle Regale gleich: Über dem obersten Fach gilt dann für alle die strengste Angabe
+    („zu“ oder die kleinste Höhengrenze). Mit den Abweichungen verschwände sie sonst, und der
+    nächste hohe Druck stieße an. Auch „Kein Regal“ zählt: Gleich heißt, es ist wieder eines."""
+    views = [v for r in rack_logic.rack_numbers(data) if rack_logic.is_compact(v := rack_logic.rack_cfg(data, r))]
+    limits = [v["compact_top_limit_mm"] for v in views if v.get("compact_top_limit_mm") is not None]
+    out = {"compact_top_limit_mm": min(limits)} if limits else {}
+    if any(not rack_logic.compact_top_open(v) for v in views):
+        out["compact_top_open"] = False
+    return out
 
 
 def rebuild(overrides: dict, geometry_path: str, num_racks=None) -> dict:
@@ -62,6 +64,10 @@ def rebuild(overrides: dict, geometry_path: str, num_racks=None) -> dict:
             if not overrides:
                 size.update(_strictest_top_limit(before))
             rack_store.apply_config(data, {"rack_overrides": overrides, **size})
+            if not overrides:
+                # Die strengste Angabe steht jetzt bei den gemeinsamen Werten. Gemerkte einzelne
+                # machten die Regale später von selbst wieder verschieden.
+                data.pop("compact_tops_kept", None)
             raw = geometry_store.load_raw(geometry_path)
             g = rebuilt_geometry(raw, before, data)
             if rack_logic.is_mixed(data) and rack_logic.any_compact(data) and motion.gripper_motion(g) != "magnet":

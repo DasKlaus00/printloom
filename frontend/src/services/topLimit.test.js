@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest'
 import { topLimitBody } from './rackForm'
 import { compactPlanFrom, COMPACT_PLAN_DEFAULTS } from './rackUtils'
-import { mixBody, mixRows, newRow, withKind } from './rackMix'
+import { mixBody, mixRows, newRow, resizeRows, withKind } from './rackMix'
 
 const LIMITS = { slots_per_rack: [1, 40], slot_height_mm: [1, 500], compact_clearance_mm: [0, 60],
   compact_top_limit_mm: [1, 1000] }
@@ -48,6 +48,25 @@ describe('Über dem obersten Fach: Hin- und Rückweg', () => {
     expect([COMPACT_PLAN_DEFAULTS.topOpen, COMPACT_PLAN_DEFAULTS.topLimit]).toEqual([true, null])
     const row = withKind(newRow(1), 'compact')
     expect(mixBody([row], LIMITS).body.racks[1]).toMatchObject({ compact_top_open: true, compact_top_limit_mm: null })
+  })
+
+  it('weniger und wieder mehr Regale im Formular: die eigene Grenze kommt zurück', () => {
+    const rows = resizeRows(resizeRows(mixRows(mixed), 1, mixed), 4, mixed)
+    expect(rows).toEqual(mixRows(mixed))
+    expect(mixBody(rows, LIMITS).body.racks[2]).toMatchObject(STATES[1][1])
+  })
+
+  it('andere Bauart und zurück: die Angabe bleibt, auch eine noch nicht gespeicherte', () => {
+    const row = { ...newRow(1, 'compact'), topLimit: '72' }
+    expect(withKind(withKind(row, 'standard'), 'compact')).toMatchObject({ topOpen: true, topLimit: '72' })
+    expect(mixBody([withKind(row, 'standard')], LIMITS).body.racks[1]).not.toHaveProperty('compact_top_limit_mm')
+  })
+
+  it('vom Server gemerkte Angaben stehen wieder im Feld', () => {
+    const data = saved({ compact_tops_kept: { 2: { compact_top_limit_mm: 70 }, 3: { compact_top_open: false } } })
+    const [, two, three] = resizeRows(mixRows(data), 3, data).map(r => withKind(r, 'compact', data))
+    expect(two).toMatchObject({ topOpen: true, topLimit: 70 })
+    expect(three).toMatchObject({ topOpen: false, topLimit: null })
   })
 
   it('zu sendet null, auch wenn im Feld noch eine Zahl oder Unsinn steht', () => {
